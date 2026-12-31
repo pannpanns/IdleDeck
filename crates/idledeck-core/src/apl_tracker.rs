@@ -254,7 +254,7 @@ pub fn find_item_def(id: &str) -> Option<&'static RaidItemDef> {
     APL_RAID_CATALOG.iter().find(|d| d.id == id)
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DropLogEntry {
     pub timestamp_hms: String,
@@ -467,10 +467,7 @@ impl AplInventoryStore {
                 source: d.source.clone(),
             })
             .collect();
-        if self.drop_log.len() != next_log.len()
-            || self.drop_log.first().map(|d| (&d.timestamp_hms, &d.item_id, d.raid_number))
-                != next_log.first().map(|d| (&d.timestamp_hms, &d.item_id, d.raid_number))
-        {
+        if self.drop_log != next_log {
             self.drop_log = next_log;
             changed = true;
         }

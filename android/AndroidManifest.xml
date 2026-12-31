@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="id.roaltsaku.launcher"
-    android:versionCode="88"
-    android:versionName="1.1.2">
+    android:versionCode="89"
+    android:versionName="1.1.3">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
 

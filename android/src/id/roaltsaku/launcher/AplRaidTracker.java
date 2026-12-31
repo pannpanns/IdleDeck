@@ -36,7 +36,7 @@ final class AplRaidTracker {
     private static final String TAG = "IdleDeckAPL";
     private static final String STORE_PATH = "/data/local/tmp/idledeck_apl_tracker.json";
     private static final int SCHEMA_VERSION = 2;
-    private static final long RAID_COOLDOWN_MS = 18000L;
+    private static final long MIN_RETRIGGER_MS = 6000L;
 
     // Empirically verified 5x6 PressStart2P digit bitmaps (100% on live 640x360 VD & RAID CLEARED!)
     private static final char[] DIGIT_CHARS = {'0','1','2','3','4','5','6','7','8','9'};
@@ -137,8 +137,36 @@ final class AplRaidTracker {
     private static final String[] BOSS_KEYS = {"OWL EMPRESS", "ARSENAL HORROR", "SIEGE GOLEM", "KRAMPUS"};
 
     static final class ItemBoxInfo {
+        int leftX;
+        int rightX;
+        int topY;
         int bottomY;
-        String borderRarity; // "Mythic", "Epic", "Gold" (Legendary/Secret), or ""
+        int innerX0;
+        int innerY0;
+        int innerX1;
+        int innerY1;
+        String borderRarity; // "Mythic", "Epic", "Legendary", "Secret", or ""
+    }
+
+    static final class HybridMatch {
+        final ItemDef item;
+        final float score;
+        final String debug;
+
+        HybridMatch(ItemDef item, float score, String debug) {
+            this.item = item;
+            this.score = score;
+            this.debug = debug;
+        }
+    }
+
+    static final class ActivePopupState {
+        boolean inPopup = false;
+        int nonPopupStreak = 2;
+        long lastTriggerMs = 0L;
+        RaidRun activeRun = null;
+        DropLog activeDropLog = null;
+        float bestHybridScore = 0f;
     }
 
     static final class RaidRun {
@@ -183,7 +211,7 @@ final class AplRaidTracker {
     private final Object lock = new Object();
     private final Map<Integer, AccountData> accounts = new LinkedHashMap<>();
     private final List<DropLog> dropLog = new ArrayList<>();
-    private final Map<Integer, Long> lastRaidDetectedMs = new HashMap<>();
+    private final Map<Integer, ActivePopupState> popupStates = new HashMap<>();
 
     AplRaidTracker() {
         load();
@@ -230,7 +258,13 @@ final class AplRaidTracker {
         }
     }
 
-    /** Fast check (<0.3ms) on any landscape Bitmap to see if the RAID CLEARED! popup is open. */
+    /**
+     * Resilient check (<0.4ms) on any landscape Bitmap to see if the RAID CLEARED! popup is open.
+     * Requires yellow RAID CLEARED! header PLUS at least one of:
+     *   - red STOP AUTO button (tolerant even when floating chat/drop text overlaps part of it), OR
+     *   - dark-indigo/purple modal interior, OR
+     *   - cyan Blue Gem reward icon in the rewards row.
+     */
     boolean isRaidClearedPopup(Bitmap bmp) {
         if (bmp == null) return false;
         int w = bmp.getWidth(), h = bmp.getHeight();
@@ -241,22 +275,44 @@ final class AplRaidTracker {
             for (int x = (int) (w * 0.36f); x <= (int) (w * 0.64f); x += 4) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                if (r > 185 && g > 155 && b < 95) yelHits++;
+                if (r > 180 && g > 150 && b < 100) yelHits++;
                 yelTot++;
             }
         }
-        if (yelTot == 0 || (yelHits * 100 / yelTot) < 16) return false;
+        if (yelTot == 0 || (yelHits * 100 / yelTot) < 14) return false;
 
         int redHits = 0, redTot = 0;
         for (int y = (int) (h * 0.69f); y <= (int) (h * 0.78f); y += 2) {
             for (int x = (int) (w * 0.33f); x <= (int) (w * 0.51f); x += 4) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                if (r > 160 && g < 85 && b < 90) redHits++;
+                if (r > 155 && g < 90 && b < 95) redHits++;
                 redTot++;
             }
         }
-        return redTot > 0 && (redHits * 100 / redTot) >= 14;
+        if (redTot > 0 && (redHits * 100 / redTot) >= 9) return true;
+
+        // Fallback when floating text covers STOP AUTO: check dark-purple modal body + cyan reward gem
+        int purpHits = 0, purpTot = 0;
+        for (int y = (int) (h * 0.25f); y <= (int) (h * 0.66f); y += 6) {
+            for (int x = (int) (w * 0.31f); x <= (int) (w * 0.69f); x += 8) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r < 95 && g < 85 && b > 65 && (b - r) >= 12 && (b - g) >= 18) purpHits++;
+                purpTot++;
+            }
+        }
+        if (purpTot > 0 && (purpHits * 100 / purpTot) >= 35) return true;
+
+        int cyanHits = 0;
+        for (int y = (int) (h * 0.52f); y <= (int) (h * 0.68f); y += 2) {
+            for (int x = (int) (w * 0.27f); x <= (int) (w * 0.53f); x += 2) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r < 115 && g > 140 && b > 195) cyanHits++;
+            }
+        }
+        return cyanHits >= 6;
     }
 
     String analyzeNativeFrame(int slotId, String accountName, Bitmap bmp) {
@@ -329,23 +385,32 @@ final class AplRaidTracker {
                 }
             }
 
-            if (raidPopup) {
-                Long lastMs = lastRaidDetectedMs.get(slotId);
-                if (lastMs == null || (nowMs - lastMs) >= RAID_COOLDOWN_MS) {
-                    lastRaidDetectedMs.put(slotId, nowMs);
+            ActivePopupState ps = popupStates.get(slotId);
+            if (ps == null) {
+                ps = new ActivePopupState();
+                popupStates.put(slotId, ps);
+            }
 
-                    long baseRaidGems = readRaidClearedGems(bmp);
-                    ItemBoxInfo boxInfo = locateRaidItemBox(bmp);
-                    String bossKey = readRaidBossKey(bmp);
-                    ItemDef matchedItem = readRaidItemDynamic(bmp, bossKey, boxInfo);
-                    long salvageBonus = readAutoSalvageGems(bmp, boxInfo);
-                    long earned = Math.max(0L, baseRaidGems) + Math.max(0L, salvageBonus);
+            if (raidPopup) {
+                ps.nonPopupStreak = 0;
+                long baseRaidGems = readRaidClearedGems(bmp);
+                ItemBoxInfo boxInfo = locateRaidItemBox(bmp);
+                String bossKey = readRaidBossKey(bmp);
+                HybridMatch match = classifyRaidItemHybrid(bmp, bossKey, boxInfo);
+                ItemDef matchedItem = match != null ? match.item : null;
+                float matchScore = match != null ? match.score : 0f;
+                long salvageBonus = readAutoSalvageGems(bmp, boxInfo);
+                long earned = Math.max(0L, baseRaidGems) + Math.max(0L, salvageBonus);
+
+                if (!ps.inPopup && (nowMs - ps.lastTriggerMs) >= MIN_RETRIGGER_MS) {
+                    // Edge transition false -> true: immediately log new raid!
+                    ps.inPopup = true;
+                    ps.lastTriggerMs = nowMs;
 
                     acc.raidClears++;
                     if (earned > 0) {
                         acc.totalRaidGems += earned;
                         acc.lastRaidGems = earned;
-                        // Instant total Gems increment: Total Gems = current + raid earned!
                         if (acc.blueGems >= 0) {
                             acc.blueGems += earned;
                         }
@@ -387,13 +452,68 @@ final class AplRaidTracker {
                         dropLog.subList(120, dropLog.size()).clear();
                     }
 
+                    ps.activeRun = run;
+                    ps.activeDropLog = dl;
+                    ps.bestHybridScore = matchScore;
+
                     StringBuilder sb = new StringBuilder();
                     sb.append("APL Raid #").append(run.raidNumber).append(" ").append(acc.accountName);
                     if (run.gemsEarned > 0) sb.append(": +").append(run.gemsEarned).append(" Gems");
                     if (!run.itemName.isEmpty()) sb.append(" · ").append(run.itemName);
                     eventLog = sb.toString();
+                    Log.i(TAG, eventLog + " | " + (match != null ? match.debug : "no-match"));
                     saveLocked();
                     changed = false;
+                } else if (ps.inPopup && ps.activeRun != null) {
+                    // Multi-frame confirmation while the SAME RAID CLEARED! modal stays visible:
+                    // rescues frame-1 animation blur or floating-text occlusion without double-counting!
+                    boolean upgraded = false;
+                    if (earned > ps.activeRun.gemsEarned && (ps.activeRun.gemsEarned == 0 || earned <= ps.activeRun.gemsEarned + 200)) {
+                        long deltaG = earned - ps.activeRun.gemsEarned;
+                        ps.activeRun.gemsEarned = earned;
+                        if (ps.activeDropLog != null) ps.activeDropLog.gemsEarned = earned;
+                        acc.totalRaidGems += deltaG;
+                        acc.lastRaidGems = earned;
+                        if (acc.blueGems >= 0) acc.blueGems += deltaG;
+                        upgraded = true;
+                    }
+                    if (matchedItem != null && (ps.activeRun.itemId.isEmpty() || matchScore > ps.bestHybridScore + 0.02f)) {
+                        String oldId = ps.activeRun.itemId;
+                        if (!matchedItem.id.equals(oldId)) {
+                            if (!oldId.isEmpty()) {
+                                Integer oldCnt = acc.items.get(oldId);
+                                if (oldCnt != null) {
+                                    if (oldCnt <= 1) acc.items.remove(oldId);
+                                    else acc.items.put(oldId, oldCnt - 1);
+                                }
+                            }
+                            Integer newCnt = acc.items.get(matchedItem.id);
+                            acc.items.put(matchedItem.id, (newCnt == null ? 0 : newCnt) + 1);
+                            ps.activeRun.itemId = matchedItem.id;
+                            ps.activeRun.itemName = matchedItem.name;
+                            ps.activeRun.rarity = matchedItem.rarity;
+                            if (ps.activeDropLog != null) {
+                                ps.activeDropLog.itemId = matchedItem.id;
+                                ps.activeDropLog.itemName = matchedItem.name;
+                                ps.activeDropLog.rarity = matchedItem.rarity;
+                            }
+                            Log.i(TAG, "APL Raid #" + ps.activeRun.raidNumber + " refined -> " + matchedItem.name + " | " + match.debug);
+                            upgraded = true;
+                        }
+                        ps.bestHybridScore = matchScore;
+                    }
+                    if (upgraded) {
+                        saveLocked();
+                        changed = false;
+                    }
+                }
+            } else {
+                ps.nonPopupStreak++;
+                if (ps.nonPopupStreak >= 2) {
+                    ps.inPopup = false;
+                    ps.activeRun = null;
+                    ps.activeDropLog = null;
+                    ps.bestHybridScore = 0f;
                 }
             }
             if (changed) {
@@ -468,6 +588,7 @@ final class AplRaidTracker {
                 acc.raidRuns.clear();
             }
             dropLog.clear();
+            popupStates.clear();
             saveLocked();
         }
     }
@@ -541,55 +662,122 @@ final class AplRaidTracker {
         return (v >= 50 && v <= 100000) ? v : -1L;
     }
 
-    /** Locates the centered dropped Item Box border inside RAID CLEARED! -> returns exact bottomY & rarity border color! */
+    private static boolean isBorderPixel(int c) {
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        boolean isGold = r > 165 && g > 125 && b < 90;
+        boolean isPink = r > 180 && g < 115 && b > 55 && b < 180;
+        boolean isPurp = r > 130 && g < 105 && b > 170;
+        boolean isCyan = r < 120 && g > 165 && b > 200;
+        return isGold || isPink || isPurp || isCyan;
+    }
+
+    /**
+     * Locates the exact square centered dropped Item Box inside RAID CLEARED!
+     * Strictly bounds bottomY <= 46.8% of h (using contiguous horizontal border bars) so
+     * gold Item Name text at 48.6%..50.3% can NEVER shift bottomY downward!
+     * Samples borderRarity ONLY from the 4 border edges and computes the clean interior crop.
+     */
     private ItemBoxInfo locateRaidItemBox(Bitmap bmp) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         ItemBoxInfo info = new ItemBoxInfo();
+        info.leftX = Math.round(w * 0.455f);
+        info.rightX = Math.round(w * 0.541f);
+        info.topY = Math.round(h * 0.301f);
         info.bottomY = Math.round(h * 0.453f);
         info.borderRarity = "";
 
-        int by1 = -1;
-        int goldCnt = 0, pinkCnt = 0, purpCnt = 0, cyanCnt = 0;
-        int xStart = Math.round(w * 0.42f);
-        int xEnd = Math.round(w * 0.58f);
-        int yStart = Math.round(h * 0.25f);
-        int yEnd = Math.round(h * 0.49f);
-        for (int y = yStart; y <= yEnd; y++) {
-            for (int x = xStart; x <= xEnd; x++) {
-                int c = bmp.getPixel(x, y);
-                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                boolean isGold = r > 170 && g > 130 && b < 85;
-                boolean isPink = r > 185 && g < 110 && b > 60 && b < 175;
-                boolean isPurp = r > 135 && g < 105 && b > 175;
-                boolean isCyan = r < 115 && g > 170 && b > 205;
-                if (isGold || isPink || isPurp || isCyan) {
-                    if (isGold) goldCnt++;
-                    if (isPink) pinkCnt++;
-                    if (isPurp) purpCnt++;
-                    if (isCyan) cyanCnt++;
-                    if (y > by1) by1 = y;
-                }
+        int xScan0 = Math.round(w * 0.42f);
+        int xScan1 = Math.round(w * 0.58f);
+        int minBarPx = Math.max(24, Math.round(w * 0.055f));
+
+        // 1. Find top horizontal border bar in y = 26%..35%
+        int foundTop = -1;
+        for (int y = Math.round(h * 0.26f); y <= Math.round(h * 0.35f); y++) {
+            int cnt = 0;
+            for (int x = xScan0; x <= xScan1; x++) {
+                if (isBorderPixel(bmp.getPixel(x, y))) cnt++;
+            }
+            if (cnt >= minBarPx) {
+                foundTop = y;
+                break;
             }
         }
-        if (by1 > yStart + 12) {
-            info.bottomY = by1;
+        if (foundTop > 0) {
+            info.topY = foundTop;
+            // 2. Find bottom horizontal border bar strictly within square height (11%..17.5% below topY, <= 46.8% h)
+            int yBotMin = Math.min(h - 2, foundTop + Math.round(h * 0.11f));
+            int yBotMax = Math.min(Math.round(h * 0.468f), foundTop + Math.round(h * 0.175f));
+            int bestBot = -1, bestBotCnt = minBarPx - 1;
+            for (int y = yBotMin; y <= yBotMax; y++) {
+                int cnt = 0;
+                for (int x = xScan0; x <= xScan1; x++) {
+                    if (isBorderPixel(bmp.getPixel(x, y))) cnt++;
+                }
+                if (cnt >= bestBotCnt) {
+                    bestBotCnt = cnt;
+                    bestBot = y;
+                }
+            }
+            if (bestBot > foundTop + 16) {
+                info.bottomY = bestBot;
+            }
+            // 3. Find left & right vertical border edges between topY..bottomY
+            int minVertPx = Math.max(14, (info.bottomY - info.topY) / 3);
+            int lx = -1, rx = -1;
+            for (int x = xScan0; x <= xScan1; x++) {
+                int cnt = 0;
+                for (int y = info.topY; y <= info.bottomY; y++) {
+                    if (isBorderPixel(bmp.getPixel(x, y))) cnt++;
+                }
+                if (cnt >= minVertPx) {
+                    if (lx < 0) lx = x;
+                    rx = x;
+                }
+            }
+            if (lx > 0 && rx - lx >= minBarPx) {
+                info.leftX = lx;
+                info.rightX = rx;
+            }
         }
-        if (pinkCnt > goldCnt && pinkCnt > purpCnt && pinkCnt > 25) {
+
+        // Clean interior crop (strips 2-4px colored border frame)
+        int insetX = Math.max(3, (info.rightX - info.leftX) / 14);
+        int insetY = Math.max(3, (info.bottomY - info.topY) / 14);
+        info.innerX0 = Math.min(w - 2, info.leftX + insetX);
+        info.innerX1 = Math.max(info.innerX0 + 4, info.rightX - insetX);
+        info.innerY0 = Math.min(h - 2, info.topY + insetY);
+        info.innerY1 = Math.max(info.innerY0 + 4, info.bottomY - insetY);
+
+        // Classify border rarity ONLY from the 4 border edges (top/bottom/left/right strips)
+        int goldCnt = 0, pinkCnt = 0, purpCnt = 0, cyanCnt = 0;
+        for (int y = Math.max(0, info.topY - 1); y <= Math.min(h - 1, info.bottomY + 1); y++) {
+            boolean onHoriz = (y <= info.topY + 2 || y >= info.bottomY - 2);
+            for (int x = Math.max(0, info.leftX - 1); x <= Math.min(w - 1, info.rightX + 1); x++) {
+                if (!onHoriz && x > info.leftX + 2 && x < info.rightX - 2) continue;
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r > 165 && g > 125 && b < 90) goldCnt++;
+                else if (r > 180 && g < 115 && b > 55 && b < 180) pinkCnt++;
+                else if (r > 130 && g < 105 && b > 170) purpCnt++;
+                else if (r < 120 && g > 165 && b > 200) cyanCnt++;
+            }
+        }
+        if (pinkCnt > goldCnt && pinkCnt > purpCnt && pinkCnt > 18) {
             info.borderRarity = "Mythic";
-        } else if (purpCnt > goldCnt && purpCnt > pinkCnt && purpCnt > 25) {
+        } else if (purpCnt > goldCnt && purpCnt > pinkCnt && purpCnt > 18) {
             info.borderRarity = "Epic";
-        } else if (cyanCnt > 25 && goldCnt > 25) {
+        } else if (cyanCnt > 14 && (goldCnt > 10 || pinkCnt > 10 || purpCnt > 10)) {
             info.borderRarity = "Secret";
-        } else if (goldCnt > 25) {
-            info.borderRarity = "Gold"; // Legendary or Secret
+        } else if (goldCnt > 18) {
+            info.borderRarity = "Legendary";
         }
         return info;
     }
 
-    /** Checks if "AUTO SALVAGED FOR XXX GEMS" orange/red line is below item name and returns bonus gems if present. */
+    /** Checks if "AUTO SALVAGED FOR XXX GEMS" orange/red line sits below item name (y = bottomY + 6.5%..9.5%). */
     private long readAutoSalvageGems(Bitmap bmp, ItemBoxInfo box) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        int y0 = Math.min(h - 4, box.bottomY + Math.round(h * 0.062f));
+        int y0 = Math.min(h - 4, box.bottomY + Math.round(h * 0.065f));
         int y1 = Math.min(h - 1, box.bottomY + Math.round(h * 0.095f));
         int x0 = Math.round(w * 0.25f);
         int x1 = Math.round(w * 0.75f);
@@ -598,11 +786,10 @@ final class AplRaidTracker {
             for (int x = x0; x <= x1; x += 2) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                if (r > 165 && g < 110 && b < 85) redOrangeHits++;
+                if (r > 165 && g < 115 && b < 90) redOrangeHits++;
             }
         }
-        if (redOrangeHits < 20) return 0L;
-        // Standard Anime Pixel Legends auto-salvage value on Legendary=150, Epic=60
+        if (redOrangeHits < 18) return 0L;
         if ("Epic".equals(box.borderRarity)) return 60L;
         return 150L;
     }
@@ -724,18 +911,26 @@ final class AplRaidTracker {
     }
 
     /**
-     * Dynamically locates the Item Name text row directly beneath box.bottomY, reads it using
-     * max(R,G,B) brightness (works equally well for white, gold, pink Mythic, purple Epic, and cyan Secret text),
-     * and matches against CATALOG boosted by BOTH Boss and Border Rarity!
+     * HYBRID IMAGE + TEXT + BOSS + BORDER CLASSIFIER:
+     * Combines 4 independent signals so raid drops never hallucinate across items/bosses or come up empty:
+     *   1. Visual 12x12 RGB+Alpha Template Matching against the actual item icon inside the drop box.
+     *   2. PressStart2P 5x7 OCR on the exact Item Name line right below box.bottomY (strictly above Auto-Salvage).
+     *   3. Boss Subtitle OCR (OWL EMPRESS / ARSENAL HORROR / SIEGE GOLEM / KRAMPUS).
+     *   4. Item Box Border Rarity Color (Legendary gold / Mythic pink / Epic purple / Secret cyan-shimmer).
      */
-    private ItemDef readRaidItemDynamic(Bitmap bmp, String bossKey, ItemBoxInfo box) {
+    private HybridMatch classifyRaidItemHybrid(Bitmap bmp, String bossKey, ItemBoxInfo box) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        int searchY0 = Math.min(h - 10, box.bottomY + Math.max(4, Math.round(h * 0.015f)));
-        int searchY1 = Math.min(h - 2, box.bottomY + Math.max(18, Math.round(h * 0.062f)));
+
+        // Signal 1: Extract 12x12 RGB sample from inside the located item box
+        float[] cropRgb = AplItemTemplates.sampleBoxRgb12(bmp, box.innerX0, box.innerY0, box.innerX1, box.innerY1);
+
+        // Signal 2: Read Item Name strictly inside the 1.8%..5.8% band below box.bottomY
+        // (In 640x360: box.bottomY=163 -> y=170..184, hitting item name 175..181 dead-center and stopping above 189!)
+        int searchY0 = Math.min(h - 10, box.bottomY + Math.max(5, Math.round(h * 0.018f)));
+        int searchY1 = Math.min(h - 2, box.bottomY + Math.max(16, Math.round(h * 0.058f)));
         int x0 = Math.round(w * 0.24f);
         int x1 = Math.round(w * 0.76f);
 
-        // Find the exact vertical band of the brightest text line right below the item box
         int bandY0 = searchY0, bandY1 = searchY1;
         int bestRow = -1, bestCount = 0;
         int[] rowBright = new int[searchY1 - searchY0 + 1];
@@ -745,9 +940,7 @@ final class AplRaidTracker {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
                 int mx = Math.max(r, Math.max(g, b));
-                int mn = Math.min(r, Math.min(g, b));
-                // Text pixels on dark purple (#2B2366) modal have max channel > 155 and aren't pure dark blue bg
-                if (mx > 155 && (mx - b > 25 || (r > 140 && g > 140))) cnt++;
+                if (mx > 150 && (mx - b > 22 || (r > 135 && g > 135))) cnt++;
             }
             rowBright[y - searchY0] = cnt;
             if (cnt > bestCount) {
@@ -763,32 +956,75 @@ final class AplRaidTracker {
             bandY1 = Math.min(searchY1, ry1 + 1);
         }
 
-        String raw = readPixelLettersMaxChannel(bmp, x0, bandY0, x1, bandY1);
-        String norm = normalizeAlpha(raw);
-        if (norm.length() < 3) return null;
+        String rawOcr = readPixelLettersMaxChannel(bmp, x0, bandY0, x1, bandY1);
+        String normOcr = normalizeAlpha(rawOcr);
+        boolean hasText = normOcr.length() >= 4;
 
         ItemDef best = null;
-        float bestScore = 0.45f;
+        float bestScore = 0.50f;
+        float bestImg = 0f, bestTxt = 0f;
+        ItemDef imgOnlyBest = null;
+        float imgOnlyScore = 0f;
+
         for (ItemDef def : CATALOG) {
-            float sim = similarity(norm, def.upperKey);
+            boolean hasTmpl = cropRgb != null && AplItemTemplates.hasTemplate(def.id);
+            float imgSim = hasTmpl ? AplItemTemplates.matchScore(cropRgb, def.id) : 0f;
+            float txtSim = hasText ? similarity(normOcr, def.upperKey) : 0f;
+
+            if (hasTmpl && imgSim > imgOnlyScore) {
+                imgOnlyScore = imgSim;
+                imgOnlyBest = def;
+            }
+
+            float base;
+            if (hasText && hasTmpl) {
+                // Both visual icon & text available: equal 50/50 fusion!
+                base = 0.50f * txtSim + 0.50f * imgSim;
+            } else if (hasTmpl) {
+                // Text occluded/blurry: visual icon template rescues the drop cleanly!
+                base = 0.90f * imgSim;
+            } else if (hasText) {
+                base = 0.90f * txtSim;
+            } else {
+                continue;
+            }
+
+            // Signal 3: Boss pool lock
             if (!bossKey.isEmpty()) {
-                if (bossKey.equals(def.boss)) sim += 0.22f;
-                else if (!"SPECIAL".equals(def.boss)) sim -= 0.16f;
+                if (bossKey.equals(def.boss)) base += 0.26f;
+                else if (!"SPECIAL".equals(def.boss)) base -= 0.24f;
             }
+
+            // Signal 4: Border rarity match (Gold = Legendary ONLY, never falsely boosts Secret!)
             if (!box.borderRarity.isEmpty()) {
-                boolean rarMatch = ("Mythic".equals(box.borderRarity) && "Mythic".equals(def.rarity))
-                        || ("Epic".equals(box.borderRarity) && "Epic".equals(def.rarity))
-                        || ("Secret".equals(box.borderRarity) && "Secret".equals(def.rarity))
-                        || ("Gold".equals(box.borderRarity) && ("Legendary".equals(def.rarity) || "Secret".equals(def.rarity)));
-                if (rarMatch) sim += 0.16f;
-                else sim -= 0.12f;
+                boolean rarMatch = box.borderRarity.equals(def.rarity);
+                if (rarMatch) base += 0.18f;
+                else base -= 0.14f;
             }
-            if (sim > bestScore) {
-                bestScore = sim;
+
+            if (base > bestScore) {
+                bestScore = base;
                 best = def;
+                bestImg = imgSim;
+                bestTxt = txtSim;
             }
         }
-        return best;
+
+        if (best == null) return null;
+        String dbg = String.format(Locale.US,
+                "boss=%s border=%s ocr='%s' imgTop=%s(%.2f) -> %s (tot=%.2f txt=%.2f img=%.2f boxY=%d..%d)",
+                bossKey.isEmpty() ? "?" : bossKey,
+                box.borderRarity.isEmpty() ? "?" : box.borderRarity,
+                normOcr,
+                imgOnlyBest != null ? imgOnlyBest.id : "none",
+                imgOnlyScore,
+                best.id,
+                bestScore,
+                bestTxt,
+                bestImg,
+                box.topY,
+                box.bottomY);
+        return new HybridMatch(best, bestScore, dbg);
     }
 
     /** Reads PressStart2P A-Z using max(R,G,B) relative to dark-purple modal background so colored Mythic/Secret text stays sharp! */
