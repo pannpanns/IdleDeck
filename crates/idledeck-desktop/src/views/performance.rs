@@ -11,8 +11,6 @@ use crate::widgets::{
     BtnVariant, deck_button, label_styled, label_wrapped, matte_card, segmented_row, two_columns_top,
 };
 
-const FPS_PRESETS: [u32; 5] = [10, 15, 20, 30, 60];
-const FPS_LABELS: [&str; 5] = ["10", "15", "20", "30", "60"];
 const TRIM_PRESETS: [u32; 5] = [0, 10, 30, 60, 300];
 const GRID_FPS_PRESETS: [u8; 5] = [2, 5, 10, 15, 30];
 const GRID_FPS_LABELS: [&str; 5] = ["2", "5", "10", "15", "30"];
@@ -28,8 +26,8 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
         ui,
         tr(
             lang,
-            "Configure FPS cap, Auto RAM Trim interval, HD stream quality, and live device activity logs",
-            "Atur batas FPS, Auto Trim RAM per detik, kualitas stream HD, dan riwayat aktivitas HP",
+            "Configure Auto RAM Trim interval, HD stream quality, Live Grid FPS, and live device activity logs",
+            "Atur Auto Trim RAM per detik, kualitas stream HD, FPS Live Grid, dan riwayat aktivitas HP",
         ),
         12.5,
         Weight::Regular,
@@ -57,54 +55,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
 fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
     let lang = app.lang();
 
-    // 1. FPS Cap
-    matte_card(ui, pal, col_w, 14.0, |ui| {
-        let iw = ui.available_width();
-        ui.horizontal(|ui| {
-            label_styled(ui, tr(lang, "FPS Cap", "Batas FPS"), 14.5, Weight::Bold, pal.text);
-            ui.space(8.0);
-            let badge = format!("{}: {} FPS", tr(lang, "Current", "Saat ini"), app.engine.fps_cap);
-            label_styled(ui, &badge, 12.0, Weight::Medium, pal.muted);
-        });
-        ui.space(6.0);
-        let cur_fps = FPS_PRESETS.iter().position(|&v| v == app.engine.fps_cap).unwrap_or(usize::MAX);
-        if let Some(i) = segmented_row(ui, pal, &FPS_LABELS, cur_fps, iw.min(400.0), 36.0) {
-            let fps = FPS_PRESETS[i];
-            app.engine.fps_cap = fps;
-            app.fps_input_draft = fps.to_string();
-            app.send_cmd(ClientMessage::SetFpsCap { fps });
-            ui.ctx.toast(Some(Icon::Check), format!("FPS cap: {fps} FPS"));
-        }
-        ui.space(8.0);
-        ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::new(&mut app.fps_input_draft)
-                    .hint("5..120")
-                    .width(100.0)
-                    .corner(9.0),
-            );
-            if deck_button(ui, pal, tr(lang, "Apply FPS", "Terapkan FPS"), BtnVariant::Secondary, None, 36.0, None)
-                .clicked
-            {
-                if let Ok(v) = app.fps_input_draft.trim().parse::<u32>() {
-                    let fps = v.clamp(5, 120);
-                    app.engine.fps_cap = fps;
-                    app.fps_input_draft = fps.to_string();
-                    app.send_cmd(ClientMessage::SetFpsCap { fps });
-                    ui.ctx.toast(Some(Icon::Check), format!("FPS cap applied: {fps} FPS"));
-                } else {
-                    ui.ctx.toast(
-                        Some(Icon::Warning),
-                        tr(lang, "Enter an FPS number between 5 and 120", "Masukkan angka FPS antara 5 sampai 120"),
-                    );
-                }
-            }
-        });
-    });
-
-    ui.space(12.0);
-
-    // 2. Auto Trim RAM (Seconds)
+    // 1. Auto Trim RAM (Seconds)
     let trim_labels = [tr(lang, "Off", "Mati"), "10s", "30s", "1m", "5m"];
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();

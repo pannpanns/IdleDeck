@@ -1,8 +1,9 @@
-//! All 7 IdleDeck Desktop views plus the shared Glass Sidebar / collapsed Rail.
+//! All 8 IdleDeck Desktop views plus the shared Glass Sidebar / collapsed Rail.
 
 pub mod adb_scrcpy;
 pub mod automation;
 pub mod full_view;
+pub mod inventory;
 pub mod live_grid;
 pub mod performance;
 pub mod phone_screen;
@@ -56,6 +57,7 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     let items = [
         (Tab::LiveGrid, Icon::Grid, tr(lang, "Live Grid", "Live Grid")),
         (Tab::PhoneScreen, Icon::Smartphone, tr(lang, "Phone Screen", "Layar HP")),
+        (Tab::Inventory, Icon::Layers, tr(lang, "Inventory & Gems", "Inventaris & Gems")),
         (Tab::Slots, Icon::User, tr(lang, "Slots & Accounts", "Slot & Akun")),
         (Tab::Automation, Icon::Repeat, tr(lang, "Automation", "Otomasi")),
         (Tab::Performance, Icon::Sliders, tr(lang, "Performance", "Performa")),
@@ -209,10 +211,11 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     ui.painter().fill(div, 0.0, pal.border);
     ui.space(10.0);
 
-    // 7 Navigation Items with smooth sliding spring active indicator
+    // 8 Navigation Items with smooth sliding spring active indicator
     let nav_items = [
         (Tab::LiveGrid, Icon::Grid, tr(lang, "Live Grid", "Live Grid")),
         (Tab::PhoneScreen, Icon::Smartphone, tr(lang, "Phone Screen", "Layar HP")),
+        (Tab::Inventory, Icon::Layers, tr(lang, "Inventory & Gems", "Inventaris & Gems")),
         (Tab::Slots, Icon::User, tr(lang, "Slots & Accounts", "Slot & Akun")),
         (Tab::Automation, Icon::Repeat, tr(lang, "Automation", "Otomasi")),
         (Tab::Performance, Icon::Sliders, tr(lang, "Performance", "Performa")),
@@ -294,7 +297,7 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     };
     let upd_h = if update_pill_lbl.is_some() { 38.0 } else { 0.0 };
 
-    let tel_h = 128.0;
+    let tel_h = 108.0;
     let spacer = (ui.available_height() - tel_h - upd_h - 8.0).max(12.0);
     ui.space(spacer);
 
@@ -337,11 +340,6 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     } else {
         "—".into()
     };
-    let fps_str = if connected && app.engine.fps_cap > 0 {
-        format!("{} FPS", app.engine.fps_cap)
-    } else {
-        "—".into()
-    };
     let adb_str = if app.adb_devices.is_empty() {
         tr(lang, "None", "Tidak ada").into()
     } else {
@@ -354,8 +352,6 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         let v1 = ui.layout_text(&ram_str, &TextStyle::new(11.0).weight(Weight::Semibold));
         let k2 = ui.layout_text("CPU / Bat", &TextStyle::new(11.0));
         let v2 = ui.layout_text(&temp_str, &TextStyle::new(11.0).weight(Weight::Semibold));
-        let k3 = ui.layout_text(tr(lang, "FPS Cap", "Batas FPS"), &TextStyle::new(11.0));
-        let v3 = ui.layout_text(&fps_str, &TextStyle::new(11.0).weight(Weight::Semibold));
         let k4 = ui.layout_text("USB / ADB", &TextStyle::new(11.0));
         let v4 = ui.layout_text(&adb_str, &TextStyle::new(11.0).weight(Weight::Semibold));
 
@@ -378,12 +374,9 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         p.text(vec2(x0, tel_r.min.y + 62.0), &k2, pal.muted);
         p.text(vec2(xr - v2.size.x, tel_r.min.y + 62.0), &v2, pal.text);
 
-        p.text(vec2(x0, tel_r.min.y + 84.0), &k3, pal.muted);
-        p.text(vec2(xr - v3.size.x, tel_r.min.y + 84.0), &v3, pal.text);
-
-        p.text(vec2(x0, tel_r.min.y + 105.0), &k4, pal.muted);
+        p.text(vec2(x0, tel_r.min.y + 84.0), &k4, pal.muted);
         p.text(
-            vec2(xr - v4.size.x, tel_r.min.y + 105.0),
+            vec2(xr - v4.size.x, tel_r.min.y + 84.0),
             &v4,
             if app.adb_devices.is_empty() { pal.faint } else { pal.success },
         );

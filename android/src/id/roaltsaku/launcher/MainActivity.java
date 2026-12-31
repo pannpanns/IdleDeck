@@ -422,8 +422,49 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public byte[] captureLiveTileJpeg(int slotId, int maxWidth, int quality, int[] outDims) {
-            return null;
+        public byte[] captureLiveTileJpeg(final int slotId, final int maxWidth, final int quality, final int[] outDims) {
+            if (!isResumedNow || activeTab != GRID || isDestroyed()) return null;
+            final Tile t = tiles.get(slotId);
+            if (t == null || !t.virtual || t.image == null || !t.image.isAvailable()) return null;
+            final android.graphics.Bitmap[] holder = new android.graphics.Bitmap[1];
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            runOnUiThread(() -> {
+                try {
+                    if (!isDestroyed() && t.image != null && t.image.isAvailable()) {
+                        int vw = t.image.getWidth();
+                        int vh = t.image.getHeight();
+                        if (vw > 0 && vh > 0) {
+                            int capW = maxWidth > 0 ? Math.min(vw, maxWidth) : vw;
+                            int capH = Math.max(1, Math.round((float) vh * capW / (float) vw));
+                            holder[0] = t.image.getBitmap(capW, capH);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    latch.countDown();
+                }
+            });
+            try {
+                latch.await(60, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            android.graphics.Bitmap bmp = holder[0];
+            if (bmp == null) return null;
+            try {
+                int w = bmp.getWidth();
+                int h = bmp.getHeight();
+                if (outDims != null && outDims.length >= 2) {
+                    outDims[0] = w;
+                    outDims[1] = h;
+                }
+                int q = Math.max(40, Math.min(96, quality <= 0 ? 78 : quality));
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(32768);
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, out);
+                return out.toByteArray();
+            } finally {
+                bmp.recycle();
+            }
         }
     };
 
@@ -1114,7 +1155,7 @@ public class MainActivity extends Activity {
         LinearLayout row = makeRow(parent, 10);
         metricActiveVal = addMetricTile(row, I18n.tr("SLOTS", "SLOT"), "0 / 0");
         metricRamVal = addMetricTile(row, "RAM", "—");
-        metricFpsVal = addMetricTile(row, "FPS", "120");
+        metricFpsVal = null;
         metricTempVal = addMetricTile(row, "CPU / BAT", "—");
     }
 
@@ -1739,77 +1780,11 @@ public class MainActivity extends Activity {
 
     private void buildPerformanceCard(LinearLayout parent) {
         LinearLayout card = makeCard(parent);
-        makeSectionTitle(card, I18n.tr("Performance, FPS Cap & Auto Trim RAM", "Performa, Cap FPS & Auto Trim RAM"));
+        makeSectionTitle(card, I18n.tr("Performance & Auto Trim RAM", "Performa & Auto Trim RAM"));
+        fpsInput = null;
+        for (int i = 0; i < fpsButtons.length; i++) fpsButtons[i] = null;
 
-        makeMutedNote(card,
-                I18n.tr("Custom FPS Cap (5-120): virtual displays pace accurately at 10/15 FPS; phone panel uses 30 Hz floor for <=30 FPS.",
-                        "Cap FPS kustom (5-120): layar virtual ditahan persis di 10/15 FPS; layar HP memakai batas min panel 30 Hz untuk <=30 FPS."),
-                8);
-        LinearLayout fpsRow = makeRow(card, 6);
-        for (int i = 0; i < FPS_OPTIONS.length; i++) {
-            final int fps = FPS_OPTIONS[i];
-            fpsButtons[i] = makeActionButton(
-                    fpsRow, FPS_LABELS[i],
-                    theme.cardAlt, theme.textPrimary, theme.border, 36,
-                    new Runnable() {
-                        @Override
-                        public void run() {
-                            applyFpsCap(fps);
-                        }
-                    });
-            fpsButtons[i].setTextSize(12);
-        }
-
-        LinearLayout fpsCustomRow = makeRow(card, 8);
-        fpsInput = new EditText(this);
-        fpsInput.setHint(I18n.tr("Custom FPS (5 - 120)", "Input FPS bebas (5 - 120)"));
-        fpsInput.setHintTextColor(theme.textMuted);
-        fpsInput.setTextColor(theme.textPrimary);
-        fpsInput.setTextSize(13);
-        fpsInput.setSingleLine(true);
-        fpsInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        fpsInput.setBackground(roundedBox(theme.cardAlt, theme.border, 10));
-        fpsInput.setPadding(dp(12), dp(6), dp(12), dp(6));
-        int savedFps = prefs.getInt(KEY_FPS_CAP, 0);
-        if (savedFps >= 5 && savedFps <= 120) {
-            fpsInput.setText(String.valueOf(savedFps));
-        }
-        fpsCustomRow.addView(fpsInput, new LinearLayout.LayoutParams(0, dp(38), 1f));
-
-        Button btnApplyFps = new Button(this);
-        btnApplyFps.setText(I18n.tr("Apply FPS", "Terapkan FPS"));
-        btnApplyFps.setAllCaps(false);
-        btnApplyFps.setTextSize(12);
-        btnApplyFps.setTypeface(Typeface.DEFAULT_BOLD);
-        btnApplyFps.setTextColor(theme.accentText);
-        btnApplyFps.setStateListAnimator(null);
-        btnApplyFps.setBackground(roundedBox(theme.accent, 0, 10));
-        btnApplyFps.setPadding(dp(12), 0, dp(12), 0);
-        btnApplyFps.setMinWidth(0);
-        btnApplyFps.setMinimumWidth(0);
-        btnApplyFps.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                flashTap(v);
-                String raw = fpsInput.getText().toString().trim();
-                if (!raw.matches("\\d{1,3}")) {
-                    Toast.makeText(MainActivity.this, I18n.tr("Enter a value between 5 and 120", "Masukkan angka 5 sampai 120"), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                int val = Integer.parseInt(raw);
-                if (val < 5 || val > 120) {
-                    Toast.makeText(MainActivity.this, I18n.tr("FPS must be between 5 and 120", "Nilai FPS harus antara 5 dan 120"), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                applyFpsCap(val);
-            }
-        });
-        LinearLayout.LayoutParams fpsBtnLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
-        fpsBtnLp.leftMargin = dp(8);
-        fpsCustomRow.addView(btnApplyFps, fpsBtnLp);
-
-        makeMutedNote(card, I18n.tr("Auto Trim RAM Schedule (RUNNING_CRITICAL)", "Jadwal Auto Trim RAM (RUNNING_CRITICAL)"), 12);
+        makeMutedNote(card, I18n.tr("Auto Trim RAM Schedule (RUNNING_CRITICAL)", "Jadwal Auto Trim RAM (RUNNING_CRITICAL)"), 8);
         String[] tLabels = trimLabels();
         LinearLayout trimRow = makeRow(card, 6);
         for (int i = 0; i < TRIM_INTERVALS.length; i++) {
@@ -2334,6 +2309,7 @@ public class MainActivity extends Activity {
         if (currentFpsCap != renderedFpsCap) {
             renderedFpsCap = currentFpsCap;
             for (int i = 0; i < fpsButtons.length; i++) {
+                if (fpsButtons[i] == null) continue;
                 boolean active = (FPS_OPTIONS[i] == currentFpsCap);
                 fpsButtons[i].setBackground(roundedBox(
                         active ? theme.accent : theme.cardAlt,

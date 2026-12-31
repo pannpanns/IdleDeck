@@ -1,6 +1,7 @@
 //! Live Grid primary cockpit + clean Onboarding, Connecting, and Error states.
 
 use idledeck_core::client::{ConnectionPhase, ControllerAction};
+use idledeck_core::config::TileSize;
 use idledeck_proto::{ClientMessage, SlotSnapshot, TouchAction, clamp_uv};
 use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
@@ -10,6 +11,7 @@ use crate::state::DeskApp;
 use crate::theme::Palette;
 use crate::widgets::{
     BtnVariant, deck_button, grid_columns, hold_stop_button, label_styled, label_wrapped, matte_card, paint_dot,
+    segmented_row,
 };
 
 pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
@@ -266,63 +268,63 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             let summary = format!("·  {active} / {total} {}", tr(lang, "active", "aktif"));
             label_styled(ui, &summary, 13.0, Weight::Medium, pal.muted);
 
-            let right_w = 108.0 + 86.0 + 110.0 + 124.0 + 84.0 + 82.0 + 84.0 + 6.0 * 8.0;
+            let right_w = 104.0 + 84.0 + 106.0 + 114.0 + 114.0 + 80.0 + 80.0 + 6.0 * 8.0;
             let spacer = (ui.available_width() - right_w).max(12.0);
             ui.space(spacer);
 
-            if hold_stop_button(ui, pal, &mut app.hold_stop, 108.0, 36.0) {
+            if hold_stop_button(ui, pal, &mut app.hold_stop, 104.0, 36.0) {
                 app.send_cmd(ClientMessage::StopAll);
             }
 
             let pulih_var = if app.engine.guard_active { BtnVariant::Success } else { BtnVariant::Secondary };
             let pulih_ic = if app.engine.guard_active { Some(Icon::Check) } else { None };
-            if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(86.0), 36.0, pulih_ic).clicked {
+            if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(84.0), 36.0, pulih_ic).clicked {
                 app.open_guard_modal();
             }
 
             let rec_var = if app.engine.auto_reconnect { BtnVariant::Success } else { BtnVariant::Secondary };
             let rec_ic = if app.engine.auto_reconnect { Some(Icon::Check) } else { None };
-            if deck_button(ui, pal, "Reconnect", rec_var, Some(110.0), 36.0, rec_ic).clicked {
+            if deck_button(ui, pal, "Reconnect", rec_var, Some(106.0), 36.0, rec_ic).clicked {
                 let next = !app.engine.auto_reconnect;
                 app.send_cmd(ClientMessage::SetAutoReconnect { enabled: next });
             }
 
             let ctl_var = if app.config.direct_grid_control { BtnVariant::Success } else { BtnVariant::Secondary };
-            let ctl_ic = if app.config.direct_grid_control { Some(Icon::Check) } else { None };
-            if deck_button(
-                ui,
-                pal,
-                tr(lang, "Grid Control", "Kontrol Grid"),
-                ctl_var,
-                Some(124.0),
-                36.0,
-                ctl_ic,
-            )
-            .clicked
-            {
+            let ctl_ic = if app.config.direct_grid_control { Some(Icon::Check) } else { Some(Icon::Lock) };
+            let ctl_lbl = if app.config.direct_grid_control {
+                tr(lang, "Control: ON", "Kontrol: ON")
+            } else {
+                tr(lang, "View Only", "Pantau Saja")
+            };
+            if deck_button(ui, pal, ctl_lbl, ctl_var, Some(114.0), 36.0, ctl_ic).clicked {
                 app.config.direct_grid_control = !app.config.direct_grid_control;
                 app.save_config(ui.ctx);
                 ui.ctx.toast(
                     Some(Icon::Check),
                     if app.config.direct_grid_control {
-                        tr(lang, "Direct Live Grid touch control enabled", "Kontrol sentuh langsung Live Grid aktif")
+                        tr(lang, "Grid Control enabled (tap/drag active)", "Kontrol Grid aktif (klik/geser menyala)")
                     } else {
-                        tr(lang, "Direct Live Grid control paused (click tile for Full View)", "Kontrol langsung Live Grid dimatikan")
+                        tr(lang, "View Only mode enabled (tiles locked)", "Mode Pantau Saja aktif (sentuhan grid dikunci)")
                     },
                 );
             }
 
-            let zoom_lbl = if app.config.large_tiles {
-                tr(lang, "Compact", "Ringkas")
-            } else {
-                tr(lang, "Expand", "Perbesar")
+            let sz_idx = match app.config.tile_size {
+                TileSize::Small => 0,
+                TileSize::Medium => 1,
+                TileSize::Large => 2,
             };
-            if deck_button(ui, pal, zoom_lbl, BtnVariant::Secondary, Some(84.0), 36.0, None).clicked {
-                app.config.large_tiles = !app.config.large_tiles;
+            if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, 114.0, 36.0) {
+                app.config.tile_size = match picked {
+                    0 => TileSize::Small,
+                    2 => TileSize::Large,
+                    _ => TileSize::Medium,
+                };
+                app.config.large_tiles = app.config.tile_size == TileSize::Large;
                 app.save_config(ui.ctx);
             }
 
-            if deck_button(ui, pal, "Join All", BtnVariant::Secondary, Some(82.0), 36.0, None).clicked {
+            if deck_button(ui, pal, "Join All", BtnVariant::Secondary, Some(80.0), 36.0, None).clicked {
                 app.send_cmd(ClientMessage::JoinAll);
             }
 
@@ -331,7 +333,7 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             } else {
                 "Fit All"
             };
-            if deck_button(ui, pal, fit_lbl, BtnVariant::Primary, Some(84.0), 36.0, None).clicked {
+            if deck_button(ui, pal, fit_lbl, BtnVariant::Primary, Some(80.0), 36.0, None).clicked {
                 if app.engine.batch_fitting {
                     app.send_cmd(ClientMessage::CancelFitAll);
                 } else {
@@ -359,11 +361,20 @@ fn draw_tiles(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     }
 
     let avail_w = ui.available_width();
-    let cols = grid_columns(avail_w, app.config.large_tiles, slots.len());
-    let gap = 14.0;
-    let tile_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(220.0);
+    let cols = grid_columns(avail_w, app.config.tile_size, slots.len());
+    let gap = match app.config.tile_size {
+        TileSize::Small => 10.0,
+        TileSize::Medium => 14.0,
+        TileSize::Large => 16.0,
+    };
+    let min_tile = match app.config.tile_size {
+        TileSize::Small => 176.0,
+        TileSize::Medium => 220.0,
+        TileSize::Large => 300.0,
+    };
+    let tile_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(min_tile);
     let stage_h = (tile_w - 16.0) * 9.0 / 16.0;
-    let tile_h = stage_h + 68.0;
+    let tile_h = stage_h + 64.0;
 
     let mut i = 0usize;
     while i < slots.len() {
@@ -385,22 +396,6 @@ fn draw_tiles(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             ui.space(gap);
         }
     }
-
-    ui.space(10.0);
-    let hint_line = if app.config.direct_grid_control {
-        tr(
-            lang,
-            "Grid Control active: click & drag directly on any tile  ·  Right-click = Back  ·  Scroll = Zoom  ·  Double-click for Full View.",
-            "Kontrol Grid aktif: klik & geser langsung di tiap layar  ·  Klik kanan = Back  ·  Scroll = Zoom  ·  Klik 2× untuk Full View.",
-        )
-    } else {
-        tr(
-            lang,
-            "Click any screen for Full View  ·  Click slot name to rename  ·  Hold Stop All 1.2s to end all sessions.",
-            "Ketuk layar untuk Full View  ·  Ketuk nama slot untuk rename  ·  Tahan Stop Semua 1,2 detik untuk hentikan semua sesi.",
-        )
-    };
-    label_styled(ui, hint_line, 11.5, Weight::Regular, pal.faint);
 }
 
 fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, slot: &SlotSnapshot) {
@@ -414,16 +409,12 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
 
     let stage_r = Rect::from_min_size(
         card_r.min + vec2(8.0, 8.0),
-        vec2(card_r.width() - 16.0, card_r.height() - 68.0),
+        vec2(card_r.width() - 16.0, card_r.height() - 64.0),
     );
     let stage_id = ui.make_id(("stage", slot.slot_id));
     let can_direct = app.config.direct_grid_control && slot.on_vd && !slot.container_only;
-    let stage_resp = ui.interact(
-        stage_id,
-        stage_r,
-        if can_direct { Sense::Drag } else { Sense::Click },
-    );
     if can_direct {
+        let stage_resp = ui.interact(stage_id, stage_r, Sense::Drag);
         if stage_resp.held {
             ui.ctx.cursor = Cursor::Grab;
         } else if stage_resp.hovered {
@@ -471,18 +462,16 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
                 duration_ms: 140,
             });
         }
-    } else {
+    } else if !slot.on_vd {
+        let stage_resp = ui.interact(stage_id, stage_r, Sense::Click);
         if stage_resp.hovered {
             ui.ctx.cursor = Cursor::Pointer;
         }
         if stage_resp.clicked {
-            if slot.on_vd && !slot.container_only {
-                app.open_full_view(slot.slot_id);
-            } else {
-                app.send_cmd(ClientMessage::FitSlot { slot_id: slot.slot_id });
-            }
+            app.send_cmd(ClientMessage::FitSlot { slot_id: slot.slot_id });
         }
     }
+    // When View Only mode is active on a live slot, stage intentionally ignores all touch/click/scroll!
 
     {
         let mut p = ui.painter();
@@ -506,8 +495,9 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
     }
 
     let foot_y = stage_r.max.y + 8.0;
-    let btn_group_w = 152.0;
-    let title_w = (card_r.width() - btn_group_w - 22.0).max(80.0);
+    let compact = card_r.width() < 260.0;
+    let btn_group_w = if compact { 104.0 } else { 152.0 };
+    let title_w = (card_r.width() - btn_group_w - 20.0).max(60.0);
     let title_r = Rect::from_min_size(vec2(card_r.min.x + 10.0, foot_y), vec2(title_w, 42.0));
     let title_id = ui.make_id(("tile_rename", slot.slot_id));
     let title_resp = ui.interact(title_id, title_r, Sense::Click);
@@ -550,11 +540,13 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
             let fit_lbl = if slot.fitting {
                 "..."
             } else if slot.on_vd && !slot.container_only {
-                tr(lang, "Options", "Opsi")
+                if compact { tr(lang, "Opt", "Opsi") } else { tr(lang, "Options", "Opsi") }
             } else {
                 "Fit"
             };
-            if deck_button(ui, pal, fit_lbl, BtnVariant::Secondary, Some(66.0), 32.0, None).clicked {
+            let opt_w = if compact { 44.0 } else { 66.0 };
+            let fv_w = if compact { 52.0 } else { 76.0 };
+            if deck_button(ui, pal, fit_lbl, BtnVariant::Secondary, Some(opt_w), 32.0, None).clicked {
                 if slot.on_vd && !slot.container_only {
                     app.open_session_modal(slot);
                 } else {
@@ -563,7 +555,17 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
             }
             let fv_var = if slot.on_vd { BtnVariant::Primary } else { BtnVariant::Ghost };
             ui.add_enabled(slot.on_vd, |ui| {
-                if deck_button(ui, pal, "Full view", fv_var, Some(76.0), 32.0, None).clicked {
+                if deck_button(
+                    ui,
+                    pal,
+                    if compact { "Full" } else { "Full view" },
+                    fv_var,
+                    Some(fv_w),
+                    32.0,
+                    None,
+                )
+                .clicked
+                {
                     app.open_full_view(slot.slot_id);
                 }
             });
@@ -649,7 +651,14 @@ fn draw_bottom_log_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         });
 
         ui.space(8.0);
-        let box_h = 164.0;
+        // Adaptive log box height grows automatically when tiles are Small or Medium
+        let base_h = match app.config.tile_size {
+            TileSize::Small => 380.0,
+            TileSize::Medium => 280.0,
+            TileSize::Large => 220.0,
+        };
+        let win_rem = (ui.ctx.screen.height() - ui.next_pos().y - 52.0).max(base_h);
+        let box_h = win_rem.min(480.0);
         let log_rect = ui.allocate(vec2(iw, box_h));
         ui.painter().fill(log_rect, Corner::Radius(10.0), pal.input);
         ui.painter().stroke(log_rect, Corner::Radius(10.0), 1.0, pal.border);

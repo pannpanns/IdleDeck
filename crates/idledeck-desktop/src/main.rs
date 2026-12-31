@@ -12,10 +12,13 @@ mod views;
 mod widgets;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use idledeck_core::adb::{AdbEvent, AdbRequest, AdbWorker};
+use idledeck_core::apl_tracker::{find_item_def, spawn_apl_scanner};
 use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent, spawn_controller};
 use idledeck_core::updater::{UpdateEvent, UpdateRequest, spawn_updater};
+use idledeck_proto::PHONE_SCREEN_SLOT_ID;
 use rust_glass::context::HostCommand;
 use rust_glass::input::Key;
 use rust_glass::prelude::*;
@@ -60,6 +63,10 @@ impl DeskApp {
                     self.engine = *state;
                 }
                 ControllerEvent::FrameReceived(frame) => {
+                    if frame.slot_id != PHONE_SCREEN_SLOT_ID {
+                        self.latest_frames_rgba
+                            .insert(frame.slot_id, (frame.width, frame.height, frame.rgba.clone()));
+                    }
                     let image_id = ctx.add_image(frame.width, frame.height, frame.rgba);
                     if let Some(old) = self.textures.insert(
                         frame.slot_id,
@@ -122,6 +129,57 @@ impl DeskApp {
             }
         }
 
+        let mut apl_events = Vec::new();
+        if let Some(rx) = &mut self.apl_rx {
+            while let Ok(ev) = rx.try_recv() {
+                apl_events.push(ev);
+            }
+        }
+        for res in apl_events {
+            let mut changed = false;
+            {
+                let acc = self.apl_store.ensure_account(res.slot_id, &res.account_name);
+                acc.last_scan_hms = res.timestamp_hms.clone();
+                acc.last_ocr_raw = res.raw_text.clone();
+                if let Some(b) = res.blue_gems {
+                    acc.blue_gems = Some(b);
+                    if acc.session_start_blue_gems.is_none() {
+                        acc.session_start_blue_gems = Some(b);
+                    }
+                    changed = true;
+                }
+                if let Some(p) = res.pink_gems {
+                    acc.pink_gems = Some(p);
+                    changed = true;
+                }
+            }
+            for item_id in &res.detected_item_ids {
+                self.apl_store
+                    .record_drop(res.slot_id, &res.account_name, item_id, 1, "Auto OCR");
+                if let Some(def) = find_item_def(item_id) {
+                    ctx.toast(
+                        Some(Icon::Check),
+                        format!("{} got {} [{}]!", res.account_name, def.name, def.rarity.label()),
+                    );
+                }
+                changed = true;
+            }
+            if changed {
+                self.apl_store.save();
+            }
+        }
+
+        // Background periodic APL Gems & Raid Drop scan (every 8s when Auto-Scan is enabled)
+        if self.config.auto_scan_apl && self.is_connected() && !self.latest_frames_rgba.is_empty() {
+            let due = self
+                .last_apl_autoscan
+                .is_none_or(|t| t.elapsed().as_secs() >= 8);
+            if due {
+                self.last_apl_autoscan = Some(Instant::now());
+                let _ = self.trigger_apl_scan_all();
+            }
+        }
+
         let mut upd_events = Vec::new();
         if let Some(rx) = &mut self.upd_rx {
             while let Ok(ev) = rx.try_recv() {
@@ -157,11 +215,12 @@ impl DeskApp {
         let tab_num = match self.tab {
             Tab::LiveGrid => 1,
             Tab::PhoneScreen => 2,
-            Tab::Slots => 3,
-            Tab::Automation => 4,
-            Tab::Performance => 5,
-            Tab::AdbScrcpy => 6,
-            Tab::Settings => 7,
+            Tab::Inventory => 3,
+            Tab::Slots => 4,
+            Tab::Automation => 5,
+            Tab::Performance => 6,
+            Tab::AdbScrcpy => 7,
+            Tab::Settings => 8,
         };
         if let Some(slot_id) = self.focused_slot {
             1000 + (slot_id.unsigned_abs() & 0xFFFF)
@@ -188,6 +247,7 @@ impl App for DeskApp {
         let (ctrl_ev_tx, ctrl_ev_rx) = mpsc::unbounded_channel();
         let (adb_ev_tx, adb_ev_rx) = mpsc::unbounded_channel();
         let (upd_ev_tx, upd_ev_rx) = mpsc::unbounded_channel();
+        let (apl_ev_tx, apl_ev_rx) = mpsc::unbounded_channel();
 
         let _guard = self.runtime.enter();
         let ctrl_tx = spawn_controller(ctrl_ev_tx, Arc::clone(&wake_fn));
@@ -198,7 +258,8 @@ impl App for DeskApp {
             adb_ev_tx,
             Arc::clone(&wake_fn),
         );
-        let upd_tx = spawn_updater(upd_ev_tx, wake_fn);
+        let upd_tx = spawn_updater(upd_ev_tx, Arc::clone(&wake_fn));
+        let apl_tx = spawn_apl_scanner(apl_ev_tx, wake_fn);
 
         self.ctrl_tx = Some(ctrl_tx);
         self.ctrl_rx = Some(ctrl_ev_rx);
@@ -206,6 +267,8 @@ impl App for DeskApp {
         self.adb_rx = Some(adb_ev_rx);
         self.upd_tx = Some(upd_tx);
         self.upd_rx = Some(upd_ev_rx);
+        self.apl_tx = Some(apl_tx);
+        self.apl_rx = Some(apl_ev_rx);
 
         // Auto-check GitHub Releases silently on startup
         if self.config.auto_check_updates {
@@ -256,14 +319,16 @@ impl App for DeskApp {
                 } else if ctx.input.take_key(Key::Char('2')) {
                     Some(Tab::PhoneScreen)
                 } else if ctx.input.take_key(Key::Char('3')) {
-                    Some(Tab::Slots)
+                    Some(Tab::Inventory)
                 } else if ctx.input.take_key(Key::Char('4')) {
-                    Some(Tab::Automation)
+                    Some(Tab::Slots)
                 } else if ctx.input.take_key(Key::Char('5')) {
-                    Some(Tab::Performance)
+                    Some(Tab::Automation)
                 } else if ctx.input.take_key(Key::Char('6')) {
-                    Some(Tab::AdbScrcpy)
+                    Some(Tab::Performance)
                 } else if ctx.input.take_key(Key::Char('7')) {
+                    Some(Tab::AdbScrcpy)
+                } else if ctx.input.take_key(Key::Char('8')) {
                     Some(Tab::Settings)
                 } else {
                     None
@@ -320,6 +385,7 @@ impl App for DeskApp {
                     ui.padded(vec2(6.0, 6.0), |ui| match self.tab {
                         Tab::LiveGrid => views::live_grid::draw(self, ui, pal),
                         Tab::PhoneScreen => {}
+                        Tab::Inventory => views::inventory::draw(ui, self, pal),
                         Tab::Slots => views::slots::draw(self, ui, pal),
                         Tab::Automation => views::automation::draw(ui, self, pal),
                         Tab::Performance => views::performance::draw(ui, self, pal),

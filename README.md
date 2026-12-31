@@ -8,15 +8,15 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 | Platform | File | Notes |
 | :--- | :--- | :--- |
-| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.7.1/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
-| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.7.1/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
-| **Android (10+ / API 29+)** | [IdleDeck-Android-1.0.2.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.7.1/IdleDeck-Android-1.0.2.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required). |
+| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.8.0/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
+| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.8.0/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
+| **Android (10+ / API 29+)** | [IdleDeck-Android-1.0.3.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.8.0/IdleDeck-Android-1.0.3.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required). |
 
 ## Key Features
 
 - **Live Grid & Full View**: Monitor up to 5 virtual Roblox displays at once, rename accounts cleanly (`Slot (AccountName)`), trigger `Fit All` / `Join All` / `Recover`, hold `Stop All` (1.2s safety hold), and control any slot directly with mouse drag, scroll, and keyboard input.
 - **Live Phone Screen (`Ctrl+2`)**: Mirror and control the phone's full main screen (`Display 0`, portrait or landscape) remotely over Wi-Fi or Tailscale with `Back` / `Home` / `Recents` / `Notif` / `Wake` controls and 1-click shortcuts (`Update Roblox (Play Store)`, `IdleDeck`, `Tailscale`, `Shizuku`, `Phone Settings`).
-- **Automation & Monitoring**: Built-in Anti-AFK (Jump or Safe Tap), Auto-Reconnect, RAM Auto-Trim, Custom FPS Cap (`5-120`), real-time CPU/Battery temperature telemetry, and HD Discord Webhook reports.
+- **Inventory & Gems (`Ctrl+3`)**: Per-account **Anime Pixel Legends** tracker with top-right Blue/Pink Gems OCR detection, session gain tracking, and a complete Raid Drops catalog (**Arsenal Horror**, **Siege Golem**, **Owl Empress**, **Krampus**, and **Special/Retired** raids) separated per account.
 - **Bundled USB & ADB (`scrcpy`)**: Built-in `scrcpy` + `ADB` binaries with auto-refreshing device detection and an interactive ADB terminal (no manual path configuration required).
 - **5 Matched Themes & Bilingual UI**: `Modern Black Glass`, `True Black OLED`, `Graphite Slate`, `Forest Moss`, and `Paper Light`, plus instant switching between **English** (default) and **Bahasa Indonesia**.
 - **Built-in Auto-Updater**: Check and install new Windows releases directly from **Settings -> Updates**.

@@ -296,16 +296,35 @@ pub fn paint_dot(p: &mut Painter<'_>, center: Vec2, radius: f32, color: Color) {
     p.fill(r, Corner::Capsule, color);
 }
 
-/// Computes responsive Live Grid column count for a given available width.
-pub fn grid_columns(width: f32, large_tiles: bool, count: usize) -> usize {
-    if large_tiles {
-        if width >= 720.0 { 2 } else { 1 }
-    } else if count > 4 && width >= 940.0 {
-        3
-    } else if width >= 600.0 {
-        2
-    } else {
-        1
+/// Computes responsive Live Grid column count for a given available width and tile size (`Small`, `Medium`, `Large`).
+pub fn grid_columns(width: f32, size: idledeck_core::config::TileSize, count: usize) -> usize {
+    use idledeck_core::config::TileSize;
+    match size {
+        TileSize::Small => {
+            if count >= 5 && width >= 1040.0 {
+                5
+            } else if count >= 4 && width >= 860.0 {
+                4
+            } else if width >= 660.0 {
+                3
+            } else if width >= 440.0 {
+                2
+            } else {
+                1
+            }
+        }
+        TileSize::Medium => {
+            if count > 4 && width >= 940.0 {
+                3
+            } else if width >= 600.0 {
+                2
+            } else {
+                1
+            }
+        }
+        TileSize::Large => {
+            if width >= 720.0 { 2 } else { 1 }
+        }
     }
 }
 
@@ -332,9 +351,11 @@ mod tests {
 
     #[test]
     fn responsive_grid_columns_scale_cleanly() {
-        assert_eq!(grid_columns(1020.0, false, 5), 3);
-        assert_eq!(grid_columns(760.0, false, 5), 2);
-        assert_eq!(grid_columns(500.0, false, 5), 1);
-        assert_eq!(grid_columns(1020.0, true, 5), 2);
+        use idledeck_core::config::TileSize;
+        assert_eq!(grid_columns(1120.0, TileSize::Small, 5), 5);
+        assert_eq!(grid_columns(1020.0, TileSize::Medium, 5), 3);
+        assert_eq!(grid_columns(760.0, TileSize::Medium, 5), 2);
+        assert_eq!(grid_columns(500.0, TileSize::Medium, 5), 1);
+        assert_eq!(grid_columns(1020.0, TileSize::Large, 5), 2);
     }
 }

@@ -233,6 +233,15 @@ fn default_focus_fps() -> u8 {
     15
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TileSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -248,8 +257,10 @@ pub struct AppConfig {
     pub live_grid_fps: u8,
     #[serde(default = "default_focus_fps")]
     pub focus_fps: u8,
+    pub tile_size: TileSize,
     pub large_tiles: bool,
     pub direct_grid_control: bool,
+    pub auto_scan_apl: bool,
     pub auto_check_updates: bool,
     pub scrcpy: ScrcpySettings,
 }
@@ -267,8 +278,10 @@ impl Default for AppConfig {
             stream_preset: StreamPreset::Balanced,
             live_grid_fps: default_live_grid_fps(),
             focus_fps: default_focus_fps(),
+            tile_size: TileSize::Medium,
             large_tiles: false,
             direct_grid_control: true,
+            auto_scan_apl: true,
             auto_check_updates: true,
             scrcpy: ScrcpySettings::default(),
         }

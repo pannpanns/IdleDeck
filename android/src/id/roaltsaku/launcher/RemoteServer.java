@@ -255,7 +255,7 @@ public final class RemoteServer {
 
                 long elapsed = System.currentTimeMillis() - startMs;
                 long waitMs = frameIntervalMs - elapsed;
-                if (waitMs > 4L) Thread.sleep(waitMs);
+                if (waitMs > 2L) Thread.sleep(waitMs);
             } catch (InterruptedException e) {
                 break;
             } catch (Throwable ignored) {

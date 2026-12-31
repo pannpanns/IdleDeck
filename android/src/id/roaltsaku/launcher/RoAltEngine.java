@@ -539,6 +539,11 @@ public class RoAltEngine extends Binder {
         private boolean closed;
         boolean drainPending;
         long nextDrain;
+        final Object frameLock = new Object();
+        byte[] latestRgba;
+        int latestW, latestH, latestStride;
+        volatile long latestFrameMs;
+        volatile long streamInterestUntilMs;
 
         Preview(ImageReader source, VirtualDisplay vd) {
             this.source = source;
@@ -609,21 +614,38 @@ public class RoAltEngine extends Binder {
     }
     private final Map<Integer, Preview> previews = new ConcurrentHashMap<>();
 
-    // Don't sleep on the shared handler. Each background display has its own deadline.
+    // Drain VirtualDisplay frames immediately without artificial FPS cap, and cache latest RGBA in RAM when Desktop is streaming.
     private void paceVdFrame(int slotId, ImageReader r) {
         Preview p = previews.get(slotId);
         if (p == null || p.source != r || p.drainPending) return;
         long now = SystemClock.uptimeMillis();
-        if (now < p.nextDrain) {
-            p.drainPending = true;
-            frameHandler.postAtTime(() -> {
-                p.drainPending = false;
-                paceVdFrame(slotId, r);
-            }, p.nextDrain);
-            return;
-        }
         try (Image img = r.acquireLatestImage()) {
-            if (img != null) p.nextDrain = now + (currentFpsCap >= 60 ? 0 : 1000 / Math.max(5, currentFpsCap));
+            if (img != null && now < p.streamInterestUntilMs) {
+                Image.Plane[] planes = img.getPlanes();
+                if (planes != null && planes.length > 0) {
+                    Image.Plane plane = planes[0];
+                    ByteBuffer buf = plane.getBuffer();
+                    int w = img.getWidth();
+                    int h = img.getHeight();
+                    int rowStride = plane.getRowStride();
+                    int pixelStride = plane.getPixelStride();
+                    if (pixelStride == 4 && buf != null && w > 0 && h > 0) {
+                        int need = rowStride * h;
+                        synchronized (p.frameLock) {
+                            if (p.latestRgba == null || p.latestRgba.length < need) {
+                                p.latestRgba = new byte[need];
+                            }
+                            buf.rewind();
+                            int toCopy = Math.min(buf.remaining(), need);
+                            buf.get(p.latestRgba, 0, toCopy);
+                            p.latestW = w;
+                            p.latestH = h;
+                            p.latestStride = rowStride;
+                            p.latestFrameMs = now;
+                        }
+                    }
+                }
+            }
         } catch (IllegalStateException ignored) {}
     }
 
@@ -2779,12 +2801,63 @@ public class RoAltEngine extends Binder {
         }
     }
 
+    private byte[] captureFromPreviewRam(Preview p, int maxDimLimit, int quality, int[] outDims) {
+        byte[] copy;
+        int w, h, stride;
+        synchronized (p.frameLock) {
+            if (p.latestRgba == null || p.latestW <= 0 || p.latestH <= 0) return null;
+            if ((SystemClock.uptimeMillis() - p.latestFrameMs) > 1800L) return null;
+            w = p.latestW;
+            h = p.latestH;
+            stride = p.latestStride;
+            copy = new byte[stride * h];
+            System.arraycopy(p.latestRgba, 0, copy, 0, Math.min(copy.length, p.latestRgba.length));
+        }
+        int rowPixels = stride / 4;
+        if (rowPixels < w) return null;
+        Bitmap rawBmp = Bitmap.createBitmap(rowPixels, h, Bitmap.Config.ARGB_8888);
+        rawBmp.copyPixelsFromBuffer(ByteBuffer.wrap(copy));
+        Bitmap cropped = rawBmp;
+        try {
+            // Crop stride padding & MIUI letterbox so remote stream is always crisp 16:9 upright
+            int cx = 0, cy = 0, cw = w, ch = h;
+            android.graphics.Point realSize = new android.graphics.Point();
+            if (p.screen != null && p.screen.isValid()) {
+                p.screen.getRealSize(realSize);
+                if (realSize.x > 0 && realSize.y > 0) {
+                    float scale = Math.min((float) w / realSize.x, (float) h / realSize.y);
+                    int contentW = Math.max(1, Math.min(w, Math.round(realSize.x * scale)));
+                    int contentH = Math.max(1, Math.min(h, Math.round(realSize.y * scale)));
+                    cx = Math.max(0, (w - contentW) / 2);
+                    cy = Math.max(0, (h - contentH) / 2);
+                    cw = Math.min(contentW, w - cx);
+                    ch = Math.min(contentH, h - cy);
+                }
+            }
+            if (cx != 0 || cy != 0 || cw != rowPixels || ch != h) {
+                cropped = Bitmap.createBitmap(rawBmp, cx, cy, cw, ch);
+                rawBmp.recycle();
+            }
+            int q = Math.max(40, Math.min(96, quality <= 0 ? 78 : quality));
+            return encodeBitmapScaledJpeg(cropped, maxDimLimit, q, outDims);
+        } catch (Throwable t) {
+            if (cropped != rawBmp) cropped.recycle();
+            if (!rawBmp.isRecycled()) rawBmp.recycle();
+            return null;
+        }
+    }
+
     private byte[] captureDisplayJpeg(int slotId, int maxWidth, int quality, int[] outDims) {
         if (slotId == Protocol.PHONE_SCREEN_SLOT_ID) {
             return captureDisplayRawOrPngJpeg(null, maxWidth, quality, outDims);
         }
         Preview p = previews.get(slotId);
         if (p == null || p.display <= 0) return null;
+        p.streamInterestUntilMs = SystemClock.uptimeMillis() + 3500L;
+        byte[] fastRam = captureFromPreviewRam(p, maxWidth, quality, outDims);
+        if (fastRam != null && fastRam.length > 0) {
+            return fastRam;
+        }
         return captureDisplayRawOrPngJpeg(String.valueOf(p.display), maxWidth, quality, outDims);
     }
 

@@ -1,8 +1,10 @@
 //! Application state, tabs, modal form drafts, and command helpers for IdleDeck Desktop.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use idledeck_core::adb::{AdbDevice, AdbEvent, AdbRequest, ConsoleLine};
+use idledeck_core::apl_tracker::{AplInventoryStore, AplScanRequest, AplScanResult};
 use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent};
 use idledeck_core::config::{AppConfig, ConnectionKind, DeviceProfile, Language, ThemeId};
 use idledeck_core::updater::{UpdateEvent, UpdateRequest, UpdateStatus};
@@ -16,6 +18,7 @@ use crate::widgets::HoldState;
 pub enum Tab {
     LiveGrid,
     PhoneScreen,
+    Inventory,
     Slots,
     Automation,
     Performance,
@@ -104,9 +107,18 @@ pub struct DeskApp {
 
     pub brand_image: Option<ImageId>,
 
-    // Live GPU textures keyed by slot_id
+    // Live GPU textures keyed by slot_id + latest CPU RGBA snapshot for OCR scanning
     pub textures: HashMap<i32, FrameSlotTexture>,
+    pub latest_frames_rgba: HashMap<i32, (u32, u32, Vec<u8>)>,
     pub last_touch_coords: Option<(i32, i32)>,
+
+    // Anime Pixel Legends Per-Account Gems & Raid Loot tracker
+    pub apl_store: AplInventoryStore,
+    pub apl_selected_slot: Option<i32>,
+    pub apl_boss_filter: usize,
+    pub apl_blue_draft: String,
+    pub apl_pink_draft: String,
+    pub last_apl_autoscan: Option<Instant>,
 
     // Smooth spring animation state for tab/Full-View transitions & startup reveal
     pub last_view_key: u32,
@@ -151,6 +163,8 @@ pub struct DeskApp {
     pub adb_rx: Option<mpsc::UnboundedReceiver<AdbEvent>>,
     pub upd_tx: Option<mpsc::UnboundedSender<UpdateRequest>>,
     pub upd_rx: Option<mpsc::UnboundedReceiver<UpdateEvent>>,
+    pub apl_tx: Option<mpsc::UnboundedSender<AplScanRequest>>,
+    pub apl_rx: Option<mpsc::UnboundedReceiver<AplScanResult>>,
 }
 
 impl DeskApp {
@@ -177,7 +191,14 @@ impl DeskApp {
             hold_stop: HoldState::default(),
             brand_image: None,
             textures: HashMap::new(),
+            latest_frames_rgba: HashMap::new(),
             last_touch_coords: None,
+            apl_store: AplInventoryStore::load(),
+            apl_selected_slot: None,
+            apl_boss_filter: 0,
+            apl_blue_draft: String::new(),
+            apl_pink_draft: String::new(),
+            last_apl_autoscan: None,
             last_view_key: 0,
             view_anim: Spring::new(1.0),
             startup_anim: Spring::new(0.0),
@@ -210,7 +231,43 @@ impl DeskApp {
             adb_rx: None,
             upd_tx: None,
             upd_rx: None,
+            apl_tx: None,
+            apl_rx: None,
         }
+    }
+
+    pub fn trigger_apl_scan_slot(&self, slot_id: i32) -> bool {
+        let Some(tx) = &self.apl_tx else {
+            return false;
+        };
+        let Some((w, h, rgba)) = self.latest_frames_rgba.get(&slot_id) else {
+            return false;
+        };
+        let account_name = self
+            .engine
+            .slots
+            .iter()
+            .find(|s| s.slot_id == slot_id)
+            .map(|s| s.display_title().to_string())
+            .unwrap_or_else(|| format!("Slot {slot_id}"));
+        let _ = tx.send(AplScanRequest {
+            slot_id,
+            account_name,
+            width: *w,
+            height: *h,
+            rgba: rgba.clone(),
+        });
+        true
+    }
+
+    pub fn trigger_apl_scan_all(&self) -> usize {
+        let mut sent = 0;
+        for slot in &self.engine.slots {
+            if slot.on_vd && self.trigger_apl_scan_slot(slot.slot_id) {
+                sent += 1;
+            }
+        }
+        sent
     }
 
     pub fn send_action(&self, action: ControllerAction) {
