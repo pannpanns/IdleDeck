@@ -225,10 +225,14 @@ final class AplRaidTracker {
         final Map<String, Integer> items = new LinkedHashMap<>();
         final List<RaidRun> raidRuns = new ArrayList<>();
 
-        // Transient temporal-stability filter & HUD drift resync throttle
+        // Transient temporal-stability filter, HUD drift resync, & post-raid HUD delta backfill
         long pendingGems = -1L;
         int pendingCount = 0;
         long lastHudResyncMs = 0L;
+        RaidRun pendingDeltaRun = null;
+        DropLog pendingDeltaDropLog = null;
+        long pendingDeltaBaseGems = -1L;
+        long pendingDeltaAtMs = 0L;
     }
 
     private final Object lock = new Object();
@@ -401,20 +405,23 @@ final class AplRaidTracker {
             return new ModalDetection(RaidModalType.NONE, y0, y1);
         }
 
-        // 2d. Reject defeat header text explicitly via banner-anchored white-on-yellow OCR
+        // 2d. Reject defeat header text explicitly via banner-anchored white-on-yellow OCR.
+        // IMPORTANT: Compare RAIDCLEARED vs RAIDFAILED (since "RAIDCLEAREDP" has 0.50 sim to "RAIDFAILED"!).
         String hdr = readWhiteOnYellowHeader(bmp, y0, y1);
-        if (!hdr.isEmpty()) {
+        float simCleared = hdr.isEmpty() ? 0f : similarity(hdr, "RAIDCLEARED");
+        float simFailed = hdr.isEmpty() ? 0f : similarity(hdr, "RAIDFAILED");
+        boolean headerConfirmedCleared = simCleared >= 0.56f && simCleared > simFailed;
+        if (!hdr.isEmpty() && !headerConfirmedCleared) {
             if (similarity(hdr, "YOURTEAMFELL") >= 0.45f
-                    || similarity(hdr, "RAIDFAILED") >= 0.50f
+                    || (simFailed >= 0.58f && simFailed > simCleared)
                     || similarity(hdr, "DEFEAT") >= 0.55f) {
                 return new ModalDetection(RaidModalType.NONE, y0, y1);
             }
         }
-        boolean headerConfirmedCleared = !hdr.isEmpty() && similarity(hdr, "RAIDCLEARED") >= 0.48f;
 
-        // 3. Check bottom buttons relative to bannerBottomY (y1 + 46%..64%)
+        // 3. Check bottom buttons relative to bannerBottomY (y1 + 46%..66%)
         int btnY0 = Math.min(h - 2, y1 + Math.round(h * 0.46f));
-        int btnY1 = Math.min(h - 1, y1 + Math.round(h * 0.64f));
+        int btnY1 = Math.min(h - 1, y1 + Math.round(h * 0.66f));
         int leftBlueHits = 0, leftRedHits = 0, leftTot = 0;
         int rightRedHits = 0, rightTot = 0;
         for (int y = btnY0; y <= btnY1; y += 2) {
@@ -433,25 +440,37 @@ final class AplRaidTracker {
             }
         }
         if (leftTot > 0 && rightTot > 0
-                && (leftBlueHits * 100 / leftTot) >= 14
-                && (rightRedHits * 100 / rightTot) >= 10) {
+                && (leftBlueHits * 100 / leftTot) >= 12
+                && (rightRedHits * 100 / rightTot) >= 8) {
             return new ModalDetection(RaidModalType.KRAMPUS_VICTORY, y0, y1);
         }
 
-        // 4. Standard Gear Raid Victory: Left RED 'STOP AUTO' + (headerConfirmedCleared OR cyan reward gem)
-        if (leftTot > 0 && (leftRedHits * 100 / leftTot) >= 8) {
+        // 4. Standard Gear Raid Victory: Left RED 'STOP AUTO' + (headerConfirmedCleared OR full 1x1 cyan gem OR dark-purple modal interior)
+        if (leftTot > 0 && (leftRedHits * 100 / leftTot) >= 6) {
             if (headerConfirmedCleared) {
                 return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
             }
-            int cyanHits = 0;
-            for (int y = Math.min(h - 2, y1 + Math.round(h * 0.32f)); y <= Math.min(h - 1, y1 + Math.round(h * 0.52f)); y += 2) {
-                for (int x = Math.round(w * 0.26f); x <= Math.round(w * 0.52f); x += 2) {
+            int cyan1x1 = 0;
+            for (int y = Math.min(h - 2, y1 + Math.round(h * 0.32f)); y <= Math.min(h - 1, y1 + Math.round(h * 0.52f)); y++) {
+                for (int x = Math.round(w * 0.26f); x <= Math.round(w * 0.52f); x++) {
                     int c = bmp.getPixel(x, y);
                     int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                    if (r < 115 && g > 140 && b > 195) cyanHits++;
+                    if (r < 115 && g > 140 && b > 195) cyan1x1++;
                 }
             }
-            if (cyanHits >= 5) {
+            if (cyan1x1 >= 10) {
+                return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
+            }
+            int purpHits = 0, purpTot = 0;
+            for (int y = Math.min(h - 2, y1 + Math.round(h * 0.10f)); y <= Math.min(h - 1, y1 + Math.round(h * 0.48f)); y += 4) {
+                for (int x = Math.round(w * 0.32f); x <= Math.round(w * 0.68f); x += 6) {
+                    int c = bmp.getPixel(x, y);
+                    int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                    if (r < 95 && g < 85 && b > 65 && (b - r) >= 12 && (b - g) >= 18) purpHits++;
+                    purpTot++;
+                }
+            }
+            if (purpTot > 0 && (purpHits * 100 / purpTot) >= 45) {
                 return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
             }
         }
@@ -548,7 +567,8 @@ final class AplRaidTracker {
         boolean needHudRead;
         synchronized (lock) {
             AccountData acc = ensureAccountLocked(slotId, accountName);
-            needHudRead = !raidPopup && (explicitScan || acc.blueGems < 0 || (nowMs - acc.lastHudResyncMs) >= 12000L);
+            // Poll un-dimmed top-right HUD every 1.5s (8x faster than old 12s!) so Gems stay snappy
+            needHudRead = !raidPopup && (explicitScan || acc.blueGems < 0 || (nowMs - acc.lastHudResyncMs) >= 1500L);
         }
         long hudGems = needHudRead ? readTopRightBlueGems(bmp) : -1L;
 
@@ -559,37 +579,63 @@ final class AplRaidTracker {
 
             if (hudGems >= 0) {
                 if (acc.blueGems < 0) {
-                    // Initial lock: accept immediately on explicit scan or high-confidence un-dimmed read
-                    acc.blueGems = hudGems;
-                    acc.sessionStartGems = hudGems;
+                    // Initial lock: require 2 consistent clean reads (or immediate on explicitScan)
+                    if (explicitScan || (acc.pendingGems == hudGems && acc.pendingCount >= 1)) {
+                        acc.blueGems = hudGems;
+                        acc.sessionStartGems = hudGems;
+                        acc.lastHudResyncMs = nowMs;
+                        acc.pendingGems = -1L;
+                        acc.pendingCount = 0;
+                        acc.lastScanHms = ts;
+                        changed = true;
+                        Log.i(TAG, "APL Gems locked slot=" + slotId + " -> " + hudGems);
+                    } else {
+                        acc.pendingGems = hudGems;
+                        acc.pendingCount = 1;
+                    }
+                } else if (hudGems == acc.blueGems) {
                     acc.lastHudResyncMs = nowMs;
                     acc.pendingGems = -1L;
                     acc.pendingCount = 0;
                     acc.lastScanHms = ts;
-                    changed = true;
                 } else {
+                    // Anti-glitch 2-frame EXACT consensus: rejects any 1-frame OCR typo like 20,007,361 -> 20,000,000!
                     boolean plausible = isPlausibleGemChange(acc.blueGems, hudGems);
-                    if (plausible) {
+                    int needed = explicitScan ? 1 : (plausible ? 2 : 3);
+                    if (acc.pendingGems == hudGems) {
+                        acc.pendingCount++;
+                    } else {
+                        acc.pendingGems = hudGems;
+                        acc.pendingCount = 1;
+                    }
+                    if (acc.pendingCount >= needed) {
                         acc.blueGems = hudGems;
                         acc.lastHudResyncMs = nowMs;
                         acc.pendingGems = -1L;
                         acc.pendingCount = 0;
                         acc.lastScanHms = ts;
                         changed = (hudGems != prevGems);
-                    } else {
-                        if (acc.pendingGems >= 0 && Math.abs(hudGems - acc.pendingGems) <= Math.max(25000L, acc.pendingGems / 25)) {
-                            acc.pendingCount++;
-                        } else {
-                            acc.pendingGems = hudGems;
-                            acc.pendingCount = 1;
-                        }
-                        if (acc.pendingCount >= 3) {
-                            acc.blueGems = hudGems;
-                            acc.lastHudResyncMs = nowMs;
-                            acc.pendingGems = -1L;
-                            acc.pendingCount = 0;
-                            acc.lastScanHms = ts;
-                            changed = true;
+                        if (changed) {
+                            Log.i(TAG, "APL Gems sync slot=" + slotId + " " + prevGems + " -> " + hudGems);
+                            // Post-raid HUD delta backfill: captures exact Krampus +2,400 (or any boost/VIP)
+                            // even when 4px Krampus Card 1 digits were too small to OCR cleanly on 640x360!
+                            if (acc.pendingDeltaRun != null && acc.pendingDeltaRun.gemsEarned == 0
+                                    && acc.pendingDeltaBaseGems >= 0
+                                    && (nowMs - acc.pendingDeltaAtMs) <= 22_000L) {
+                                long delta = hudGems - acc.pendingDeltaBaseGems;
+                                if (delta >= 100L && delta <= 25_000L) {
+                                    acc.pendingDeltaRun.gemsEarned = delta;
+                                    if (acc.pendingDeltaDropLog != null) {
+                                        acc.pendingDeltaDropLog.gemsEarned = delta;
+                                    }
+                                    acc.totalRaidGems += delta;
+                                    acc.lastRaidGems = delta;
+                                    Log.i(TAG, "APL Raid #" + acc.pendingDeltaRun.raidNumber + " Gems backfilled via HUD delta: +" + delta);
+                                }
+                                acc.pendingDeltaRun = null;
+                                acc.pendingDeltaDropLog = null;
+                                acc.pendingDeltaBaseGems = -1L;
+                            }
                         }
                     }
                 }
@@ -675,6 +721,16 @@ final class AplRaidTracker {
                     ps.activeItemQty = matchedQty;
                     ps.bestHybridScore = matchScore;
                     ps.rareAlertSent = false;
+                    if (earned == 0 && acc.blueGems >= 0) {
+                        acc.pendingDeltaRun = run;
+                        acc.pendingDeltaDropLog = dl;
+                        acc.pendingDeltaBaseGems = acc.blueGems;
+                        acc.pendingDeltaAtMs = nowMs;
+                    } else {
+                        acc.pendingDeltaRun = null;
+                        acc.pendingDeltaDropLog = null;
+                        acc.pendingDeltaBaseGems = -1L;
+                    }
                     maybeSendRareDropAlertLocked(acc, run, ps);
 
                     StringBuilder sb = new StringBuilder();
@@ -990,44 +1046,102 @@ final class AplRaidTracker {
         t.start();
     }
 
-    /** Reads Top-Right Blue Gems strictly inside the un-dimmed top currency bar (y=2%..9.5%). */
+    /**
+     * Reads Top-Right Blue Gems strictly inside the un-dimmed top currency bar.
+     * Anchors vertically to the green '+' button FIRST (plusY0..plusY1), then finds the rightmost
+     * compact cyan Blue Gem cluster on that exact row — 100% immune to Krampus ice cave pixels!
+     */
     long readTopRightBlueGems(Bitmap bmp) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         if (w < 240 || h < 135) return -1L;
         int yMin = Math.max(1, Math.round(h * 0.02f));
-        int yMax = Math.min(h - 1, Math.round(h * 0.095f));
-        int xMin = Math.round(w * 0.74f);
-        int xMax = Math.round(w * 0.94f);
-        int blueMaxX = Math.round(w * 0.82f);
-        int plusMinX = Math.round(w * 0.85f);
+        int yMax = Math.min(h - 1, Math.round(h * 0.085f));
 
-        int bx0 = w, bx1 = -1, by0 = h, by1 = -1, blueCnt = 0;
-        int plusX0 = w, plusCnt = 0;
+        // 1. Locate green '+' button first -> gives exact horizontal right bound & exact bar vertical row!
+        int plusMinX = Math.round(w * 0.85f);
+        int plusMaxX = Math.round(w * 0.96f);
+        int plusX0 = w, plusY0 = h, plusY1 = -1, plusCnt = 0;
         for (int y = yMin; y < yMax; y++) {
-            for (int x = xMin; x < xMax; x++) {
+            for (int x = plusMinX; x < plusMaxX; x++) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                if (x < blueMaxX && r < 115 && g > 145 && b > 205) {
-                    blueCnt++;
-                    if (x < bx0) bx0 = x;
-                    if (x > bx1) bx1 = x;
-                    if (y < by0) by0 = y;
-                    if (y > by1) by1 = y;
-                } else if (x > plusMinX && g > 145 && r < 115 && b < 115) {
+                if (g > 135 && r < 115 && b < 115) {
                     plusCnt++;
                     if (x < plusX0) plusX0 = x;
+                    if (y < plusY0) plusY0 = y;
+                    if (y > plusY1) plusY1 = y;
                 }
             }
         }
-        if (blueCnt < 8 || plusCnt < 20 || bx1 < 0) return -1L;
-        if ((bx1 - bx0) > Math.max(14, w / 36)) return -1L;
+        if (plusCnt < 20 || plusY1 <= plusY0) return -1L;
+
+        // 2. Scan for cyan Blue Gem strictly on the currency bar's vertical band [plusY0..plusY1 + 1]
+        //    and horizontal span [max(74% w, plusX0 - 17% w) .. plusX0 - 4% w] — zero Krampus ice!
+        int gemScanX0 = Math.max(Math.round(w * 0.74f), plusX0 - Math.round(w * 0.17f));
+        int gemScanX1 = Math.max(gemScanX0 + 8, plusX0 - Math.round(w * 0.04f));
+        int gemScanY0 = Math.max(1, plusY0);
+        int gemScanY1 = Math.min(h - 1, plusY1 + 1);
+        int scanW = gemScanX1 - gemScanX0 + 1;
+        int[] colCnt = new int[scanW];
+        int[] colY0 = new int[scanW];
+        int[] colY1 = new int[scanW];
+        for (int i = 0; i < scanW; i++) { colY0[i] = h; colY1[i] = -1; }
+        for (int y = gemScanY0; y <= gemScanY1; y++) {
+            for (int x = gemScanX0; x <= gemScanX1; x++) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r < 115 && g > 145 && b > 200) {
+                    int idx = x - gemScanX0;
+                    colCnt[idx]++;
+                    if (y < colY0[idx]) colY0[idx] = y;
+                    if (y > colY1[idx]) colY1[idx] = y;
+                }
+            }
+        }
+
+        // Pick rightmost compact cyan cluster (width <= max(14, w/36), total >= 6 cyan pixels)
+        int maxGemW = Math.max(14, w / 36);
+        int bx0 = -1, bx1 = -1, by0 = h, by1 = -1;
+        int i = scanW - 1;
+        while (i >= 0) {
+            if (colCnt[i] == 0) { i--; continue; }
+            int cEnd = i;
+            int cStart = i;
+            int tot = 0, cy0 = h, cy1 = -1;
+            int gap = 0;
+            while (cStart >= 0 && gap <= 2) {
+                if (colCnt[cStart] > 0) {
+                    tot += colCnt[cStart];
+                    if (colY0[cStart] < cy0) cy0 = colY0[cStart];
+                    if (colY1[cStart] > cy1) cy1 = colY1[cStart];
+                    gap = 0;
+                } else {
+                    gap++;
+                }
+                cStart--;
+            }
+            // Trim trailing empty columns from cStart
+            int trueStart = cStart + 1;
+            while (trueStart <= cEnd && colCnt[trueStart] == 0) trueStart++;
+            int cw = cEnd - trueStart + 1;
+            if (tot >= 6 && cw >= 2 && cw <= maxGemW) {
+                bx0 = gemScanX0 + trueStart;
+                bx1 = gemScanX0 + cEnd;
+                by0 = cy0;
+                by1 = cy1;
+                break;
+            }
+            i = trueStart - 1;
+        }
+        if (bx1 < 0) return -1L;
 
         int x0 = bx1 + 2;
         int x1 = plusX0 - 2;
         int y0 = Math.max(0, by0 - 1);
         int y1 = Math.min(h - 1, by1 + 4);
         if (x1 <= x0 + 10 || y1 <= y0 + 4) return -1L;
-        return readPixelDigits(bmp, x0, y0, x1, y1, false, 0.55f);
+        // Strict per-digit quality (0.62) + reject frame if ANY digit is ambiguous/corrupted!
+        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, false, 0.52f, 0.62f, 4, true, false);
     }
 
     /** Reads exact "+2,244 GEMS" right next to the cyan Blue Gem icon anchored below bannerBottomY. */
@@ -1055,46 +1169,73 @@ final class AplRaidTracker {
         int x1 = Math.min(w - 1, bx1 + Math.round(w * 0.145f));
         int y0 = Math.max(0, by0 - 1);
         int y1 = Math.min(h - 1, by1 + Math.max(5, h / 72));
-        long v = readPixelDigits(bmp, x0, y0, x1, y1, true, 0.50f);
+        // Use cyanMode=true (pure Green channel) because "+2,244 GEMS" is light cyan on dark purple!
+        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, true, 0.48f, 0.56f, 4, false, true);
         return (v >= 50 && v <= 100000) ? v : -1L;
     }
 
     private static boolean isBorderPixel(int c) {
         int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-        boolean isGold = r > 165 && g > 125 && b < 90;
-        boolean isPink = r > 180 && g < 115 && b > 55 && b < 180;
-        boolean isPurp = r > 130 && g < 105 && b > 170;
-        boolean isCyan = r < 120 && g > 165 && b > 200;
+        boolean isGold = r > 155 && g > 115 && b < 95;
+        boolean isPink = r > 175 && g < 115 && b > 50 && b < 185;
+        boolean isPurp = r > 125 && g < 105 && b > 165;
+        boolean isCyan = r < 120 && g > 160 && b > 195;
         return isGold || isPink || isPurp || isCyan;
     }
 
+    /** Isolates the brightest horizontal white text band (3..9px tall) inside a Krampus reward card. */
+    private int[] findWhiteTextBand(Bitmap bmp, int x0, int yStart, int x1, int yEnd) {
+        int bestRow = -1, bestCnt = 0;
+        int len = Math.max(1, yEnd - yStart + 1);
+        int[] counts = new int[len];
+        for (int y = yStart; y <= yEnd; y++) {
+            int cnt = 0;
+            for (int x = x0; x <= x1; x++) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r > 135 && g > 135 && b > 135) cnt++;
+            }
+            counts[y - yStart] = cnt;
+            if (cnt > bestCnt) {
+                bestCnt = cnt;
+                bestRow = y;
+            }
+        }
+        if (bestRow < 0 || bestCnt < 6) return new int[]{yStart, yEnd};
+        int ry0 = bestRow, ry1 = bestRow;
+        while (ry0 > yStart && counts[ry0 - 1 - yStart] >= 4) ry0--;
+        while (ry1 < yEnd && counts[ry1 + 1 - yStart] >= 4) ry1++;
+        return new int[]{Math.max(yStart, ry0 - 1), Math.min(yEnd, ry1 + 1)};
+    }
+
     /**
-     * Reads "+2,400 GEMS" (or +200/+600/+1,500) from Card 1 of the Krampus 4-card RAID CLEARED! screen,
-     * anchored cleanly relative to bannerBottomY (text band sits at bannerBottomY + 34%..43%).
+     * Reads "+2,400 GEMS" (or +200/+600/+1,500) strictly inside Card 1 (x=25.2%..36.2%) of the
+     * Krampus 4-card RAID CLEARED! screen, isolating the exact bright white text row band.
      */
     private long readKrampusCard1Gems(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        int x0 = Math.round(w * 0.255f);
-        int x1 = Math.round(w * 0.395f);
-        int y0 = Math.min(h - 4, bannerBottomY + Math.round(h * 0.34f));
-        int y1 = Math.min(h - 1, bannerBottomY + Math.round(h * 0.43f));
-        long v = readPixelDigits(bmp, x0, y0, x1, y1, true, 0.45f);
+        int x0 = Math.round(w * 0.252f);
+        int x1 = Math.round(w * 0.362f);
+        int yStart = Math.min(h - 6, bannerBottomY + Math.round(h * 0.31f));
+        int yEnd = Math.min(h - 1, bannerBottomY + Math.round(h * 0.42f));
+        int[] band = findWhiteTextBand(bmp, x0, yStart, x1, yEnd);
+        long v = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.42f, 0.52f, 3, false, false);
         if (v >= 50 && v <= 50000) return v;
         return -1L;
     }
 
     /**
      * Parses rewards on the Krampus 4-card RAID CLEARED! screen WITHOUT ever hallucinating gear drops:
-     *   - Card 4 (x=61%..75%): if cyan Frost Shard icon is present at bannerBottomY + 23%..35%,
-     *     reads "+N SHARDS" below (bannerBottomY + 34%..43%) and returns Frost Shards (+N).
+     *   - Card 4 (strictly x=63.8%..75.2%, never spilling into Card 3!): if cyan Frost Shard icon is
+     *     present at bannerBottomY + 22%..34%, reads "+N SHARDS" and returns Frost Shards (+N).
      */
     private HybridMatch parseKrampusReward(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int cyanHits = 0;
-        int iconY0 = Math.min(h - 4, bannerBottomY + Math.round(h * 0.23f));
-        int iconY1 = Math.min(h - 1, bannerBottomY + Math.round(h * 0.35f));
+        int iconY0 = Math.min(h - 4, bannerBottomY + Math.round(h * 0.22f));
+        int iconY1 = Math.min(h - 1, bannerBottomY + Math.round(h * 0.34f));
         for (int y = iconY0; y <= iconY1; y++) {
-            for (int x = Math.round(w * 0.62f); x <= Math.round(w * 0.74f); x++) {
+            for (int x = Math.round(w * 0.638f); x <= Math.round(w * 0.752f); x++) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
                 if (r < 120 && g > 130 && b > 195) cyanHits++;
@@ -1103,14 +1244,12 @@ final class AplRaidTracker {
         if (cyanHits < 12) {
             return null;
         }
-        long shards = readPixelDigits(
-                bmp,
-                Math.round(w * 0.61f),
-                Math.min(h - 4, bannerBottomY + Math.round(h * 0.34f)),
-                Math.round(w * 0.755f),
-                Math.min(h - 1, bannerBottomY + Math.round(h * 0.43f)),
-                true,
-                0.45f);
+        int x0 = Math.round(w * 0.638f);
+        int x1 = Math.round(w * 0.752f);
+        int yStart = Math.min(h - 6, bannerBottomY + Math.round(h * 0.31f));
+        int yEnd = Math.min(h - 1, bannerBottomY + Math.round(h * 0.42f));
+        int[] band = findWhiteTextBand(bmp, x0, yStart, x1, yEnd);
+        long shards = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.42f, 0.50f, 3, false, false);
         int qty = (shards >= 1 && shards <= 25) ? (int) shards : 1;
         ItemDef def = findItem("frost_shards");
         if (def == null) return null;
@@ -1119,8 +1258,7 @@ final class AplRaidTracker {
 
     /**
      * Locates the exact square centered dropped Item Box inside standard RAID CLEARED! anchored to bannerBottomY.
-     * Sets info.found = true ONLY when BOTH top & bottom horizontal border bars AND left & right vertical
-     * border edges are genuinely detected — preventing hallucinated drops when no gear piece dropped!
+     * Calibrated minBarPx (3.6% w = 23px on 640x360) finds Bandage Wraps, Flower Shawl, Ribcage Arm Cannon reliably.
      */
     private ItemBoxInfo locateRaidItemBox(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
@@ -1134,7 +1272,7 @@ final class AplRaidTracker {
 
         int xScan0 = Math.round(w * 0.42f);
         int xScan1 = Math.round(w * 0.58f);
-        int minBarPx = Math.max(24, Math.round(w * 0.055f));
+        int minBarPx = Math.max(18, Math.round(w * 0.036f));
 
         // 1. Find top horizontal border bar in bannerBottomY + 9%..19%
         int foundTop = -1;
@@ -1175,7 +1313,7 @@ final class AplRaidTracker {
         info.bottomY = bestBot;
 
         // 3. Find left & right vertical border edges between topY..bottomY
-        int minVertPx = Math.max(14, (info.bottomY - info.topY) / 3);
+        int minVertPx = Math.max(10, (info.bottomY - info.topY) / 4);
         int lx = -1, rx = -1;
         for (int x = xScan0; x <= xScan1; x++) {
             int cnt = 0;
@@ -1250,23 +1388,32 @@ final class AplRaidTracker {
 
     private long readPixelDigits(
             Bitmap bmp, int x0, int y0, int x1, int y1, boolean stopAtWordGap, float minMaxLuma) {
+        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, stopAtWordGap, minMaxLuma, 0.56f, 4, false, false);
+    }
+
+    private long readPixelDigitsStrict(
+            Bitmap bmp, int x0, int y0, int x1, int y1,
+            boolean stopAtWordGap, float minMaxLuma, float minDigitScore, int minGlyphH,
+            boolean rejectOnBadDigit, boolean cyanMode) {
         int rw = x1 - x0 + 1;
         int rh = y1 - y0 + 1;
-        if (rw < 6 || rh < 4) return -1L;
+        if (rw < 6 || rh < Math.max(3, minGlyphH)) return -1L;
 
         float[] luma = new float[rh * rw];
         float minL = 1f, maxL = 0f;
         for (int y = 0; y < rh; y++) {
             for (int x = 0; x < rw; x++) {
                 int c = bmp.getPixel(x0 + x, y0 + y);
-                float v = (0.299f * ((c >> 16) & 0xFF) + 0.587f * ((c >> 8) & 0xFF) + 0.114f * (c & 0xFF)) / 255f;
+                float v = cyanMode
+                        ? (((c >> 8) & 0xFF) / 255f)
+                        : ((0.299f * ((c >> 16) & 0xFF) + 0.587f * ((c >> 8) & 0xFF) + 0.114f * (c & 0xFF)) / 255f);
                 luma[y * rw + x] = v;
                 if (v < minL) minL = v;
                 if (v > maxL) maxL = v;
             }
         }
         float span = maxL - minL;
-        if (maxL < minMaxLuma || span < 0.24f) return -1L;
+        if (maxL < minMaxLuma || span < 0.22f) return -1L;
         for (int i = 0; i < luma.length; i++) {
             float nv = (luma[i] - minL) / span;
             luma[i] = nv < 0f ? 0f : (nv > 1f ? 1f : nv);
@@ -1275,6 +1422,26 @@ final class AplRaidTracker {
         List<int[]> rawSpans = segmentColumns(luma, rw, rh, 0.48f);
         if (rawSpans.isEmpty()) return -1L;
         List<int[]> spans = splitMergedSpans(luma, rw, rh, rawSpans, 0.48f);
+
+        // Precompute typical digit height & top Y among first few spans to reliably detect shorter leading '+' sign
+        int maxSpanH = 0, minSpanY0 = rh;
+        int checkN = Math.min(spans.size(), 5);
+        for (int si = 0; si < checkN; si++) {
+            int[] sp = spans.get(si);
+            if (sp[1] - sp[0] + 1 < 2) continue;
+            int sy0 = rh, sy1 = -1;
+            for (int y = 0; y < rh; y++) {
+                for (int x = sp[0]; x <= sp[1]; x++) {
+                    if (luma[y * rw + x] > 0.48f) {
+                        if (y < sy0) sy0 = y;
+                        if (y > sy1) sy1 = y;
+                    }
+                }
+            }
+            int sh = sy1 - sy0 + 1;
+            if (sh > maxSpanH) maxSpanH = sh;
+            if (sh >= minGlyphH && sy0 < minSpanY0) minSpanY0 = sy0;
+        }
 
         StringBuilder digits = new StringBuilder();
         int lastRight = -1;
@@ -1292,14 +1459,16 @@ final class AplRaidTracker {
                 }
             }
             int gh = gy1 - gy0 + 1;
-            if (gh < 4) {
+            if (gh < minGlyphH) {
                 if (digits.length() > 0 && gy0 >= rh / 2) lastRight = gx1;
                 continue;
             }
             if (stopAtWordGap && digits.length() > 0 && lastRight >= 0 && (gx0 - lastRight) >= Math.max(7, gh + 1)) {
                 break;
             }
-            if (stopAtWordGap && digits.length() == 0 && isPlusSign(luma, rw, gx0, gy0, gw, gh)) {
+            if (stopAtWordGap && digits.length() == 0
+                    && (isPlusSign(luma, rw, gx0, gy0, gw, gh)
+                        || (maxSpanH >= 5 && gh <= maxSpanH - 2 && gy0 >= minSpanY0 + 1))) {
                 lastRight = gx1;
                 continue;
             }
@@ -1323,9 +1492,12 @@ final class AplRaidTracker {
                     bestCh = DIGIT_CHARS[d];
                 }
             }
-            if (bestScore >= 0.56f) {
+            if (bestScore >= minDigitScore) {
                 digits.append(bestCh);
                 lastRight = gx1;
+            } else if (rejectOnBadDigit) {
+                // Reject entire HUD frame cleanly if any digit is blurry/ambiguous (prevents 20,007,361 -> 20,000,000!)
+                return -1L;
             } else if (stopAtWordGap && digits.length() > 0) {
                 break;
             }
@@ -1338,15 +1510,38 @@ final class AplRaidTracker {
         }
     }
 
-    /** Reads Boss subtitle line anchored right below bannerBottomY (bannerBottomY + 2%..8.5%). */
+    /** Reads purple/magenta Boss subtitle band anchored at bannerBottomY + 3.4%..7.4% (zero border / BEATEN IN noise). */
     private String readRaidBossKey(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        String raw = readPixelLettersMaxChannel(
-                bmp,
-                Math.round(w * 0.30f),
-                Math.min(h - 4, bannerBottomY + Math.round(h * 0.02f)),
-                Math.round(w * 0.70f),
-                Math.min(h - 1, bannerBottomY + Math.round(h * 0.085f)));
+        int x0 = Math.round(w * 0.30f);
+        int x1 = Math.round(w * 0.70f);
+        int yStart = Math.min(h - 6, bannerBottomY + Math.round(h * 0.034f));
+        int yEnd = Math.min(h - 1, bannerBottomY + Math.round(h * 0.074f));
+        // Isolate exact purple/magenta Boss text row band
+        int bestRow = -1, bestCnt = 0;
+        int[] counts = new int[Math.max(1, yEnd - yStart + 1)];
+        for (int y = yStart; y <= yEnd; y++) {
+            int cnt = 0;
+            for (int x = x0; x <= x1; x++) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r > 105 && b > 135 && r > g + 12) cnt++;
+            }
+            counts[y - yStart] = cnt;
+            if (cnt > bestCnt) {
+                bestCnt = cnt;
+                bestRow = y;
+            }
+        }
+        int by0 = yStart, by1 = yEnd;
+        if (bestRow >= 0 && bestCnt >= 8) {
+            int ry0 = bestRow, ry1 = bestRow;
+            while (ry0 > yStart && counts[ry0 - 1 - yStart] >= 4) ry0--;
+            while (ry1 < yEnd && counts[ry1 + 1 - yStart] >= 4) ry1++;
+            by0 = Math.max(yStart, ry0 - 1);
+            by1 = Math.min(yEnd, ry1 + 1);
+        }
+        String raw = readPixelLettersMaxChannel(bmp, x0, by0, x1, by1);
         String norm = normalizeAlpha(raw);
         if (norm.length() < 4) return "";
 
@@ -1438,9 +1633,9 @@ final class AplRaidTracker {
             float base;
             if (hasText && hasTmpl) {
                 base = 0.52f * txtSim + 0.48f * imgSim;
-            } else if (hasTmpl && !bossKey.isEmpty() && imgSim >= 0.78f) {
-                base = 0.88f * imgSim;
-            } else if (hasText && txtSim >= 0.62f) {
+            } else if (hasTmpl && ((!bossKey.isEmpty() && imgSim >= 0.60f) || imgSim >= 0.72f)) {
+                base = 0.90f * imgSim;
+            } else if (hasText && txtSim >= 0.60f) {
                 base = 0.92f * txtSim;
             } else {
                 continue;
@@ -1465,8 +1660,8 @@ final class AplRaidTracker {
         }
 
         if (best == null) return null;
-        // Extra safety when boss was unknown: require genuinely strong text OR visual+border agreement
-        if (bossKey.isEmpty() && bestTxt < 0.62f) return null;
+        // Extra safety when boss was unknown: require strong OCR OR strong visual+border agreement
+        if (bossKey.isEmpty() && bestTxt < 0.58f && bestImg < 0.72f) return null;
         String dbg = String.format(Locale.US,
                 "boss=%s border=%s ocr='%s' imgTop=%s(%.2f) -> %s (tot=%.2f txt=%.2f img=%.2f boxY=%d..%d)",
                 bossKey.isEmpty() ? "?" : bossKey,
@@ -1493,16 +1688,17 @@ final class AplRaidTracker {
         for (int y = 0; y < rh; y++) {
             for (int x = 0; x < rw; x++) {
                 int c = bmp.getPixel(x0 + x, y0 + y);
-                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                // Highlight R/G strongly since dark purple bg (#2B2366) has high B (~100) and low R/G (~35-45)
-                float v = Math.max(Math.max(r, g), (int) (b * 0.85f)) / 255f;
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF;
+                // Dark purple modal bg (#2B2366) has high B (~100) and very low R/G (~35-45),
+                // whereas white/gold/pink/magenta/cyan text ALL have high R or G -> max(R, G) doubles SNR!
+                float v = Math.max(r, g) / 255f;
                 bri[y * rw + x] = v;
                 if (v < minV) minV = v;
                 if (v > maxV) maxV = v;
             }
         }
         float span = maxV - minV;
-        if (maxV < 0.52f || span < 0.24f) return "";
+        if (maxV < 0.44f || span < 0.20f) return "";
         for (int i = 0; i < bri.length; i++) {
             float nv = (bri[i] - minV) / span;
             bri[i] = nv < 0f ? 0f : (nv > 1f ? 1f : nv);
@@ -1622,7 +1818,7 @@ final class AplRaidTracker {
         float bl = luma[(gy0 + gh - 1) * rw + gx0];
         float br = luma[(gy0 + gh - 1) * rw + (gx0 + gw - 1)];
         float mid = luma[(gy0 + gh / 2) * rw + (gx0 + gw / 2)];
-        return mid > 0.55f && tl < 0.35f && tr < 0.35f && bl < 0.35f && br < 0.35f;
+        return mid > 0.55f && tl < 0.45f && tr < 0.45f && bl < 0.45f && br < 0.45f;
     }
 
     private static float similarity(String a, String b) {

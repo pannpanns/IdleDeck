@@ -209,7 +209,9 @@ public class RoAltEngine extends Binder {
                         }
                     }
                     aplTracker.maybeSendPeriodicWebhook();
-                } catch (Throwable ignored) {}
+                } catch (Throwable t) {
+                    Log.e("IdleDeckAPL", "startAplTrackerTimer error", t);
+                }
             }
         }, 2000L, 1200L);
     }

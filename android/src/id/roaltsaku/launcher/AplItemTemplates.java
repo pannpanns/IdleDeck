@@ -88,8 +88,9 @@ final class AplItemTemplates {
     }
 
     /**
-     * Computes normalized RGB cross-correlation (65%) + foreground L1 color similarity (35%)
-     * between a live item-box crop and an official item template. Returns 0.0..1.0.
+     * Computes brightness-invariant normalized RGB cross-correlation (75%) + foreground chromaticity
+     * similarity (25%) between a live item-box crop and an official item template. Returns 0.0..1.0.
+     * Invariant to darker in-game box gamma vs bright official web PNGs.
      */
     static float matchScore(float[] cropRgb, String itemId) {
         if (cropRgb == null) return 0f;
@@ -98,7 +99,7 @@ final class AplItemTemplates {
         int n = SIZE * SIZE * 3;
         float[] tv = new float[n];
         float sumT = 0f, sumC = 0f;
-        float l1Sum = 0f;
+        float chromaSum = 0f;
         int fgCnt = 0;
         for (int i = 0; i < SIZE * SIZE; i++) {
             int b0 = packed[i * 2] & 0xFF;
@@ -114,10 +115,14 @@ final class AplItemTemplates {
             float ftr, ftg, ftb;
             if (ta > 90) {
                 ftr = tr; ftg = tg; ftb = tb;
-                l1Sum += (Math.abs(cr - ftr) + Math.abs(cg - ftg) + Math.abs(cb - ftb)) / (3f * 255f);
+                float ts = Math.max(1f, ftr + ftg + ftb);
+                float cs = Math.max(1f, cr + cg + cb);
+                chromaSum += Math.abs(ftr / ts - cr / cs)
+                        + Math.abs(ftg / ts - cg / cs)
+                        + Math.abs(ftb / ts - cb / cs);
                 fgCnt++;
             } else {
-                ftr = 28f; ftg = 18f; ftb = 32f;
+                ftr = 22f; ftg = 14f; ftb = 26f;
             }
             tv[ci] = ftr; tv[ci + 1] = ftg; tv[ci + 2] = ftb;
             sumT += ftr + ftg + ftb;
@@ -135,7 +140,7 @@ final class AplItemTemplates {
         }
         float ncc = (denT > 1e-4 && denC > 1e-4) ? (float) (num / Math.sqrt(denT * denC)) : 0f;
         float ncc01 = Math.max(0f, Math.min(1f, (ncc + 1f) * 0.5f));
-        float l1Sim = fgCnt > 0 ? Math.max(0f, 1f - (l1Sum / fgCnt) * 1.4f) : 0f;
-        return 0.65f * ncc01 + 0.35f * l1Sim;
+        float chromaSim = fgCnt > 0 ? Math.max(0f, 1f - (chromaSum / fgCnt) * 1.5f) : 0f;
+        return 0.75f * ncc01 + 0.25f * chromaSim;
     }
 }
