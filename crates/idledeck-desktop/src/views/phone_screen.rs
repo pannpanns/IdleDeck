@@ -15,7 +15,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     let w = ui.available_width();
 
     if !app.is_connected() {
-        matte_card(ui, pal, |ui| {
+        matte_card(ui, pal, w, 14.0, |ui| {
             label_styled(
                 ui,
                 tr(lang, "Live Phone Screen (Remote Display)", "Layar HP Live (Kontrol Jarak Jauh)"),
