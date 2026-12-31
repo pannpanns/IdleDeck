@@ -22,22 +22,31 @@ pub fn paint_brand_mark(p: &mut Painter<'_>, top_left: Vec2, size: f32, image: r
     p.image(bounds, Corner::Radius(0.0), image, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
 }
 
-/// Paints single-line text at top-left without wrapping.
+/// Upgrades thin Regular text to Medium for crisper HD readability on Windows DPI displays.
+fn crisp_weight(weight: Weight) -> Weight {
+    match weight {
+        Weight::Regular => Weight::Medium,
+        Weight::Medium => Weight::Semibold,
+        other => other,
+    }
+}
+
+/// Paints single-line text at top-left snapped to integer pixels for crisp HD rendering.
 pub fn label_styled(ui: &mut Ui, text: &str, size: f32, weight: Weight, color: Color) -> Rect {
-    let st = TextStyle::new(size).weight(weight);
+    let st = TextStyle::new(size).weight(crisp_weight(weight));
     let layout = ui.layout_text(text, &st);
     let r = ui.allocate(layout.size);
-    ui.painter().text(r.min, &layout, color);
+    ui.painter().text(vec2(r.min.x.round(), r.min.y.round()), &layout, color);
     r
 }
 
-/// Paints wrapped text constrained to the available width.
+/// Paints wrapped text constrained to the available width, pixel-snapped for crisp HD legibility.
 pub fn label_wrapped(ui: &mut Ui, text: &str, size: f32, weight: Weight, color: Color) -> Rect {
     let w = ui.available_width().max(40.0);
-    let st = TextStyle::new(size).weight(weight).wrap(w);
+    let st = TextStyle::new(size).weight(crisp_weight(weight)).wrap(w);
     let layout = ui.layout_text(text, &st);
     let r = ui.allocate(vec2(w, layout.size.y));
-    ui.painter().text(r.min, &layout, color);
+    ui.painter().text(vec2(r.min.x.round(), r.min.y.round()), &layout, color);
     r
 }
 

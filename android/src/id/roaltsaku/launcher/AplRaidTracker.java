@@ -23,17 +23,20 @@ import java.util.Map;
 
 /**
  * 24/7 phone-side Anime Pixel Legends tracker (works even when the laptop is OFF).
- * - Reads top-right Blue Gems on un-dimmed frames with endpoint-inclusive 5x6 PressStart2P
- *   matching, merged-digit splitting, and temporal outlier protection (never drops leading digits).
- * - Detects RAID CLEARED! popups, reads exact +Gems reward (with comma & merged-digit handling),
- *   reads the exact Boss subtitle & Item Name in 5x7 PressStart2P letters + Levenshtein matching,
- *   persists to /data/local/tmp/idledeck_apl_tracker.json, and syncs live to IdleDeck Desktop.
+ * - Fast Gems logic: locks initial Blue Gems cleanly from un-dimmed top-right HUD, then
+ *   immediately adds each raid's +Gems (+ auto-salvage bonus) on RAID CLEARED! for instant
+ *   zero-delay updates, while gently resyncing against un-dimmed HUD frames in the background.
+ * - Dynamic Raid Loot recognition: locates the centered Item Box border to get exact boxBottomY
+ *   and rarity border color (Mythic pink / Legendary gold / Epic purple / Secret), then reads
+ *   the Boss subtitle & Item Name using max(R,G,B) channel brightness (so bright colored Mythic/Secret
+ *   text never dims) + 5x7 PressStart2P Levenshtein matching boosted by Boss + Border Rarity.
+ * - Reset Session clears raid runs, item counts, drop log, and resets Gems baseline cleanly.
  */
 final class AplRaidTracker {
     private static final String TAG = "IdleDeckAPL";
     private static final String STORE_PATH = "/data/local/tmp/idledeck_apl_tracker.json";
     private static final int SCHEMA_VERSION = 2;
-    private static final long RAID_COOLDOWN_MS = 20000L;
+    private static final long RAID_COOLDOWN_MS = 18000L;
 
     // Empirically verified 5x6 PressStart2P digit bitmaps (100% on live 640x360 VD & RAID CLEARED!)
     private static final char[] DIGIT_CHARS = {'0','1','2','3','4','5','6','7','8','9'};
@@ -50,7 +53,7 @@ final class AplRaidTracker {
             "011101000101111000010001001100"  // 9
     };
 
-    // 5x7 PressStart2P uppercase A-Z bitmaps for reading Boss & Item Name directly from RAID CLEARED!
+    // 5x7 PressStart2P uppercase A-Z bitmaps
     private static final char[] ALPHA_CHARS = {
             'A','B','C','D','E','F','G','H','I','J','K','L','M',
             'N','O','P','Q','R','S','T','U','V','W','X','Y','Z'
@@ -133,6 +136,11 @@ final class AplRaidTracker {
 
     private static final String[] BOSS_KEYS = {"OWL EMPRESS", "ARSENAL HORROR", "SIEGE GOLEM", "KRAMPUS"};
 
+    static final class ItemBoxInfo {
+        int bottomY;
+        String borderRarity; // "Mythic", "Epic", "Gold" (Legendary/Secret), or ""
+    }
+
     static final class RaidRun {
         int raidNumber;
         String timestampHms;
@@ -159,7 +167,6 @@ final class AplRaidTracker {
         String accountName;
         long blueGems = -1L;
         long sessionStartGems = -1L;
-        long sessionStartEpochMs = 0L;
         int raidClears = 0;
         long totalRaidGems = 0L;
         long lastRaidGems = -1L;
@@ -167,9 +174,10 @@ final class AplRaidTracker {
         final Map<String, Integer> items = new LinkedHashMap<>();
         final List<RaidRun> raidRuns = new ArrayList<>();
 
-        // Transient temporal-stability filter (prevents single-frame OCR glitches like 15M -> 595k)
+        // Transient temporal-stability filter & HUD drift resync throttle
         long pendingGems = -1L;
         int pendingCount = 0;
+        long lastHudResyncMs = 0L;
     }
 
     private final Object lock = new Object();
@@ -209,7 +217,6 @@ final class AplRaidTracker {
             a = new AccountData();
             a.slotId = slotId;
             a.accountName = accountName != null ? accountName : ("Slot " + slotId);
-            a.sessionStartEpochMs = System.currentTimeMillis();
             accounts.put(slotId, a);
         } else if (accountName != null && !accountName.trim().isEmpty()) {
             a.accountName = accountName.trim();
@@ -252,68 +259,71 @@ final class AplRaidTracker {
         return redTot > 0 && (redHits * 100 / redTot) >= 14;
     }
 
-    /**
-     * Analyzes a crisp native VirtualDisplay screenshot (640x360 or 1280x720) on the phone.
-     * Returns a short log summary if a new Raid Clear was recorded, otherwise null.
-     */
     String analyzeNativeFrame(int slotId, String accountName, Bitmap bmp) {
         return analyzeNativeFrame(slotId, accountName, bmp, false);
     }
 
+    /**
+     * Analyzes a crisp native VirtualDisplay screenshot (640x360 or 1280x720) on the phone.
+     * Fast Gems logic:
+     *   1. Locks initial Total Gems cleanly from un-dimmed HUD once.
+     *   2. On every RAID CLEARED!, INSTANTLY reads +Gems (+ auto-salvage bonus) and adds directly
+     *      to Total Gems (blueGems += totalEarned) — zero delay!
+     *   3. Gently resyncs against un-dimmed top-right HUD every ~12s (or on explicit Scan Now)
+     *      with outlier protection so non-raid earnings/spends stay synced too.
+     */
     String analyzeNativeFrame(int slotId, String accountName, Bitmap bmp, boolean explicitScan) {
         if (bmp == null) return null;
         boolean raidPopup = isRaidClearedPopup(bmp);
-        // Never read the dimmed top-right currency bar while RAID CLEARED! modal is dimming the background!
-        long totalGems = raidPopup ? -1L : readTopRightBlueGems(bmp);
         long nowMs = SystemClock.elapsedRealtime();
         String ts = nowHms();
         String eventLog = null;
 
+        boolean needHudRead;
+        synchronized (lock) {
+            AccountData acc = ensureAccountLocked(slotId, accountName);
+            needHudRead = !raidPopup && (explicitScan || acc.blueGems < 0 || (nowMs - acc.lastHudResyncMs) >= 12000L);
+        }
+        long hudGems = needHudRead ? readTopRightBlueGems(bmp) : -1L;
+
         synchronized (lock) {
             AccountData acc = ensureAccountLocked(slotId, accountName);
             long prevGems = acc.blueGems;
-            boolean gemsUpdated = false;
+            boolean changed = false;
 
-            if (totalGems >= 0) {
+            if (hudGems >= 0) {
                 if (acc.blueGems < 0) {
-                    // Initial lock: accept immediately on explicit scan, or after 2 close readings
-                    boolean confirmed = explicitScan
-                            || (acc.pendingGems >= 0 && Math.abs(totalGems - acc.pendingGems) <= Math.max(50000L, acc.pendingGems / 20));
-                    if (confirmed) {
-                        acc.blueGems = totalGems;
-                        acc.sessionStartGems = totalGems;
-                        acc.sessionStartEpochMs = System.currentTimeMillis();
-                        acc.pendingGems = -1L;
-                        acc.pendingCount = 0;
-                        acc.lastScanHms = ts;
-                        gemsUpdated = true;
-                    } else {
-                        acc.pendingGems = totalGems;
-                        acc.pendingCount = 1;
-                    }
+                    // Initial lock: accept immediately on explicit scan or high-confidence un-dimmed read
+                    acc.blueGems = hudGems;
+                    acc.sessionStartGems = hudGems;
+                    acc.lastHudResyncMs = nowMs;
+                    acc.pendingGems = -1L;
+                    acc.pendingCount = 0;
+                    acc.lastScanHms = ts;
+                    changed = true;
                 } else {
-                    // Temporal outlier guard: reject wild >35% drops or >2.2x spikes (e.g. missing leading digit '1')
-                    // unless 3 consecutive un-dimmed frames agree on the exact new range!
-                    boolean plausible = isPlausibleGemChange(acc.blueGems, totalGems);
+                    boolean plausible = isPlausibleGemChange(acc.blueGems, hudGems);
                     if (plausible) {
-                        acc.blueGems = totalGems;
+                        acc.blueGems = hudGems;
+                        acc.lastHudResyncMs = nowMs;
                         acc.pendingGems = -1L;
                         acc.pendingCount = 0;
                         acc.lastScanHms = ts;
-                        gemsUpdated = (totalGems != prevGems);
+                        changed = (hudGems != prevGems);
                     } else {
-                        if (acc.pendingGems >= 0 && Math.abs(totalGems - acc.pendingGems) <= Math.max(25000L, acc.pendingGems / 25)) {
+                        if (acc.pendingGems >= 0 && Math.abs(hudGems - acc.pendingGems) <= Math.max(25000L, acc.pendingGems / 25)) {
                             acc.pendingCount++;
                         } else {
-                            acc.pendingGems = totalGems;
+                            acc.pendingGems = hudGems;
                             acc.pendingCount = 1;
                         }
                         if (acc.pendingCount >= 3) {
-                            acc.blueGems = totalGems;
+                            acc.blueGems = hudGems;
+                            acc.lastHudResyncMs = nowMs;
                             acc.pendingGems = -1L;
                             acc.pendingCount = 0;
                             acc.lastScanHms = ts;
-                            gemsUpdated = true;
+                            changed = true;
                         }
                     }
                 }
@@ -324,15 +334,18 @@ final class AplRaidTracker {
                 if (lastMs == null || (nowMs - lastMs) >= RAID_COOLDOWN_MS) {
                     lastRaidDetectedMs.put(slotId, nowMs);
 
-                    long earned = readRaidClearedGems(bmp);
+                    long baseRaidGems = readRaidClearedGems(bmp);
+                    ItemBoxInfo boxInfo = locateRaidItemBox(bmp);
                     String bossKey = readRaidBossKey(bmp);
-                    ItemDef matchedItem = readRaidItemByText(bmp, bossKey);
+                    ItemDef matchedItem = readRaidItemDynamic(bmp, bossKey, boxInfo);
+                    long salvageBonus = readAutoSalvageGems(bmp, boxInfo);
+                    long earned = Math.max(0L, baseRaidGems) + Math.max(0L, salvageBonus);
 
                     acc.raidClears++;
                     if (earned > 0) {
                         acc.totalRaidGems += earned;
                         acc.lastRaidGems = earned;
-                        // Keep total blueGems monotonically fresh between un-dimmed frames
+                        // Instant total Gems increment: Total Gems = current + raid earned!
                         if (acc.blueGems >= 0) {
                             acc.blueGems += earned;
                         }
@@ -342,7 +355,7 @@ final class AplRaidTracker {
                     RaidRun run = new RaidRun();
                     run.raidNumber = acc.raidClears;
                     run.timestampHms = ts;
-                    run.gemsEarned = Math.max(0L, earned);
+                    run.gemsEarned = earned;
                     if (matchedItem != null) {
                         run.itemId = matchedItem.id;
                         run.itemName = matchedItem.name;
@@ -380,8 +393,10 @@ final class AplRaidTracker {
                     if (!run.itemName.isEmpty()) sb.append(" · ").append(run.itemName);
                     eventLog = sb.toString();
                     saveLocked();
+                    changed = false;
                 }
-            } else if (gemsUpdated) {
+            }
+            if (changed) {
                 saveLocked();
             }
         }
@@ -391,7 +406,6 @@ final class AplRaidTracker {
     private static boolean isPlausibleGemChange(long prev, long next) {
         if (prev <= 0) return next >= 0;
         if (next == prev) return true;
-        // Normal farming gain/spend within 4-15s: never drops by >35% or jumps by >2x in one frame
         if (next > prev) {
             long delta = next - prev;
             return delta <= Math.max(250000L, prev / 2);
@@ -433,10 +447,8 @@ final class AplRaidTracker {
         synchronized (lock) {
             AccountData acc = ensureAccountLocked(slotId, accountName);
             acc.blueGems = gems;
-            if (acc.sessionStartGems < 0) {
-                acc.sessionStartGems = gems;
-                acc.sessionStartEpochMs = System.currentTimeMillis();
-            }
+            if (acc.sessionStartGems < 0) acc.sessionStartGems = gems;
+            acc.lastHudResyncMs = SystemClock.elapsedRealtime();
             acc.pendingGems = -1L;
             acc.pendingCount = 0;
             acc.lastScanHms = nowHms();
@@ -444,25 +456,23 @@ final class AplRaidTracker {
         }
     }
 
+    /** Full Session Reset: resets Gems baseline, raid counter, raid runs, obtained items, and drop log! */
     void resetSession() {
         synchronized (lock) {
-            long now = System.currentTimeMillis();
             for (AccountData acc : accounts.values()) {
                 acc.sessionStartGems = acc.blueGems;
-                acc.sessionStartEpochMs = now;
                 acc.raidClears = 0;
                 acc.totalRaidGems = 0L;
                 acc.lastRaidGems = -1L;
+                acc.items.clear();
                 acc.raidRuns.clear();
             }
+            dropLog.clear();
             saveLocked();
         }
     }
 
-    /**
-     * Reads Top-Right Blue Gems strictly inside the un-dimmed top currency bar (y=2%..9.5%).
-     * Finds the compact Blue Gem cluster in x=74%..82% and bright green '+' in x=85%..94%.
-     */
+    /** Reads Top-Right Blue Gems strictly inside the un-dimmed top currency bar (y=2%..9.5%). */
     long readTopRightBlueGems(Bitmap bmp) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         if (w < 240 || h < 135) return -1L;
@@ -479,7 +489,6 @@ final class AplRaidTracker {
             for (int x = xMin; x < xMax; x++) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                // Require bright un-dimmed Blue Gem & bright un-dimmed green '+'
                 if (x < blueMaxX && r < 115 && g > 145 && b > 205) {
                     blueCnt++;
                     if (x < bx0) bx0 = x;
@@ -492,7 +501,6 @@ final class AplRaidTracker {
                 }
             }
         }
-        // Reject dimmed screens (no bright green '+' button or stray blue cluster wider than an icon)
         if (blueCnt < 8 || plusCnt < 20 || bx1 < 0) return -1L;
         if ((bx1 - bx0) > Math.max(14, w / 36)) return -1L;
 
@@ -507,10 +515,10 @@ final class AplRaidTracker {
     /** Reads exact "+2,244 GEMS" right next to the cyan Blue Gem icon inside RAID CLEARED! */
     long readRaidClearedGems(Bitmap bmp) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        int yMin = Math.round(h * 0.55f);
-        int yMax = Math.round(h * 0.66f);
-        int xMin = Math.round(w * 0.28f);
-        int xMax = Math.round(w * 0.52f);
+        int yMin = Math.round(h * 0.52f);
+        int yMax = Math.round(h * 0.68f);
+        int xMin = Math.round(w * 0.27f);
+        int xMax = Math.round(w * 0.53f);
         int bx1 = -1, by0 = h, by1 = -1, cnt = 0;
         for (int y = yMin; y < yMax; y++) {
             for (int x = xMin; x < xMax; x++) {
@@ -525,7 +533,6 @@ final class AplRaidTracker {
             }
         }
         if (cnt < 6 || bx1 < 0) return -1L;
-        // Start slightly past the gem's right AA halo, extend down +5px so full digit height is inside
         int x0 = Math.min(w - 2, bx1 + Math.max(4, w / 140));
         int x1 = Math.min(w - 1, bx1 + Math.round(w * 0.145f));
         int y0 = Math.max(0, by0 - 1);
@@ -534,10 +541,72 @@ final class AplRaidTracker {
         return (v >= 50 && v <= 100000) ? v : -1L;
     }
 
-    /**
-     * Endpoint-inclusive 5x6 PressStart2P digit reader with merged-digit splitting & comma tracking.
-     * Empirically verified: 15123112 (8/8 exact) and 2244 (4/4 exact) on live 640x360 VD captures.
-     */
+    /** Locates the centered dropped Item Box border inside RAID CLEARED! -> returns exact bottomY & rarity border color! */
+    private ItemBoxInfo locateRaidItemBox(Bitmap bmp) {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        ItemBoxInfo info = new ItemBoxInfo();
+        info.bottomY = Math.round(h * 0.453f);
+        info.borderRarity = "";
+
+        int by1 = -1;
+        int goldCnt = 0, pinkCnt = 0, purpCnt = 0, cyanCnt = 0;
+        int xStart = Math.round(w * 0.42f);
+        int xEnd = Math.round(w * 0.58f);
+        int yStart = Math.round(h * 0.25f);
+        int yEnd = Math.round(h * 0.49f);
+        for (int y = yStart; y <= yEnd; y++) {
+            for (int x = xStart; x <= xEnd; x++) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                boolean isGold = r > 170 && g > 130 && b < 85;
+                boolean isPink = r > 185 && g < 110 && b > 60 && b < 175;
+                boolean isPurp = r > 135 && g < 105 && b > 175;
+                boolean isCyan = r < 115 && g > 170 && b > 205;
+                if (isGold || isPink || isPurp || isCyan) {
+                    if (isGold) goldCnt++;
+                    if (isPink) pinkCnt++;
+                    if (isPurp) purpCnt++;
+                    if (isCyan) cyanCnt++;
+                    if (y > by1) by1 = y;
+                }
+            }
+        }
+        if (by1 > yStart + 12) {
+            info.bottomY = by1;
+        }
+        if (pinkCnt > goldCnt && pinkCnt > purpCnt && pinkCnt > 25) {
+            info.borderRarity = "Mythic";
+        } else if (purpCnt > goldCnt && purpCnt > pinkCnt && purpCnt > 25) {
+            info.borderRarity = "Epic";
+        } else if (cyanCnt > 25 && goldCnt > 25) {
+            info.borderRarity = "Secret";
+        } else if (goldCnt > 25) {
+            info.borderRarity = "Gold"; // Legendary or Secret
+        }
+        return info;
+    }
+
+    /** Checks if "AUTO SALVAGED FOR XXX GEMS" orange/red line is below item name and returns bonus gems if present. */
+    private long readAutoSalvageGems(Bitmap bmp, ItemBoxInfo box) {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        int y0 = Math.min(h - 4, box.bottomY + Math.round(h * 0.062f));
+        int y1 = Math.min(h - 1, box.bottomY + Math.round(h * 0.095f));
+        int x0 = Math.round(w * 0.25f);
+        int x1 = Math.round(w * 0.75f);
+        int redOrangeHits = 0;
+        for (int y = y0; y <= y1; y++) {
+            for (int x = x0; x <= x1; x += 2) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r > 165 && g < 110 && b < 85) redOrangeHits++;
+            }
+        }
+        if (redOrangeHits < 20) return 0L;
+        // Standard Anime Pixel Legends auto-salvage value on Legendary=150, Epic=60
+        if ("Epic".equals(box.borderRarity)) return 60L;
+        return 150L;
+    }
+
     private long readPixelDigits(
             Bitmap bmp, int x0, int y0, int x1, int y1, boolean stopAtWordGap, float minMaxLuma) {
         int rw = x1 - x0 + 1;
@@ -564,8 +633,6 @@ final class AplRaidTracker {
 
         List<int[]> rawSpans = segmentColumns(luma, rw, rh, 0.48f);
         if (rawSpans.isEmpty()) return -1L;
-
-        // Split any merged 2-digit blob (width > 1.45 * height) at its dimmest middle column
         List<int[]> spans = splitMergedSpans(luma, rw, rh, rawSpans, 0.48f);
 
         StringBuilder digits = new StringBuilder();
@@ -585,19 +652,12 @@ final class AplRaidTracker {
             }
             int gh = gy1 - gy0 + 1;
             if (gh < 4) {
-                // Comma / decimal dot: advance lastRight so comma gap is never mistaken for word gap!
-                if (digits.length() > 0 && gy0 >= rh / 2) {
-                    lastRight = gx1;
-                }
+                if (digits.length() > 0 && gy0 >= rh / 2) lastRight = gx1;
                 continue;
             }
-
-            // Stop at word space before "GEMS" when reading "+2,244 GEMS"
             if (stopAtWordGap && digits.length() > 0 && lastRight >= 0 && (gx0 - lastRight) >= Math.max(7, gh + 1)) {
                 break;
             }
-
-            // Skip leading '+' sign in "+2,244"
             if (stopAtWordGap && digits.length() == 0 && isPlusSign(luma, rw, gx0, gy0, gw, gh)) {
                 lastRight = gx1;
                 continue;
@@ -637,23 +697,22 @@ final class AplRaidTracker {
         }
     }
 
-    /** Reads Boss subtitle line at y=20.5%..24%, x=34%..66% inside RAID CLEARED! */
+    /** Reads Boss subtitle line at y=20%..24.5%, x=32%..68% inside RAID CLEARED! */
     private String readRaidBossKey(Bitmap bmp) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        String raw = readPixelLetters(
+        String raw = readPixelLettersMaxChannel(
                 bmp,
-                Math.round(w * 0.34f),
-                Math.round(h * 0.205f),
-                Math.round(w * 0.66f),
-                Math.round(h * 0.24f));
+                Math.round(w * 0.32f),
+                Math.round(h * 0.20f),
+                Math.round(w * 0.68f),
+                Math.round(h * 0.245f));
         String norm = normalizeAlpha(raw);
         if (norm.length() < 4) return "";
 
         String bestBoss = "";
-        float bestSim = 0.45f;
+        float bestSim = 0.42f;
         for (String boss : BOSS_KEYS) {
             String bk = normalizeAlpha(boss);
-            // Boss subtitle often ends with "- ABYSS" / "- NIGHTMARE" / "- NORMAL"; compare prefix!
             String cmp = norm.length() > bk.length() + 2 ? norm.substring(0, Math.min(norm.length(), bk.length() + 1)) : norm;
             float sim = similarity(cmp, bk);
             if (sim > bestSim) {
@@ -664,27 +723,65 @@ final class AplRaidTracker {
         return bestBoss;
     }
 
-    /** Reads the bright white Item Name text at y=47.8%..51.5%, x=28%..72% inside RAID CLEARED! */
-    private ItemDef readRaidItemByText(Bitmap bmp, String bossKey) {
+    /**
+     * Dynamically locates the Item Name text row directly beneath box.bottomY, reads it using
+     * max(R,G,B) brightness (works equally well for white, gold, pink Mythic, purple Epic, and cyan Secret text),
+     * and matches against CATALOG boosted by BOTH Boss and Border Rarity!
+     */
+    private ItemDef readRaidItemDynamic(Bitmap bmp, String bossKey, ItemBoxInfo box) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        String raw = readPixelLetters(
-                bmp,
-                Math.round(w * 0.28f),
-                Math.round(h * 0.478f),
-                Math.round(w * 0.72f),
-                Math.round(h * 0.515f));
+        int searchY0 = Math.min(h - 10, box.bottomY + Math.max(4, Math.round(h * 0.015f)));
+        int searchY1 = Math.min(h - 2, box.bottomY + Math.max(18, Math.round(h * 0.062f)));
+        int x0 = Math.round(w * 0.24f);
+        int x1 = Math.round(w * 0.76f);
+
+        // Find the exact vertical band of the brightest text line right below the item box
+        int bandY0 = searchY0, bandY1 = searchY1;
+        int bestRow = -1, bestCount = 0;
+        int[] rowBright = new int[searchY1 - searchY0 + 1];
+        for (int y = searchY0; y <= searchY1; y++) {
+            int cnt = 0;
+            for (int x = x0; x <= x1; x++) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                int mx = Math.max(r, Math.max(g, b));
+                int mn = Math.min(r, Math.min(g, b));
+                // Text pixels on dark purple (#2B2366) modal have max channel > 155 and aren't pure dark blue bg
+                if (mx > 155 && (mx - b > 25 || (r > 140 && g > 140))) cnt++;
+            }
+            rowBright[y - searchY0] = cnt;
+            if (cnt > bestCount) {
+                bestCount = cnt;
+                bestRow = y;
+            }
+        }
+        if (bestRow >= 0 && bestCount >= 6) {
+            int ry0 = bestRow, ry1 = bestRow;
+            while (ry0 > searchY0 && rowBright[ry0 - 1 - searchY0] >= 4) ry0--;
+            while (ry1 < searchY1 && rowBright[ry1 + 1 - searchY0] >= 4) ry1++;
+            bandY0 = Math.max(searchY0, ry0 - 1);
+            bandY1 = Math.min(searchY1, ry1 + 1);
+        }
+
+        String raw = readPixelLettersMaxChannel(bmp, x0, bandY0, x1, bandY1);
         String norm = normalizeAlpha(raw);
-        if (norm.length() < 4) return null;
+        if (norm.length() < 3) return null;
 
         ItemDef best = null;
-        float bestScore = 0.48f;
+        float bestScore = 0.45f;
         for (ItemDef def : CATALOG) {
             float sim = similarity(norm, def.upperKey);
-            // Strong boost if this item belongs to the detected Raid Boss (prevents cross-boss errors!)
-            if (!bossKey.isEmpty() && bossKey.equals(def.boss)) {
-                sim += 0.18f;
-            } else if (!bossKey.isEmpty() && !"SPECIAL".equals(def.boss)) {
-                sim -= 0.12f;
+            if (!bossKey.isEmpty()) {
+                if (bossKey.equals(def.boss)) sim += 0.22f;
+                else if (!"SPECIAL".equals(def.boss)) sim -= 0.16f;
+            }
+            if (!box.borderRarity.isEmpty()) {
+                boolean rarMatch = ("Mythic".equals(box.borderRarity) && "Mythic".equals(def.rarity))
+                        || ("Epic".equals(box.borderRarity) && "Epic".equals(def.rarity))
+                        || ("Secret".equals(box.borderRarity) && "Secret".equals(def.rarity))
+                        || ("Gold".equals(box.borderRarity) && ("Legendary".equals(def.rarity) || "Secret".equals(def.rarity)));
+                if (rarMatch) sim += 0.16f;
+                else sim -= 0.12f;
             }
             if (sim > bestScore) {
                 bestScore = sim;
@@ -694,30 +791,33 @@ final class AplRaidTracker {
         return best;
     }
 
-    private String readPixelLetters(Bitmap bmp, int x0, int y0, int x1, int y1) {
+    /** Reads PressStart2P A-Z using max(R,G,B) relative to dark-purple modal background so colored Mythic/Secret text stays sharp! */
+    private String readPixelLettersMaxChannel(Bitmap bmp, int x0, int y0, int x1, int y1) {
         int rw = x1 - x0 + 1;
         int rh = y1 - y0 + 1;
         if (rw < 8 || rh < 4) return "";
-        float[] luma = new float[rh * rw];
-        float minL = 1f, maxL = 0f;
+        float[] bri = new float[rh * rw];
+        float minV = 1f, maxV = 0f;
         for (int y = 0; y < rh; y++) {
             for (int x = 0; x < rw; x++) {
                 int c = bmp.getPixel(x0 + x, y0 + y);
-                float v = (0.299f * ((c >> 16) & 0xFF) + 0.587f * ((c >> 8) & 0xFF) + 0.114f * (c & 0xFF)) / 255f;
-                luma[y * rw + x] = v;
-                if (v < minL) minL = v;
-                if (v > maxL) maxL = v;
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                // Highlight R/G strongly since dark purple bg (#2B2366) has high B (~100) and low R/G (~35-45)
+                float v = Math.max(Math.max(r, g), (int) (b * 0.85f)) / 255f;
+                bri[y * rw + x] = v;
+                if (v < minV) minV = v;
+                if (v > maxV) maxV = v;
             }
         }
-        float span = maxL - minL;
-        if (span < 0.25f) return "";
-        for (int i = 0; i < luma.length; i++) {
-            float nv = (luma[i] - minL) / span;
-            luma[i] = nv < 0f ? 0f : (nv > 1f ? 1f : nv);
+        float span = maxV - minV;
+        if (maxV < 0.52f || span < 0.24f) return "";
+        for (int i = 0; i < bri.length; i++) {
+            float nv = (bri[i] - minV) / span;
+            bri[i] = nv < 0f ? 0f : (nv > 1f ? 1f : nv);
         }
 
-        List<int[]> rawSpans = segmentColumns(luma, rw, rh, 0.46f);
-        List<int[]> spans = splitMergedSpans(luma, rw, rh, rawSpans, 0.46f);
+        List<int[]> rawSpans = segmentColumns(bri, rw, rh, 0.46f);
+        List<int[]> spans = splitMergedSpans(bri, rw, rh, rawSpans, 0.46f);
         StringBuilder out = new StringBuilder();
         int lastRight = -1;
         for (int[] sp : spans) {
@@ -727,7 +827,7 @@ final class AplRaidTracker {
             int gy0 = rh, gy1 = -1;
             for (int y = 0; y < rh; y++) {
                 for (int x = gx0; x <= gx1; x++) {
-                    if (luma[y * rw + x] > 0.46f) {
+                    if (bri[y * rw + x] > 0.46f) {
                         if (y < gy0) gy0 = y;
                         if (y > gy1) gy1 = y;
                     }
@@ -748,7 +848,7 @@ final class AplRaidTracker {
                     for (int tx = 0; tx < 5; tx++) {
                         int sx = gx0 + Math.round(tx * (gw - 1) / 4.0f);
                         float exp = (tmpl.charAt(ty * 5 + tx) == '1') ? 1f : 0f;
-                        sc += 1f - Math.abs(luma[sy * rw + sx] - exp);
+                        sc += 1f - Math.abs(bri[sy * rw + sx] - exp);
                     }
                 }
                 sc /= 35f;
@@ -945,9 +1045,7 @@ final class AplRaidTracker {
             int n = fis.read(buf);
             if (n <= 0) return;
             JSONObject root = new JSONObject(new String(buf, 0, n, StandardCharsets.UTF_8));
-            // Discard corrupted pre-v1.1.1 cache automatically on schema upgrade
             if (root.optInt("schema_version", 1) < SCHEMA_VERSION) {
-                Log.i(TAG, "Resetting pre-v2 APL tracker store for clean schema");
                 return;
             }
             synchronized (lock) {
@@ -961,7 +1059,6 @@ final class AplRaidTracker {
                         a.accountName = o.optString("account_name", "Slot " + a.slotId);
                         a.blueGems = o.has("blue_gems") ? o.optLong("blue_gems", -1L) : -1L;
                         a.sessionStartGems = o.has("session_start_blue_gems") ? o.optLong("session_start_blue_gems", -1L) : -1L;
-                        a.sessionStartEpochMs = System.currentTimeMillis();
                         a.raidClears = o.optInt("raid_clears", 0);
                         a.totalRaidGems = o.optLong("total_raid_gems", 0L);
                         a.lastRaidGems = o.has("last_raid_gems") ? o.optLong("last_raid_gems", -1L) : -1L;

@@ -195,7 +195,7 @@ public class RoAltEngine extends Binder {
                         if (p == null || p.display <= 0) continue;
                         aplTracker.syncAccountName(sid, displayNameFor(sid));
                         Long last = aplLastNativeScanMs.get(sid);
-                        boolean periodicDue = (last == null || (now - last) >= 4000L);
+                        boolean periodicDue = (last == null || (now - last) >= 1200L);
                         if (!periodicDue) continue;
                         aplLastNativeScanMs.put(sid, now);
                         Bitmap bmp = captureDisplayBitmap(String.valueOf(p.display));
@@ -210,7 +210,7 @@ public class RoAltEngine extends Binder {
                     }
                 } catch (Throwable ignored) {}
             }
-        }, 5000L, 4000L);
+        }, 2000L, 1200L);
     }
 
     private void handleAplAction(String payload) {

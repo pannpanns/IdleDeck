@@ -415,25 +415,44 @@ impl AplInventoryStore {
             acc.raid_clears = 0;
             acc.total_raid_gems = 0;
             acc.last_raid_gems = None;
+            acc.items.clear();
             acc.raid_runs.clear();
         }
+        self.drop_log.clear();
         self.save();
     }
 
     /// Syncs 24/7 phone-side Anime Pixel Legends Gems, per-raid earnings, and item drops into Desktop state.
     pub fn sync_from_phone(&mut self, synced: &AplSyncedState) {
+        let mut changed = false;
         for sa in &synced.accounts {
             let acc = self.ensure_account(sa.slot_id, &sa.account_name);
-            acc.blue_gems = sa.blue_gems;
-            acc.session_start_blue_gems = sa.session_start_blue_gems;
-            acc.raid_clears = sa.raid_clears;
-            acc.total_raid_gems = sa.total_raid_gems;
-            acc.last_raid_gems = sa.last_raid_gems;
-            acc.last_scan_hms = sa.last_scan_hms.clone();
-            acc.items = sa.items.clone();
-            acc.raid_runs = sa.raid_runs.clone();
+            if sa.blue_gems.is_some() && acc.blue_gems != sa.blue_gems {
+                acc.blue_gems = sa.blue_gems;
+                changed = true;
+            }
+            if sa.session_start_blue_gems.is_some() && acc.session_start_blue_gems != sa.session_start_blue_gems {
+                acc.session_start_blue_gems = sa.session_start_blue_gems;
+                changed = true;
+            }
+            if acc.raid_clears != sa.raid_clears
+                || acc.total_raid_gems != sa.total_raid_gems
+                || acc.last_raid_gems != sa.last_raid_gems
+                || acc.items != sa.items
+                || acc.raid_runs != sa.raid_runs
+            {
+                acc.raid_clears = sa.raid_clears;
+                acc.total_raid_gems = sa.total_raid_gems;
+                acc.last_raid_gems = sa.last_raid_gems;
+                acc.items = sa.items.clone();
+                acc.raid_runs = sa.raid_runs.clone();
+                changed = true;
+            }
+            if !sa.last_scan_hms.is_empty() && acc.last_scan_hms != sa.last_scan_hms {
+                acc.last_scan_hms = sa.last_scan_hms.clone();
+            }
         }
-        self.drop_log = synced
+        let next_log: Vec<DropLogEntry> = synced
             .drop_log
             .iter()
             .map(|d| DropLogEntry {
@@ -448,7 +467,16 @@ impl AplInventoryStore {
                 source: d.source.clone(),
             })
             .collect();
-        self.save();
+        if self.drop_log.len() != next_log.len()
+            || self.drop_log.first().map(|d| (&d.timestamp_hms, &d.item_id, d.raid_number))
+                != next_log.first().map(|d| (&d.timestamp_hms, &d.item_id, d.raid_number))
+        {
+            self.drop_log = next_log;
+            changed = true;
+        }
+        if changed {
+            self.save();
+        }
     }
 
     pub fn total_blue_gems(&self) -> u64 {

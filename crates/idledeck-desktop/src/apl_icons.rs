@@ -26,6 +26,8 @@ const ICON_ASSETS: &[(&str, &[u8])] = &[
     ("crystal_cloak", include_bytes!("../assets/apl_icons/crystal_cloak.png")),
     ("flower_shawl", include_bytes!("../assets/apl_icons/flower_shawl.png")),
     ("bandage_wraps", include_bytes!("../assets/apl_icons/bandage_wraps.png")),
+    // Krampus (Official HD PNG)
+    ("glacier_leash", include_bytes!("../assets/apl_icons/glacier_leash.png")),
     // Special / Retired (Official Fandom Wiki 256x256 PNGs)
     ("fused_devil_scythe", include_bytes!("../assets/apl_icons/fused_devil_scythe.png")),
     ("crown_of_the_black_eclipse", include_bytes!("../assets/apl_icons/crown_of_the_black_eclipse.png")),

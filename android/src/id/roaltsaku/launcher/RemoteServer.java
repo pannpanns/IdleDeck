@@ -120,7 +120,7 @@ public final class RemoteServer {
     private void stateBroadcastLoop() {
         while (running) {
             try {
-                Thread.sleep(2500L);
+                Thread.sleep(900L);
                 if (!running) break;
                 boolean anyAuthed = false;
                 for (ClientSession c : clients) {

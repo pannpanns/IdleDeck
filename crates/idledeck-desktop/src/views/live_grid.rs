@@ -1,5 +1,6 @@
 //! Live Grid primary cockpit (Slots left + Live Activity Log right) + Onboarding, Connecting, and Error states.
 
+use idledeck_core::apl_tracker::{ItemRarity, find_item_def, format_commas};
 use idledeck_core::client::{ConnectionPhase, ControllerAction};
 use idledeck_core::config::TileSize;
 use idledeck_proto::{ClientMessage, SlotSnapshot, TouchAction, clamp_uv};
@@ -7,7 +8,7 @@ use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
 
 use crate::i18n::tr;
-use crate::state::DeskApp;
+use crate::state::{DeskApp, Tab};
 use crate::theme::Palette;
 use crate::widgets::{
     BtnVariant, deck_button, grid_columns, hold_stop_button, label_styled, label_wrapped, matte_card, paint_dot,
@@ -28,6 +29,7 @@ fn fit_aspect_rect(bounds: Rect, src_w: f32, src_h: f32) -> Rect {
 }
 
 pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+    crate::apl_icons::ensure_loaded(&mut app.apl_icons, ui.ctx);
     match app.phase.clone() {
         ConnectionPhase::Disconnected => {
             draw_onboarding(app, ui, pal);
@@ -49,9 +51,9 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
     let total_w = ui.available_width().max(420.0);
     if total_w >= 920.0 {
-        let log_w = (total_w * 0.28).clamp(300.0, 380.0);
-        let left_ratio = ((total_w - log_w - 14.0) / total_w).clamp(0.58, 0.76);
-        let right_h = (ui.ctx.screen.height() - 150.0).clamp(480.0, 780.0);
+        let log_w = (total_w * 0.29).clamp(310.0, 396.0);
+        let left_ratio = ((total_w - log_w - 14.0) / total_w).clamp(0.56, 0.74);
+        let log_h = (ui.ctx.screen.height() - 410.0).clamp(240.0, 520.0);
         two_columns_top(
             ui,
             app,
@@ -59,12 +61,18 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             left_ratio,
             14.0,
             |ui, app, lw| draw_tiles(app, ui, pal, lw),
-            |ui, app, rw| draw_right_log_panel(app, ui, pal, rw, right_h),
+            |ui, app, rw| {
+                draw_compact_gems_loot_card(app, ui, pal, rw);
+                ui.space(12.0);
+                draw_right_log_panel(app, ui, pal, rw, log_h);
+            },
         );
     } else {
         draw_tiles(app, ui, pal, total_w);
-        ui.space(14.0);
-        draw_right_log_panel(app, ui, pal, total_w, 280.0);
+        ui.space(12.0);
+        draw_compact_gems_loot_card(app, ui, pal, total_w);
+        ui.space(12.0);
+        draw_right_log_panel(app, ui, pal, total_w, 260.0);
     }
 }
 
@@ -535,8 +543,21 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
         app.open_rename_modal(slot);
     }
 
+    let gems_suffix = app
+        .apl_store
+        .accounts
+        .get(&slot.slot_id)
+        .and_then(|a| a.blue_gems)
+        .map(|g| format!(" · {} Gems", format_compact_num(g)))
+        .unwrap_or_default();
+
     let status_line = if slot.on_vd && slot.live {
-        format!("{}×{} · {} MiB", slot.frame_w.max(slot.frame_h), slot.frame_w.min(slot.frame_h), slot.ram_mib())
+        format!(
+            "{}×{} · {} MiB{gems_suffix}",
+            slot.frame_w.max(slot.frame_h),
+            slot.frame_w.min(slot.frame_h),
+            slot.ram_mib()
+        )
     } else if !slot.status_text.is_empty() {
         slot.status_text.clone()
     } else {
@@ -597,6 +618,187 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
                 }
             });
         });
+    });
+}
+
+fn clean_short_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let (Some(open), Some(close)) = (trimmed.rfind('('), trimmed.rfind(')'))
+        && close > open + 1
+    {
+        let inner = trimmed[open + 1..close].trim();
+        if !inner.is_empty() {
+            return inner.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn format_compact_num(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.2}M", n as f64 / 1_000_000.0)
+    } else if n >= 10_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        format_commas(n)
+    }
+}
+
+fn rarity_accent(r: ItemRarity) -> Color {
+    match r {
+        ItemRarity::Secret => Color::hex(0xFBBF24),
+        ItemRarity::Mythic => Color::hex(0xFB7185),
+        ItemRarity::Legendary => Color::hex(0xF59E0B),
+        ItemRarity::Epic => Color::hex(0xC084FC),
+        ItemRarity::Material => Color::hex(0x38BDF8),
+    }
+}
+
+/// Compact Gems & Raid Loot overview directly inside Live Grid (above Live Activity Log).
+fn draw_compact_gems_loot_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col_w: f32) {
+    let lang = app.lang();
+    let has_gems = app.apl_store.accounts.values().any(|a| a.blue_gems.is_some());
+    let total_gems_str = if has_gems {
+        format_commas(app.apl_store.total_blue_gems())
+    } else {
+        "—".into()
+    };
+    let raid_clears = app.apl_store.total_raid_clears();
+    let raid_gems = app.apl_store.total_raid_gems_all();
+    let raid_str = if raid_gems > 0 {
+        format!("+{}", format_commas(raid_gems))
+    } else {
+        "0".into()
+    };
+    let raid_sub = format!("{raid_clears} {}", tr(lang, "raids", "raid"));
+
+    matte_card(ui, pal, col_w, 14.0, |ui| {
+        let iw = ui.available_width().max(220.0);
+        // Header row with Details -> button pinned right
+        let hdr = ui.allocate(vec2(iw, 28.0));
+        let title_l = ui.layout_text(tr(lang, "Gems & Raid Loot", "Gems & Loot Raid"), &TextStyle::new(14.0).weight(Weight::Bold));
+        ui.painter().text(
+            vec2(hdr.min.x.round(), (hdr.center().y - title_l.size.y * 0.5).round()),
+            &title_l,
+            pal.text,
+        );
+        let btn_w = 80.0;
+        let btn_r = Rect::from_min_size(vec2(hdr.max.x - btn_w, hdr.min.y), vec2(btn_w, 26.0));
+        ui.in_rect("grid_open_inv_btn", btn_r, |ui| {
+            if deck_button(ui, pal, tr(lang, "Full ->", "Lengkap"), BtnVariant::Secondary, Some(btn_w), 26.0, None).clicked {
+                app.select_tab(Tab::Inventory);
+            }
+        });
+
+        ui.space(8.0);
+
+        // 2-pill summary strip: Total Gems | Raid Gems Earned
+        let gap = 8.0;
+        let pw = ((iw - gap) * 0.5).max(100.0);
+        let row = ui.allocate(vec2(iw, 52.0));
+        let left_pill = Rect::from_min_size(row.min, vec2(pw, 52.0));
+        let right_pill = Rect::from_min_size(row.min + vec2(pw + gap, 0.0), vec2(pw, 52.0));
+
+        {
+            let l1 = ui.layout_text("TOTAL GEMS", &TextStyle::new(9.5).weight(Weight::Bold));
+            let l2 = ui.layout_text(&total_gems_str, &TextStyle::new(14.5).weight(Weight::Bold));
+            let mut p = ui.painter();
+            p.fill(left_pill, Corner::Radius(10.0), pal.input);
+            p.stroke(left_pill, Corner::Radius(10.0), 1.0, Color::hex(0x38BDF8).fade(0.45));
+            if let Some(&img_id) = app.apl_icons.get("gem_blue") {
+                p.image(
+                    Rect::from_min_size(left_pill.min + vec2(9.0, 14.0), vec2(22.0, 22.0)),
+                    Corner::Radius(4.0),
+                    img_id,
+                    rect(0.0, 0.0, 1.0, 1.0),
+                    Color::WHITE,
+                );
+                p.text(vec2((left_pill.min.x + 36.0).round(), (left_pill.min.y + 8.0).round()), &l1, Color::hex(0x38BDF8));
+                p.text(vec2((left_pill.min.x + 36.0).round(), (left_pill.min.y + 24.0).round()), &l2, pal.text);
+            } else {
+                p.text(vec2((left_pill.min.x + 10.0).round(), (left_pill.min.y + 8.0).round()), &l1, Color::hex(0x38BDF8));
+                p.text(vec2((left_pill.min.x + 10.0).round(), (left_pill.min.y + 24.0).round()), &l2, pal.text);
+            }
+        }
+
+        {
+            let l1 = ui.layout_text(&format!("RAID · {raid_sub}"), &TextStyle::new(9.5).weight(Weight::Bold));
+            let l2 = ui.layout_text(&raid_str, &TextStyle::new(14.5).weight(Weight::Bold));
+            let mut p = ui.painter();
+            p.fill(right_pill, Corner::Radius(10.0), pal.input);
+            p.stroke(right_pill, Corner::Radius(10.0), 1.0, pal.success.fade(0.45));
+            p.text(vec2((right_pill.min.x + 10.0).round(), (right_pill.min.y + 8.0).round()), &l1, pal.success);
+            p.text(vec2((right_pill.min.x + 10.0).round(), (right_pill.min.y + 24.0).round()), &l2, pal.text);
+        }
+
+        // Compact per-account rows (shows live Gems + mini raid drop icons without leaving Live Grid!)
+        let tracked: Vec<_> = app
+            .apl_store
+            .accounts
+            .values()
+            .filter(|a| a.blue_gems.is_some() || a.raid_clears > 0 || !a.items.is_empty())
+            .cloned()
+            .collect();
+
+        if !tracked.is_empty() {
+            ui.space(8.0);
+            for acc in tracked.iter().take(5) {
+                let short = clean_short_name(&acc.account_name);
+                let g_txt = acc.blue_gems.map(format_commas).unwrap_or_else(|| "—".into());
+                let mut drops: Vec<(&str, u32)> = acc
+                    .items
+                    .iter()
+                    .filter(|&(_, &c)| c > 0)
+                    .map(|(k, &c)| (k.as_str(), c))
+                    .collect();
+                drops.sort_by(|a, b| b.1.cmp(&a.1));
+
+                let row_h = if drops.is_empty() { 28.0 } else { 54.0 };
+                let r = ui.allocate(vec2(iw, row_h));
+                ui.painter().fill(r, Corner::Radius(9.0), pal.input);
+                ui.painter().stroke(r, Corner::Radius(9.0), 1.0, pal.border);
+
+                let nl = ui.layout_text(&short, &TextStyle::new(11.5).weight(Weight::Bold));
+                let gl = ui.layout_text(&g_txt, &TextStyle::new(11.5).weight(Weight::Bold));
+                {
+                    let mut p = ui.painter();
+                    p.text(vec2((r.min.x + 9.0).round(), (r.min.y + 6.0).round()), &nl, pal.text);
+                    p.text(
+                        vec2((r.max.x - gl.size.x - 9.0).round(), (r.min.y + 6.0).round()),
+                        &gl,
+                        Color::hex(0x38BDF8),
+                    );
+                }
+
+                if !drops.is_empty() {
+                    let mut cx = r.min.x + 8.0;
+                    let cy = r.min.y + 26.0;
+                    for (item_id, cnt) in drops.iter().take(5) {
+                        if cx + 46.0 > r.max.x - 4.0 {
+                            break;
+                        }
+                        let chip = Rect::from_min_size(vec2(cx, cy), vec2(44.0, 22.0));
+                        let rar_col = find_item_def(item_id).map(|d| rarity_accent(d.rarity)).unwrap_or(pal.border);
+                        let cl = ui.layout_text(&format!("×{cnt}"), &TextStyle::new(10.0).weight(Weight::Bold));
+                        let mut p = ui.painter();
+                        p.fill(chip, Corner::Radius(6.0), pal.card);
+                        p.stroke(chip, Corner::Radius(6.0), 1.0, rar_col.fade(0.7));
+                        if let Some(&img_id) = app.apl_icons.get(*item_id) {
+                            p.image(
+                                Rect::from_min_size(chip.min + vec2(3.0, 2.0), vec2(18.0, 18.0)),
+                                Corner::Radius(3.0),
+                                img_id,
+                                rect(0.0, 0.0, 1.0, 1.0),
+                                Color::WHITE,
+                            );
+                        }
+                        p.text(vec2((chip.min.x + 23.0).round(), (chip.center().y - cl.size.y * 0.5).round()), &cl, pal.text);
+                        cx += 48.0;
+                    }
+                }
+                ui.space(5.0);
+            }
+        }
     });
 }
 

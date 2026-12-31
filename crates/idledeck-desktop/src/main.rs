@@ -237,8 +237,8 @@ impl DeskApp {
 
 impl App for DeskApp {
     fn setup(&mut self, ctx: &mut Context) {
-        // Reduced glass render-target cost cuts GPU/VRAM overhead cleanly like Rustify
-        ctx.quality = Quality::Reduced;
+        // Full quality rendering keeps glass and typography crisp and HD
+        ctx.quality = Quality::Full;
         self.last_view_key = self.current_view_key();
         self.view_anim = Spring::new(0.0);
         self.startup_anim = Spring::new(0.0);
