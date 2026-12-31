@@ -497,6 +497,9 @@ public final class RemoteBridge {
                 }
             }
             out.put("history", hist);
+            if (raw != null && raw.optJSONObject("aplTracker") != null) {
+                out.put("apl_tracker", raw.optJSONObject("aplTracker"));
+            }
         } catch (Exception e) {
             Log.w(TAG, "buildProtocolState failed", e);
         }

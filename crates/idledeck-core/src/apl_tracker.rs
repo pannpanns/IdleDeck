@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use idledeck_proto::{AplRaidRun, AplSyncedState};
 use image::{ImageBuffer, Rgba};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -257,10 +258,13 @@ pub fn find_item_def(id: &str) -> Option<&'static RaidItemDef> {
 #[serde(default)]
 pub struct DropLogEntry {
     pub timestamp_hms: String,
+    pub slot_id: i32,
     pub account_name: String,
     pub item_id: String,
     pub item_name: String,
     pub rarity: String,
+    pub gems_earned: u64,
+    pub raid_number: u32,
     pub source: String,
 }
 
@@ -271,8 +275,11 @@ pub struct AccountInventory {
     pub account_name: String,
     pub blue_gems: Option<u64>,
     pub session_start_blue_gems: Option<u64>,
-    pub pink_gems: Option<u64>,
+    pub raid_clears: u32,
+    pub total_raid_gems: u64,
+    pub last_raid_gems: Option<u64>,
     pub items: BTreeMap<String, u32>,
+    pub raid_runs: Vec<AplRaidRun>,
     pub last_scan_hms: String,
     pub last_ocr_raw: String,
 }
@@ -373,10 +380,13 @@ impl AplInventoryStore {
                 0,
                 DropLogEntry {
                     timestamp_hms: now_hms(),
+                    slot_id,
                     account_name: resolved_name,
                     item_id: def.id.to_string(),
                     item_name: def.name.to_string(),
                     rarity: def.rarity.label().to_string(),
+                    gems_earned: 0,
+                    raid_number: 0,
                     source: source.to_string(),
                 },
             );
@@ -387,16 +397,13 @@ impl AplInventoryStore {
         self.save();
     }
 
-    pub fn set_manual_gems(&mut self, slot_id: i32, account_name: &str, blue: Option<u64>, pink: Option<u64>) {
+    pub fn set_manual_gems(&mut self, slot_id: i32, account_name: &str, blue: Option<u64>) {
         let acc = self.ensure_account(slot_id, account_name);
         if let Some(b) = blue {
             acc.blue_gems = Some(b);
             if acc.session_start_blue_gems.is_none() {
                 acc.session_start_blue_gems = Some(b);
             }
-        }
-        if let Some(p) = pink {
-            acc.pink_gems = Some(p);
         }
         acc.last_scan_hms = now_hms();
         self.save();
@@ -405,6 +412,49 @@ impl AplInventoryStore {
     pub fn reset_session_baselines(&mut self) {
         for acc in self.accounts.values_mut() {
             acc.session_start_blue_gems = acc.blue_gems;
+            acc.raid_clears = 0;
+            acc.total_raid_gems = 0;
+            acc.last_raid_gems = None;
+            acc.raid_runs.clear();
+        }
+        self.save();
+    }
+
+    /// Syncs 24/7 phone-side Anime Pixel Legends Gems, per-raid earnings, and item drops into Desktop state.
+    pub fn sync_from_phone(&mut self, synced: &AplSyncedState) {
+        for sa in &synced.accounts {
+            let acc = self.ensure_account(sa.slot_id, &sa.account_name);
+            if let Some(b) = sa.blue_gems {
+                acc.blue_gems = Some(b);
+            }
+            if let Some(s) = sa.session_start_blue_gems {
+                acc.session_start_blue_gems = Some(s);
+            }
+            acc.raid_clears = sa.raid_clears;
+            acc.total_raid_gems = sa.total_raid_gems;
+            acc.last_raid_gems = sa.last_raid_gems;
+            if !sa.last_scan_hms.is_empty() {
+                acc.last_scan_hms = sa.last_scan_hms.clone();
+            }
+            acc.items = sa.items.clone();
+            acc.raid_runs = sa.raid_runs.clone();
+        }
+        if !synced.drop_log.is_empty() {
+            self.drop_log = synced
+                .drop_log
+                .iter()
+                .map(|d| DropLogEntry {
+                    timestamp_hms: d.timestamp_hms.clone(),
+                    slot_id: d.slot_id,
+                    account_name: d.account_name.clone(),
+                    item_id: d.item_id.clone(),
+                    item_name: d.item_name.clone(),
+                    rarity: d.rarity.clone(),
+                    gems_earned: d.gems_earned,
+                    raid_number: d.raid_number,
+                    source: d.source.clone(),
+                })
+                .collect();
         }
         self.save();
     }
@@ -413,8 +463,12 @@ impl AplInventoryStore {
         self.accounts.values().filter_map(|a| a.blue_gems).sum()
     }
 
-    pub fn total_pink_gems(&self) -> u64 {
-        self.accounts.values().filter_map(|a| a.pink_gems).sum()
+    pub fn total_raid_clears(&self) -> u32 {
+        self.accounts.values().map(|a| a.raid_clears).sum()
+    }
+
+    pub fn total_raid_gems_all(&self) -> u64 {
+        self.accounts.values().map(|a| a.total_raid_gems).sum()
     }
 
     pub fn total_session_blue_gain(&self) -> i64 {
@@ -552,18 +606,18 @@ struct HudAnchors {
     band_y1: u32,
 }
 
-/// Detects the Pink Gem icon, Blue Gem icon, and Green '+' button in the Anime Pixel Legends top-right HUD.
+/// Detects the Blue Gem icon and Green '+' button strictly inside the top currency bar (y=2%..9.5%).
 fn locate_gems_hud(rgba: &[u8], w: u32, h: u32) -> Option<HudAnchors> {
     if w < 160 || h < 90 || rgba.len() < (w * h * 4) as usize {
         return None;
     }
-    let x_min = (w as f32 * 0.56) as u32;
-    let x_max = (w as f32 * 0.97) as u32;
-    let y_min = (h as f32 * 0.01) as u32;
-    let y_max = (h as f32 * 0.16) as u32;
+    let x_min = (w as f32 * 0.70) as u32;
+    let x_max = (w as f32 * 0.94) as u32;
+    let blue_x_cap = (w as f32 * 0.84) as u32;
+    let plus_x_floor = (w as f32 * 0.85) as u32;
+    let y_min = (h as f32 * 0.02) as u32;
+    let y_max = (h as f32 * 0.095) as u32;
 
-    let mut pink_xs = Vec::new();
-    let mut pink_ys = Vec::new();
     let mut blue_xs = Vec::new();
     let mut blue_ys = Vec::new();
     let mut plus_xs = Vec::new();
@@ -574,13 +628,10 @@ fn locate_gems_hud(rgba: &[u8], w: u32, h: u32) -> Option<HudAnchors> {
             let r = rgba[idx];
             let g = rgba[idx + 1];
             let b = rgba[idx + 2];
-            if r > 160 && g < 105 && b > 130 {
-                pink_xs.push(x);
-                pink_ys.push(y);
-            } else if r < 115 && g > 140 && b > 195 {
+            if x < blue_x_cap && r < 115 && g > 140 && b > 200 {
                 blue_xs.push(x);
                 blue_ys.push(y);
-            } else if g > 145 && r < 120 && b < 120 && x > (w as f32 * 0.80) as u32 {
+            } else if x > plus_x_floor && g > 145 && r < 120 && b < 120 {
                 plus_xs.push(x);
             }
         }
@@ -591,33 +642,25 @@ fn locate_gems_hud(rgba: &[u8], w: u32, h: u32) -> Option<HudAnchors> {
     }
     blue_xs.sort_unstable();
     blue_ys.sort_unstable();
-    let blue_start = blue_xs[blue_xs.len() / 10];
-    let blue_end = blue_xs[blue_xs.len() * 9 / 10];
+    let blue_start = blue_xs[0];
+    let blue_end = *blue_xs.last().unwrap_or(&blue_start);
     let mid_y = blue_ys[blue_ys.len() / 2];
 
-    let pink_end = if pink_xs.len() >= 4 {
-        pink_xs.sort_unstable();
-        let pe = pink_xs[pink_xs.len() * 9 / 10];
-        if pe + 4 < blue_start { pe } else { 0 }
-    } else {
-        0
-    };
-
-    let plus_start = if plus_xs.len() >= 6 {
+    let plus_start = if plus_xs.len() >= 4 {
         plus_xs.sort_unstable();
-        let ps = plus_xs[plus_xs.len() / 10];
+        let ps = plus_xs[0];
         if ps > blue_end + 8 {
             ps
         } else {
-            (w as f32 * 0.92) as u32
+            (w as f32 * 0.91) as u32
         }
     } else {
-        (w as f32 * 0.92) as u32
+        (w as f32 * 0.91) as u32
     };
 
-    let half_h = ((h as f32 * 0.032).round() as u32).max(6);
+    let half_h = ((h as f32 * 0.024).round() as u32).max(5);
     Some(HudAnchors {
-        pink_x_end: pink_end,
+        pink_x_end: 0,
         blue_x_start: blue_start,
         blue_x_end: blue_end,
         plus_x_start: plus_start,

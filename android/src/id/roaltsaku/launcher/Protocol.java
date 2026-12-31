@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 public final class Protocol {
     public static final String TOKEN = "id.roaltsaku.launcher.engine.v1";
-    public static final int SERVICE_VERSION = 85;
+    public static final int SERVICE_VERSION = 86;
     public static final int MAX_SLOTS = 5;
     public static final int PHONE_SCREEN_SLOT_ID = -100;
     public static final int TRANSACTION_TOUCH = 3;
@@ -54,6 +54,7 @@ public final class Protocol {
     public static final int OP_SESSION_SETTINGS = 37;
     public static final int OP_JOIN_SLOT = 36;
     public static final int OP_SET_ALIASES = 38;
+    public static final int OP_APL_ACTION = 39;
     static final String[] SESSION_NAMES = {"Tablet 640×360", "Hemat 480×270", "Tajam 1280×720"};
     static final int[] SHORT = {360,270,720}, LONG = {640,480,1280}, DENSITY = {96,72,192};
     public static final int VD_COMPACT = 0;

@@ -61,6 +61,10 @@ impl DeskApp {
                         self.trim_input_draft = state.trim_seconds.to_string();
                         self.synced_engine_once = true;
                     }
+                    if let Some(synced) = &state.apl_tracker {
+                        self.apl_store.sync_from_phone(synced);
+                        self.apl_phone_synced = true;
+                    }
                     self.engine = *state;
                 }
                 ControllerEvent::FrameReceived(frame) => {
@@ -149,10 +153,6 @@ impl DeskApp {
                     }
                     changed = true;
                 }
-                if let Some(p) = res.pink_gems {
-                    acc.pink_gems = Some(p);
-                    changed = true;
-                }
             }
             for item_id in &res.detected_item_ids {
                 self.apl_store
@@ -170,8 +170,12 @@ impl DeskApp {
             }
         }
 
-        // Background periodic APL Gems & Raid Drop scan (every 8s when Auto-Scan is enabled)
-        if self.config.auto_scan_apl && self.is_connected() && !self.latest_frames_rgba.is_empty() {
+        // Background fallback OCR only if phone is older than Android v1.1.0 (which scans 24/7 natively)
+        if !self.apl_phone_synced
+            && self.config.auto_scan_apl
+            && self.is_connected()
+            && !self.latest_frames_rgba.is_empty()
+        {
             let due = self
                 .last_apl_autoscan
                 .is_none_or(|t| t.elapsed().as_secs() >= 8);

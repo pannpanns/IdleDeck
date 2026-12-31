@@ -70,6 +70,53 @@ impl SlotSnapshot {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AplRaidRun {
+    pub raid_number: u32,
+    pub timestamp_hms: String,
+    pub gems_earned: u64,
+    pub item_id: String,
+    pub item_name: String,
+    pub rarity: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AplDropLog {
+    pub timestamp_hms: String,
+    pub slot_id: i32,
+    pub account_name: String,
+    pub item_id: String,
+    pub item_name: String,
+    pub rarity: String,
+    pub gems_earned: u64,
+    pub raid_number: u32,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AplSyncedAccount {
+    pub slot_id: i32,
+    pub account_name: String,
+    pub blue_gems: Option<u64>,
+    pub session_start_blue_gems: Option<u64>,
+    pub raid_clears: u32,
+    pub total_raid_gems: u64,
+    pub last_raid_gems: Option<u64>,
+    pub last_scan_hms: String,
+    pub items: std::collections::BTreeMap<String, u32>,
+    pub raid_runs: Vec<AplRaidRun>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AplSyncedState {
+    pub accounts: Vec<AplSyncedAccount>,
+    pub drop_log: Vec<AplDropLog>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EngineState {
@@ -97,6 +144,8 @@ pub struct EngineState {
     pub auto_reconnect: bool,
     pub batch_fitting: bool,
     pub history: Vec<String>,
+    #[serde(default)]
+    pub apl_tracker: Option<AplSyncedState>,
 }
 
 impl EngineState {
@@ -191,6 +240,9 @@ pub enum ClientMessage {
     SendInput {
         slot_id: i32,
         command: String,
+    },
+    AplAction {
+        payload: String,
     },
     SetStreamFocus {
         focused_slot: Option<i32>,

@@ -722,6 +722,9 @@ public final class RemoteServer {
                     case "send_input":
                         runEngineAndBroadcast(Protocol.OP_SEND_INPUT, msg.optInt("slot_id"), msg.optString("command", ""));
                         break;
+                    case "apl_action":
+                        runEngineAndBroadcast(Protocol.OP_APL_ACTION, 0, msg.optString("payload", ""));
+                        break;
                     default:
                         break;
                 }

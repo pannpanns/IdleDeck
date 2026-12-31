@@ -1,10 +1,11 @@
-//! Anime Pixel Legends — Per-Account Visual Inventory, Gems & Raid Loot Tracker view.
+//! Anime Pixel Legends — Per-Account 24/7 Phone-Synced Gems, Per-Raid Earnings & Visual Raid Loot view.
 
 use std::collections::BTreeMap;
 
 use idledeck_core::apl_tracker::{
     APL_RAID_CATALOG, ItemRarity, RaidBoss, find_item_def, format_commas, format_signed_commas,
 };
+use idledeck_proto::ClientMessage;
 use rust_glass::prelude::*;
 
 use crate::i18n::tr;
@@ -14,7 +15,7 @@ use crate::widgets::{
     BtnVariant, deck_button, label_styled, label_wrapped, matte_card, paint_dot, segmented_row, two_columns_top,
 };
 
-/// Strips clone-app prefixes like `"Multiverse Utama (kenzieklx5)"` -> `"kenzieklx5"` so Inventory & Gems stays crisp.
+/// Strips clone-app prefixes like `"Multiverse Utama (kenzieklx5)"` -> `"kenzieklx5"` so Inventory & Gems stays clean.
 fn clean_account_name(raw: &str) -> String {
     let trimmed = raw.trim();
     if let (Some(open), Some(close)) = (trimmed.rfind('('), trimmed.rfind(')'))
@@ -28,6 +29,16 @@ fn clean_account_name(raw: &str) -> String {
     trimmed.to_string()
 }
 
+fn item_monogram(name: &str) -> String {
+    let mut out = String::new();
+    for word in name.split_whitespace().take(2) {
+        if let Some(ch) = word.chars().next() {
+            out.push(ch.to_ascii_uppercase());
+        }
+    }
+    if out.is_empty() { "IT".into() } else { out }
+}
+
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     crate::apl_icons::ensure_loaded(&mut app.apl_icons, ui.ctx);
     let lang = app.lang();
@@ -38,7 +49,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
         app.apl_store.ensure_account(slot.slot_id, slot.display_title());
     }
 
-    // Header Row (buttons pinned right cleanly)
+    // Header Row (right buttons pinned cleanly)
     let hdr = ui.allocate(vec2(total_w, 42.0));
     let hdr_id = ui.make_id("inv_hdr");
     ui.in_rect(hdr_id, hdr, |ui| {
@@ -50,27 +61,23 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
                 Weight::Bold,
                 pal.text,
             );
-            ui.space(6.0);
-            label_styled(ui, "·  Anime Pixel Legends", 12.5, Weight::Medium, pal.muted);
+            ui.space(8.0);
+            let sync_txt = if app.apl_phone_synced {
+                tr(lang, "·  Phone 24/7 Sync Active", "·  Sync HP 24/7 Aktif")
+            } else {
+                "·  Anime Pixel Legends"
+            };
+            label_styled(
+                ui,
+                sync_txt,
+                12.5,
+                Weight::Medium,
+                if app.apl_phone_synced { pal.success } else { pal.muted },
+            );
 
-            let btns_w = 132.0 + 118.0 + 114.0 + 2.0 * 8.0;
+            let btns_w = 118.0 + 118.0 + 8.0;
             let spacer = (ui.available_width() - btns_w).max(10.0);
             ui.space(spacer);
-
-            let auto_var = if app.config.auto_scan_apl {
-                BtnVariant::Success
-            } else {
-                BtnVariant::Secondary
-            };
-            let auto_lbl = if app.config.auto_scan_apl {
-                "Auto-Scan: ON"
-            } else {
-                "Auto-Scan: OFF"
-            };
-            if deck_button(ui, pal, auto_lbl, auto_var, Some(132.0), 34.0, None).clicked {
-                app.config.auto_scan_apl = !app.config.auto_scan_apl;
-                app.save_config(ui.ctx);
-            }
 
             if deck_button(
                 ui,
@@ -87,10 +94,10 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
                 if n > 0 {
                     ui.ctx.toast(
                         Some(Icon::Check),
-                        format!(
-                            "{} {n} {}",
-                            tr(lang, "Scanning", "Memindai"),
-                            tr(lang, "active slot(s)...", "slot aktif...")
+                        tr(
+                            lang,
+                            "Phone scanning all active slots now...",
+                            "HP sedang memindai seluruh slot aktif...",
                         ),
                     );
                 } else {
@@ -98,8 +105,8 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
                         Some(Icon::Info),
                         tr(
                             lang,
-                            "No live slot frames received yet. Open Live Grid with active slots first.",
-                            "Belum ada frame slot aktif. Buka Live Grid dengan slot berjalan terlebih dahulu.",
+                            "Connect your phone with active Roblox slots first.",
+                            "Hubungkan HP dengan slot Roblox aktif terlebih dahulu.",
                         ),
                     );
                 }
@@ -108,18 +115,23 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
             if deck_button(
                 ui,
                 pal,
-                tr(lang, "Reset Gain", "Reset Sesi"),
+                tr(lang, "Reset Session", "Reset Sesi"),
                 BtnVariant::Secondary,
-                Some(114.0),
+                Some(118.0),
                 34.0,
                 None,
             )
             .clicked
             {
                 app.apl_store.reset_session_baselines();
+                if app.is_connected() {
+                    app.send_cmd(ClientMessage::AplAction {
+                        payload: "reset".into(),
+                    });
+                }
                 ui.ctx.toast(
                     Some(Icon::Check),
-                    tr(lang, "Session gem gain baseline reset", "Baseline kenaikan gems sesi direset"),
+                    tr(lang, "Session Gems & Raid counter reset", "Sesi Gems & hitungan Raid direset"),
                 );
             }
         });
@@ -127,7 +139,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
 
     ui.space(10.0);
 
-    // 4-Tile Combined Summary Strip (All Accounts)
+    // 4-Tile Combined Summary Strip (No Pink Gems!)
     draw_summary_strip(ui, app, pal, total_w);
     ui.space(12.0);
 
@@ -161,7 +173,6 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
                 app.apl_selected_slot = Some(*sid);
                 if let Some(acc) = app.apl_store.accounts.get(sid) {
                     app.apl_blue_draft = acc.blue_gems.map(|v| v.to_string()).unwrap_or_default();
-                    app.apl_pink_draft = acc.pink_gems.map(|v| v.to_string()).unwrap_or_default();
                 }
             }
         }
@@ -174,7 +185,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
                 ui,
                 app,
                 total_w,
-                0.56,
+                0.55,
                 14.0,
                 |ui, app, lw| draw_single_account_detail(ui, app, pal, selected_sid, lw),
                 |ui, app, rw| draw_visual_loot_panel(ui, app, pal, Some(selected_sid), rw),
@@ -189,7 +200,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
             ui,
             app,
             total_w,
-            0.56,
+            0.55,
             14.0,
             |ui, app, lw| draw_all_accounts_list(ui, app, pal, lw),
             |ui, app, rw| draw_visual_loot_panel(ui, app, pal, None, rw),
@@ -204,26 +215,35 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
 fn draw_summary_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, total_w: f32) {
     let lang = app.lang();
     let has_any_blue = app.apl_store.accounts.values().any(|a| a.blue_gems.is_some());
-    let has_any_pink = app.apl_store.accounts.values().any(|a| a.pink_gems.is_some());
-    let blue_val = if has_any_blue {
+    let gems_val = if has_any_blue {
         format_commas(app.apl_store.total_blue_gems())
     } else {
         "—".into()
     };
-    let blue_sub = if has_any_blue {
+    let gems_sub = if has_any_blue {
         format!(
             "{}: {}",
             tr(lang, "Session", "Sesi"),
             format_signed_commas(app.apl_store.total_session_blue_gain())
         )
     } else {
-        tr(lang, "Waiting for top-right HUD scan", "Menunggu scan HUD pojok kanan").into()
+        tr(lang, "Phone scans top-right HUD automatically", "HP memindai HUD pojok kanan otomatis").into()
     };
-    let pink_val = if has_any_pink {
-        format_commas(app.apl_store.total_pink_gems())
+
+    let raid_clears = app.apl_store.total_raid_clears();
+    let raid_gems = app.apl_store.total_raid_gems_all();
+    let raid_gems_val = if raid_gems > 0 {
+        format!("+{}", format_commas(raid_gems))
     } else {
-        "—".into()
+        "0".into()
     };
+    let raid_gems_sub = if raid_clears > 0 {
+        let avg = raid_gems / raid_clears as u64;
+        format!("{raid_clears} {} · avg +{}", tr(lang, "raids", "raid"), format_commas(avg))
+    } else {
+        tr(lang, "Tracks +Gems per raid 24/7 on phone", "Catat +Gems tiap raid 24/7 di HP").into()
+    };
+
     let secret_cnt = app.apl_store.total_by_rarity(ItemRarity::Secret);
     let mythic_cnt = app.apl_store.total_by_rarity(ItemRarity::Mythic);
     let total_items = app.apl_store.total_items_all();
@@ -231,18 +251,18 @@ fn draw_summary_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, total_w: f32) {
 
     let tiles: [(&str, String, String, Color, Option<&'static str>); 4] = [
         (
-            "TOTAL BLUE GEMS",
-            blue_val,
-            blue_sub,
+            "TOTAL GEMS",
+            gems_val,
+            gems_sub,
             Color::hex(0x38BDF8),
             Some("gem_blue"),
         ),
         (
-            "TOTAL PINK GEMS",
-            pink_val,
-            tr(lang, "Paid Gems across accounts", "Paid Gems seluruh akun").into(),
-            Color::hex(0xF472B6),
-            Some("gem_pink"),
+            tr(lang, "RAID GEMS EARNED", "GEMS DARI RAID"),
+            raid_gems_val,
+            raid_gems_sub,
+            Color::hex(0x4ADE80),
+            Some("gem_blue"),
         ),
         (
             "SECRET & MYTHIC",
@@ -308,8 +328,8 @@ fn draw_all_accounts_list(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f
                 ui,
                 tr(
                     lang,
-                    "Connect your Android phone and open Live Grid so each account appears here automatically with separate Gems and Raid Drops.",
-                    "Hubungkan HP Android dan buka Live Grid agar setiap akun muncul terpisah di sini lengkap dengan Gems dan drop Raid.",
+                    "Connect your Android phone (v1.1.0+) so each account syncs its Gems, per-raid earnings, and raid drops automatically 24/7.",
+                    "Hubungkan HP Android (v1.1.0+) agar setiap akun menyinkronkan Gems, penghasilan tiap raid, dan drop raid secara otomatis 24/7.",
                 ),
                 12.5,
                 Weight::Regular,
@@ -325,7 +345,6 @@ fn draw_all_accounts_list(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f
         let is_live = app.engine.slots.iter().any(|s| s.slot_id == sid && s.on_vd && s.live);
         matte_card(ui, pal, col_w, 14.0, |ui| {
             let iw = ui.available_width();
-            // Pinned left-title / right-buttons header (cannot clip!)
             let hdr = ui.allocate(vec2(iw, 32.0));
             let btn_w_total = 72.0 + 100.0 + 8.0;
             let left_r = Rect::from_min_size(hdr.min, vec2((iw - btn_w_total - 8.0).max(80.0), 32.0));
@@ -366,14 +385,14 @@ fn draw_all_accounts_list(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f
                         } else {
                             ui.ctx.toast(
                                 Some(Icon::Info),
-                                tr(lang, "Slot has no live frame yet", "Slot belum memiliki frame live"),
+                                tr(lang, "Connect phone with active slot first", "Hubungkan HP dengan slot aktif"),
                             );
                         }
                     }
                     if deck_button(
                         ui,
                         pal,
-                        tr(lang, "Manage", "Kelola"),
+                        tr(lang, "Details", "Detail"),
                         BtnVariant::Primary,
                         Some(100.0),
                         30.0,
@@ -383,40 +402,52 @@ fn draw_all_accounts_list(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f
                     {
                         app.apl_selected_slot = Some(sid);
                         app.apl_blue_draft = acc.blue_gems.map(|v| v.to_string()).unwrap_or_default();
-                        app.apl_pink_draft = acc.pink_gems.map(|v| v.to_string()).unwrap_or_default();
                     }
                 });
             });
 
             ui.space(8.0);
 
-            // Per-Account Gems Row with real gem icons
+            // Per-Account Gems + Raid Earnings Row (No Pink Gems!)
             let blue_txt = acc.blue_gems.map(format_commas).unwrap_or_else(|| "—".into());
             let delta_txt = acc
                 .blue_gems_delta()
                 .map(|d| format!(" ({})", format_signed_commas(d)))
                 .unwrap_or_default();
-            let pink_txt = acc.pink_gems.map(format_commas).unwrap_or_else(|| "—".into());
 
             ui.horizontal(|ui| {
                 draw_inline_icon(ui, app, "gem_blue", 16.0, Color::hex(0x38BDF8));
                 label_styled(ui, &format!("{blue_txt}{delta_txt}"), 13.0, Weight::Bold, pal.text);
-                ui.space(18.0);
-                draw_inline_icon(ui, app, "gem_pink", 16.0, Color::hex(0xF472B6));
-                label_styled(ui, &pink_txt, 13.0, Weight::Bold, pal.secondary);
+                ui.space(16.0);
+                let raid_info = if acc.raid_clears > 0 {
+                    format!(
+                        "{} {} · +{} Gems",
+                        acc.raid_clears,
+                        tr(lang, "raids", "raid"),
+                        format_commas(acc.total_raid_gems)
+                    )
+                } else {
+                    tr(lang, "0 raids cleared", "0 raid selesai").into()
+                };
+                label_styled(
+                    ui,
+                    &raid_info,
+                    12.0,
+                    Weight::Semibold,
+                    if acc.raid_clears > 0 { pal.success } else { pal.faint },
+                );
             });
 
             ui.space(8.0);
 
-            // Mini Visual Icon Strip for this account's obtained drops
             let obtained = collect_sorted_drops(&acc.items);
             if obtained.is_empty() {
                 label_styled(
                     ui,
                     tr(
                         lang,
-                        "No raid drops yet — click Manage to view catalog or add manually.",
-                        "Belum ada drop raid — klik Kelola untuk lihat katalog atau tambah manual.",
+                        "No raid drops yet — phone tracks raid clears 24/7 automatically.",
+                        "Belum ada drop raid — HP mencatat raid clear 24/7 otomatis.",
                     ),
                     11.5,
                     Weight::Regular,
@@ -438,7 +469,7 @@ fn draw_single_account_detail(ui: &mut Ui, app: &mut DeskApp, pal: Palette, slot
     };
     let short_name = clean_account_name(&acc.account_name);
 
-    // 1. Account Controls & Manual Gem Override Card (clean pinned right button — zero clipping!)
+    // 1. Account Controls & Manual Gem Override (clean pinned right button — NO Pink Gems!)
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
         let hdr = ui.allocate(vec2(iw, 34.0));
@@ -463,11 +494,11 @@ fn draw_single_account_detail(ui: &mut Ui, app: &mut DeskApp, pal: Palette, slot
             .clicked
             {
                 if app.trigger_apl_scan_slot(slot_id) {
-                    ui.ctx.toast(Some(Icon::Check), format!("Scanning {short_name}..."));
+                    ui.ctx.toast(Some(Icon::Check), format!("Phone scanning {short_name}..."));
                 } else {
                     ui.ctx.toast(
                         Some(Icon::Info),
-                        tr(lang, "No live frame for this slot yet", "Belum ada frame live untuk slot ini"),
+                        tr(lang, "Connect phone first", "Hubungkan HP terlebih dahulu"),
                     );
                 }
             }
@@ -478,8 +509,8 @@ fn draw_single_account_detail(ui: &mut Ui, app: &mut DeskApp, pal: Palette, slot
             ui,
             tr(
                 lang,
-                "Manual / Baseline Gem Override (optional):",
-                "Koreksi / Baseline Gems Manual (opsional):",
+                "Manual Gems Override (syncs to phone):",
+                "Koreksi Gems Manual (tersinkron ke HP):",
             ),
             11.5,
             Weight::Regular,
@@ -489,28 +520,27 @@ fn draw_single_account_detail(ui: &mut Ui, app: &mut DeskApp, pal: Palette, slot
         ui.horizontal(|ui| {
             ui.add(
                 TextEdit::new(&mut app.apl_blue_draft)
-                    .hint("Blue Gems")
-                    .width(126.0)
-                    .corner(9.0),
-            );
-            ui.add(
-                TextEdit::new(&mut app.apl_pink_draft)
-                    .hint("Pink Gems")
-                    .width(106.0)
+                    .hint("Gems (e.g. 15123112)")
+                    .width(176.0)
                     .corner(9.0),
             );
             if deck_button(ui, pal, tr(lang, "Save Gems", "Simpan"), BtnVariant::Secondary, None, 34.0, None).clicked {
-                let b = idledeck_core::apl_tracker::parse_gem_number(&app.apl_blue_draft);
-                let p = idledeck_core::apl_tracker::parse_gem_number(&app.apl_pink_draft);
-                app.apl_store.set_manual_gems(slot_id, &acc.account_name, b, p);
-                ui.ctx.toast(Some(Icon::Check), tr(lang, "Account gems saved", "Gems akun disimpan"));
+                if let Some(b) = idledeck_core::apl_tracker::parse_gem_number(&app.apl_blue_draft) {
+                    app.apl_store.set_manual_gems(slot_id, &acc.account_name, Some(b));
+                    if app.is_connected() {
+                        app.send_cmd(ClientMessage::AplAction {
+                            payload: format!("gems:{slot_id}:{b}"),
+                        });
+                    }
+                    ui.ctx.toast(Some(Icon::Check), tr(lang, "Gems saved & synced to phone", "Gems disimpan & disinkron ke HP"));
+                }
             }
         });
     });
 
     ui.space(12.0);
 
-    // 2. Complete Anime Pixel Legends Raid Drops Catalog (with real pixel-art icons!)
+    // 2. Complete Anime Pixel Legends Raid Drops Catalog (Real Official Wiki PNG Icons!)
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
         label_styled(
@@ -562,16 +592,10 @@ fn draw_single_account_detail(ui: &mut Ui, app: &mut DeskApp, pal: Palette, slot
                 if count > 0 { rar_col.fade(0.55) } else { pal.border },
             );
 
-            // Real pixel-art icon on the left
-            let ic_rect = Rect::from_min_size(row_r.min + vec2(8.0, 7.0), vec2(30.0, 30.0));
-            if let Some(&img_id) = app.apl_icons.get(item.id) {
-                ui.painter()
-                    .image(ic_rect, Corner::Radius(6.0), img_id, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
-            } else {
-                ui.painter().fill(ic_rect, Corner::Radius(6.0), rar_col.fade(0.25));
-            }
+            // Real official pixel-art icon (or clean monogram badge for unreleased wiki icons)
+            let ic_rect = Rect::from_min_size(row_r.min + vec2(8.0, 6.0), vec2(32.0, 32.0));
+            draw_item_icon_box(ui, app, pal, ic_rect, item.id, item.name, rar_col);
 
-            // Item name + rarity tag
             let name_l = ui.layout_text(item.name, &TextStyle::new(12.5).weight(Weight::Semibold));
             let sub_l = ui.layout_text(
                 &format!("{} · {}", item.rarity.label(), item.boss.label()),
@@ -579,11 +603,10 @@ fn draw_single_account_detail(ui: &mut Ui, app: &mut DeskApp, pal: Palette, slot
             );
             {
                 let mut p = ui.painter();
-                p.text(row_r.min + vec2(46.0, 7.0), &name_l, pal.text);
-                p.text(row_r.min + vec2(46.0, 24.0), &sub_l, rar_col);
+                p.text(row_r.min + vec2(48.0, 7.0), &name_l, pal.text);
+                p.text(row_r.min + vec2(48.0, 24.0), &sub_l, rar_col);
             }
 
-            // Right-pinned count + '-' / '+' controls (never clips!)
             let ctrl_w = 104.0;
             let ctrl_r = Rect::from_min_size(vec2(row_r.max.x - ctrl_w - 8.0, row_r.min.y + 8.0), vec2(ctrl_w, 28.0));
             let rid = ui.make_id(("apl_item_ctrl", slot_id, item.id));
@@ -600,9 +623,19 @@ fn draw_single_account_detail(ui: &mut Ui, app: &mut DeskApp, pal: Palette, slot
                     );
                     if deck_button(ui, pal, "-", BtnVariant::Secondary, Some(28.0), 26.0, None).clicked && count > 0 {
                         app.apl_store.record_drop(slot_id, &acc.account_name, item.id, -1, "Manual");
+                        if app.is_connected() {
+                            app.send_cmd(ClientMessage::AplAction {
+                                payload: format!("item:{slot_id}:{}:-1", item.id),
+                            });
+                        }
                     }
                     if deck_button(ui, pal, "+", BtnVariant::Secondary, Some(28.0), 26.0, None).clicked {
                         app.apl_store.record_drop(slot_id, &acc.account_name, item.id, 1, "Manual");
+                        if app.is_connected() {
+                            app.send_cmd(ClientMessage::AplAction {
+                                payload: format!("item:{slot_id}:{}:1", item.id),
+                            });
+                        }
                     }
                 });
             });
@@ -612,57 +645,79 @@ fn draw_single_account_detail(ui: &mut Ui, app: &mut DeskApp, pal: Palette, slot
 }
 
 /// Right-side visual showcase panel:
-/// 1. TOP: Gems summary banner (Blue Gems + session gain & Pink Gems with real icons)
-/// 2. MIDDLE: Visual Raid Loot Grid with real pixel-art images & `×1` / `×2` count badges!
-/// 3. BOTTOM: Compact Drop Activity Timeline + `Copy Report`
+/// 1. TOP: Gems + Raid Gems Earned banner (NO Pink Gems!)
+/// 2. MIDDLE: Visual Raid Loot Grid with real official images & `×1` / `×2` count badges
+/// 3. BOTTOM: Per-Raid Gems & Drop History (`Raid #1 +1,800`, `Raid #2 +2,244`, `Raid #3 ...`)
 fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_slot: Option<i32>, col_w: f32) {
     let lang = app.lang();
 
-    // Aggregate gems + obtained items for either the selected account or all accounts
-    let (panel_title, blue_gems, blue_delta, pink_gems, items_map, filter_raw_name) = if let Some(sid) = filter_slot {
-        if let Some(acc) = app.apl_store.accounts.get(&sid) {
-            (
-                format!("{} — {}", clean_account_name(&acc.account_name), tr(lang, "Loot & Gems", "Loot & Gems")),
-                acc.blue_gems,
-                acc.blue_gems_delta(),
-                acc.pink_gems,
-                acc.items.clone(),
-                Some(acc.account_name.clone()),
-            )
+    let (panel_title, total_gems, gems_delta, raid_clears, total_raid_gems, items_map, raid_runs_view) =
+        if let Some(sid) = filter_slot {
+            if let Some(acc) = app.apl_store.accounts.get(&sid) {
+                let runs: Vec<(String, u32, String, u64, String, String, String)> = acc
+                    .raid_runs
+                    .iter()
+                    .map(|r| {
+                        (
+                            clean_account_name(&acc.account_name),
+                            r.raid_number,
+                            r.timestamp_hms.clone(),
+                            r.gems_earned,
+                            r.item_id.clone(),
+                            r.item_name.clone(),
+                            r.rarity.clone(),
+                        )
+                    })
+                    .collect();
+                (
+                    format!("{} — Gems & Loot", clean_account_name(&acc.account_name)),
+                    acc.blue_gems,
+                    acc.blue_gems_delta(),
+                    acc.raid_clears,
+                    acc.total_raid_gems,
+                    acc.items.clone(),
+                    runs,
+                )
+            } else {
+                ("Gems & Loot".into(), None, None, 0, 0, BTreeMap::new(), Vec::new())
+            }
         } else {
-            (
-                tr(lang, "Loot & Gems", "Loot & Gems").to_string(),
-                None,
-                None,
-                None,
-                BTreeMap::new(),
-                None,
-            )
-        }
-    } else {
-        let mut combined: BTreeMap<String, u32> = BTreeMap::new();
-        for acc in app.apl_store.accounts.values() {
-            for (k, &v) in &acc.items {
-                if v > 0 {
-                    *combined.entry(k.clone()).or_insert(0) += v;
+            let mut combined: BTreeMap<String, u32> = BTreeMap::new();
+            let mut all_runs: Vec<(String, u32, String, u64, String, String, String)> = Vec::new();
+            for acc in app.apl_store.accounts.values() {
+                let short = clean_account_name(&acc.account_name);
+                for (k, &v) in &acc.items {
+                    if v > 0 {
+                        *combined.entry(k.clone()).or_insert(0) += v;
+                    }
+                }
+                for r in &acc.raid_runs {
+                    all_runs.push((
+                        short.clone(),
+                        r.raid_number,
+                        r.timestamp_hms.clone(),
+                        r.gems_earned,
+                        r.item_id.clone(),
+                        r.item_name.clone(),
+                        r.rarity.clone(),
+                    ));
                 }
             }
-        }
-        let has_b = app.apl_store.accounts.values().any(|a| a.blue_gems.is_some());
-        let has_p = app.apl_store.accounts.values().any(|a| a.pink_gems.is_some());
-        (
-            tr(lang, "All Accounts — Loot & Gems", "Semua Akun — Loot & Gems").to_string(),
-            has_b.then(|| app.apl_store.total_blue_gems()),
-            has_b.then(|| app.apl_store.total_session_blue_gain()),
-            has_p.then(|| app.apl_store.total_pink_gems()),
-            combined,
-            None,
-        )
-    };
+            all_runs.sort_by(|a, b| b.2.cmp(&a.2));
+            let has_b = app.apl_store.accounts.values().any(|a| a.blue_gems.is_some());
+            (
+                tr(lang, "All Accounts — Gems & Loot", "Semua Akun — Gems & Loot").to_string(),
+                has_b.then(|| app.apl_store.total_blue_gems()),
+                has_b.then(|| app.apl_store.total_session_blue_gain()),
+                app.apl_store.total_raid_clears(),
+                app.apl_store.total_raid_gems_all(),
+                combined,
+                all_runs,
+            )
+        };
 
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
-        // Header with Copy Report pinned right
         let hdr = ui.allocate(vec2(iw, 32.0));
         let title_l = ui.layout_text(&panel_title, &TextStyle::new(14.5).weight(Weight::Bold));
         ui.painter().text(
@@ -688,7 +743,6 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
                 for acc in app.apl_store.accounts.values() {
                     let short = clean_account_name(&acc.account_name);
                     let b = acc.blue_gems.map(format_commas).unwrap_or_else(|| "—".into());
-                    let p = acc.pink_gems.map(format_commas).unwrap_or_else(|| "—".into());
                     let mut items = Vec::new();
                     for (id, &c) in &acc.items {
                         if c > 0 {
@@ -697,7 +751,9 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
                         }
                     }
                     lines.push(format!(
-                        "{short} | Blue Gems: {b} | Pink Gems: {p} | Drops: {}",
+                        "{short} | Gems: {b} | Raids: {} (+{} Gems) | Drops: {}",
+                        acc.raid_clears,
+                        format_commas(acc.total_raid_gems),
                         if items.is_empty() { "None".into() } else { items.join(", ") }
                     ));
                 }
@@ -711,65 +767,78 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
 
         ui.space(10.0);
 
-        // 1. TOP GEMS BANNER (Blue Gems + Pink Gems with real icons!)
+        // 1. TOP GEMS & RAID EARNINGS BANNER (NO Pink Gems!)
         let gem_gap = 10.0;
         let half_w = ((iw - gem_gap) * 0.5).max(120.0);
         let gems_row = ui.allocate(vec2(iw, 68.0));
-        let blue_box = Rect::from_min_size(gems_row.min, vec2(half_w, 68.0));
-        let pink_box = Rect::from_min_size(gems_row.min + vec2(half_w + gem_gap, 0.0), vec2(half_w, 68.0));
+        let total_box = Rect::from_min_size(gems_row.min, vec2(half_w, 68.0));
+        let raid_box = Rect::from_min_size(gems_row.min + vec2(half_w + gem_gap, 0.0), vec2(half_w, 68.0));
 
-        // Blue Gems Box
+        // Left: Total Gems
         {
-            let b_val = blue_gems.map(format_commas).unwrap_or_else(|| "—".into());
-            let b_sub = blue_delta
+            let b_val = total_gems.map(format_commas).unwrap_or_else(|| "—".into());
+            let b_sub = gems_delta
                 .map(|d| format!("{} {}", tr(lang, "Session", "Sesi"), format_signed_commas(d)))
-                .unwrap_or_else(|| tr(lang, "Blue Gems", "Blue Gems").into());
-            let l_lbl = ui.layout_text("BLUE GEMS", &TextStyle::new(9.5).weight(Weight::Bold));
+                .unwrap_or_else(|| tr(lang, "Synced from phone", "Sinkron dari HP").into());
+            let l_lbl = ui.layout_text("TOTAL GEMS", &TextStyle::new(9.5).weight(Weight::Bold));
             let l_val = ui.layout_text(&b_val, &TextStyle::new(17.5).weight(Weight::Bold));
             let l_sub = ui.layout_text(&b_sub, &TextStyle::new(10.0).weight(Weight::Medium));
             let mut p = ui.painter();
-            p.fill(blue_box, Corner::Radius(11.0), pal.input);
-            p.stroke(blue_box, Corner::Radius(11.0), 1.0, Color::hex(0x38BDF8).fade(0.45));
+            p.fill(total_box, Corner::Radius(11.0), pal.input);
+            p.stroke(total_box, Corner::Radius(11.0), 1.0, Color::hex(0x38BDF8).fade(0.45));
             if let Some(&img_id) = app.apl_icons.get("gem_blue") {
                 p.image(
-                    Rect::from_min_size(blue_box.min + vec2(12.0, 18.0), vec2(30.0, 30.0)),
+                    Rect::from_min_size(total_box.min + vec2(12.0, 18.0), vec2(30.0, 30.0)),
                     Corner::Radius(6.0),
                     img_id,
                     rect(0.0, 0.0, 1.0, 1.0),
                     Color::WHITE,
                 );
             }
-            p.text(blue_box.min + vec2(50.0, 9.0), &l_lbl, Color::hex(0x38BDF8));
-            p.text(blue_box.min + vec2(50.0, 23.0), &l_val, pal.text);
-            p.text(blue_box.min + vec2(50.0, 47.0), &l_sub, pal.muted);
+            p.text(total_box.min + vec2(50.0, 9.0), &l_lbl, Color::hex(0x38BDF8));
+            p.text(total_box.min + vec2(50.0, 23.0), &l_val, pal.text);
+            p.text(total_box.min + vec2(50.0, 47.0), &l_sub, pal.muted);
         }
 
-        // Pink Gems Box
+        // Right: Cumulative Raid Gems Earned + Clears
         {
-            let p_val = pink_gems.map(format_commas).unwrap_or_else(|| "—".into());
-            let l_lbl = ui.layout_text("PINK GEMS", &TextStyle::new(9.5).weight(Weight::Bold));
-            let l_val = ui.layout_text(&p_val, &TextStyle::new(17.5).weight(Weight::Bold));
-            let l_sub = ui.layout_text(tr(lang, "Paid Gems", "Paid Gems"), &TextStyle::new(10.0).weight(Weight::Medium));
+            let r_val = if total_raid_gems > 0 {
+                format!("+{}", format_commas(total_raid_gems))
+            } else {
+                "0".into()
+            };
+            let r_sub = if raid_clears > 0 {
+                format!(
+                    "{raid_clears} {} · avg +{}",
+                    tr(lang, "raids", "raid"),
+                    format_commas(total_raid_gems / raid_clears as u64)
+                )
+            } else {
+                tr(lang, "Waiting for RAID CLEARED!", "Menunggu RAID CLEARED!").into()
+            };
+            let l_lbl = ui.layout_text(tr(lang, "RAID GEMS EARNED", "GEMS DARI RAID"), &TextStyle::new(9.5).weight(Weight::Bold));
+            let l_val = ui.layout_text(&r_val, &TextStyle::new(17.5).weight(Weight::Bold));
+            let l_sub = ui.layout_text(&r_sub, &TextStyle::new(10.0).weight(Weight::Medium));
             let mut p = ui.painter();
-            p.fill(pink_box, Corner::Radius(11.0), pal.input);
-            p.stroke(pink_box, Corner::Radius(11.0), 1.0, Color::hex(0xF472B6).fade(0.45));
-            if let Some(&img_id) = app.apl_icons.get("gem_pink") {
+            p.fill(raid_box, Corner::Radius(11.0), pal.input);
+            p.stroke(raid_box, Corner::Radius(11.0), 1.0, pal.success.fade(0.45));
+            if let Some(&img_id) = app.apl_icons.get("gem_blue") {
                 p.image(
-                    Rect::from_min_size(pink_box.min + vec2(12.0, 18.0), vec2(30.0, 30.0)),
+                    Rect::from_min_size(raid_box.min + vec2(12.0, 18.0), vec2(30.0, 30.0)),
                     Corner::Radius(6.0),
                     img_id,
                     rect(0.0, 0.0, 1.0, 1.0),
                     Color::WHITE,
                 );
             }
-            p.text(pink_box.min + vec2(50.0, 9.0), &l_lbl, Color::hex(0xF472B6));
-            p.text(pink_box.min + vec2(50.0, 23.0), &l_val, pal.text);
-            p.text(pink_box.min + vec2(50.0, 47.0), &l_sub, pal.muted);
+            p.text(raid_box.min + vec2(50.0, 9.0), &l_lbl, pal.success);
+            p.text(raid_box.min + vec2(50.0, 23.0), &l_val, pal.text);
+            p.text(raid_box.min + vec2(50.0, 47.0), &l_sub, pal.muted);
         }
 
         ui.space(14.0);
 
-        // 2. VISUAL OBTAINED LOOT GRID (Images + ×1, ×2 badges!)
+        // 2. VISUAL OBTAINED RAID LOOT GRID (Official Wiki Images + ×1, ×2 Badges!)
         let obtained = collect_sorted_drops(&items_map);
         let total_cnt: u32 = obtained.iter().map(|(_, c)| *c).sum();
         ui.horizontal(|ui| {
@@ -792,13 +861,13 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
         ui.space(8.0);
 
         if obtained.is_empty() {
-            let empty_r = ui.allocate(vec2(iw, 96.0));
+            let empty_r = ui.allocate(vec2(iw, 86.0));
             ui.painter().fill(empty_r, Corner::Radius(11.0), pal.input);
             ui.painter().stroke(empty_r, Corner::Radius(11.0), 1.0, pal.border);
             let msg = tr(
                 lang,
-                "No raid items recorded yet.\nDrops appear here as visual icon cards (×1, ×2) automatically or via '+' in the catalog.",
-                "Belum ada item raid tercatat.\nDrop akan tampil sebagai kartu bergambar (×1, ×2) otomatis atau lewat tombol '+' di katalog.",
+                "No raid drops yet. Phone records each RAID CLEARED! drop 24/7 automatically, or tap '+' in the catalog.",
+                "Belum ada drop raid. HP mencatat tiap drop RAID CLEARED! 24/7 otomatis, atau tekan '+' di katalog.",
             );
             let ml = ui.layout_text(msg, &TextStyle::new(11.5).wrap((iw - 28.0).max(120.0)));
             ui.painter().text_centered(empty_r, &ml, pal.faint, 1.0);
@@ -826,29 +895,22 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
                     let name_l = ui.layout_text(name, &TextStyle::new(10.0).weight(Weight::Semibold).wrap(tile_w - 10.0));
                     let badge_l = ui.layout_text(&badge_txt, &TextStyle::new(10.5).weight(Weight::Bold));
 
-                    let mut p = ui.painter();
-                    p.fill(card_r, Corner::Radius(10.0), pal.input);
-                    p.stroke(card_r, Corner::Radius(10.0), 1.3, rar_col.fade(0.75));
+                    ui.painter().fill(card_r, Corner::Radius(10.0), pal.input);
+                    ui.painter().stroke(card_r, Corner::Radius(10.0), 1.3, rar_col.fade(0.75));
 
-                    // Centered 48x48 pixel-art item image
                     let ic_sz = 48.0;
                     let ic_r = Rect::from_min_size(
                         vec2(card_r.center().x - ic_sz * 0.5, card_r.min.y + 10.0),
                         vec2(ic_sz, ic_sz),
                     );
-                    if let Some(&img_id) = app.apl_icons.get(item_id.as_str()) {
-                        p.image(ic_r, Corner::Radius(7.0), img_id, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
-                    } else {
-                        p.fill(ic_r, Corner::Radius(7.0), rar_col.fade(0.2));
-                    }
+                    draw_item_icon_box(ui, app, pal, ic_r, item_id, name, rar_col);
 
-                    // Bold ×N badge pinned at top-right of card
                     let bw = (badge_l.size.x + 10.0).max(24.0);
                     let badge_r = Rect::from_min_size(vec2(card_r.max.x - bw - 5.0, card_r.min.y + 5.0), vec2(bw, 18.0));
+                    let mut p = ui.painter();
                     p.fill(badge_r, Corner::Radius(6.0), rar_col);
                     p.text_centered(badge_r, &badge_l, Color::hex(0x090D16), 1.0);
 
-                    // Item name below icon
                     let nx = card_r.min.x + ((tile_w - name_l.size.x) * 0.5).max(5.0);
                     p.text(vec2(nx, ic_r.max.y + 6.0), &name_l, pal.text);
                 }
@@ -861,76 +923,134 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
 
         ui.space(14.0);
 
-        // 3. COMPACT RECENT DROP TIMELINE (with mini item icons!)
-        label_styled(
-            ui,
-            tr(lang, "Recent Drop Timeline", "Riwayat Drop Terbaru"),
-            12.5,
-            Weight::Bold,
-            pal.muted,
-        );
+        // 3. PER-RAID GEMS & DROP HISTORY (Raid #1 +1,800, Raid #2 +2,244, Raid #3 ...)
+        ui.horizontal(|ui| {
+            label_styled(
+                ui,
+                tr(lang, "Per-Raid Gems & Drop History", "Riwayat Gems & Drop Tiap Raid"),
+                12.5,
+                Weight::Bold,
+                pal.text,
+            );
+            ui.space(6.0);
+            label_styled(
+                ui,
+                &format!("·  {} {}", raid_runs_view.len(), tr(lang, "clear(s)", "kali")),
+                11.0,
+                Weight::Medium,
+                pal.muted,
+            );
+        });
         ui.space(6.0);
 
-        let log_h = 210.0;
+        let log_h = 240.0;
         let log_rect = ui.allocate(vec2(iw, log_h));
         ui.painter().fill(log_rect, Corner::Radius(10.0), pal.input);
         ui.painter().stroke(log_rect, Corner::Radius(10.0), 1.0, pal.border);
 
-        let entries: Vec<_> = app
-            .apl_store
-            .drop_log
-            .iter()
-            .filter(|e| filter_raw_name.as_deref().is_none_or(|n| e.account_name == n))
-            .cloned()
-            .collect();
-
-        ui.in_rect("apl_drop_feed_box", log_rect.shrink(8.0), |ui| {
-            ScrollArea::new().id("apl_drop_feed_scroll").height(log_h - 16.0).show(ui, |ui| {
-                if entries.is_empty() {
+        ui.in_rect("apl_raid_runs_box", log_rect.shrink(8.0), |ui| {
+            ScrollArea::new().id("apl_raid_runs_scroll").height(log_h - 16.0).show(ui, |ui| {
+                if raid_runs_view.is_empty() {
                     label_wrapped(
                         ui,
                         tr(
                             lang,
-                            "No drop events yet. New drops appear here with timestamps.",
-                            "Belum ada riwayat drop. Drop baru akan tampil di sini beserta jamnya.",
+                            "No raids recorded yet. Each time RAID CLEARED! appears on your phone (even while laptop is OFF), Raid #1, #2, #3... with exact +Gems and item drop will sync here.",
+                            "Belum ada raid tercatat. Tiap kali RAID CLEARED! muncul di HP (meski laptop mati), Raid #1, #2, #3... beserta +Gems dan item drop akan otomatis tersinkron ke sini.",
                         ),
                         11.5,
                         Weight::Regular,
                         pal.faint,
                     );
                 } else {
-                    let row_w = ui.available_width().max(120.0);
-                    for entry in &entries {
-                        let r = ui.allocate(vec2(row_w, 24.0));
-                        let short_acc = clean_account_name(&entry.account_name);
-                        let col = match entry.rarity.as_str() {
-                            "Secret" => Color::hex(0xFBBF24),
-                            "Mythic" => Color::hex(0xFB7185),
-                            "Legendary" => Color::hex(0xF59E0B),
-                            "Epic" => Color::hex(0xC084FC),
-                            _ => pal.secondary,
+                    let row_w = ui.available_width().max(160.0);
+                    for (acc_short, raid_no, ts, gems_gained, item_id, item_name, rarity) in &raid_runs_view {
+                        let r = ui.allocate(vec2(row_w, 30.0));
+                        ui.painter().fill(r, Corner::Radius(7.0), pal.card);
+                        ui.painter().stroke(r, Corner::Radius(7.0), 1.0, pal.border);
+
+                        let badge_txt = format!("Raid #{raid_no}");
+                        let bl = ui.layout_text(&badge_txt, &TextStyle::new(10.5).weight(Weight::Bold));
+                        let b_rect = Rect::from_min_size(r.min + vec2(6.0, 5.0), vec2((bl.size.x + 12.0).max(52.0), 20.0));
+                        ui.painter().fill(b_rect, Corner::Radius(5.0), pal.raised);
+                        ui.painter().text_centered(b_rect, &bl, Color::hex(0x38BDF8), 1.0);
+
+                        let mut cx = b_rect.max.x + 8.0;
+                        let gems_txt = if *gems_gained > 0 {
+                            format!("+{} Gems", format_commas(*gems_gained))
+                        } else {
+                            "Cleared".into()
                         };
-                        if let Some(&img_id) = app.apl_icons.get(entry.item_id.as_str()) {
-                            ui.painter().image(
-                                Rect::from_min_size(r.min + vec2(2.0, 2.0), vec2(20.0, 20.0)),
-                                Corner::Radius(4.0),
-                                img_id,
-                                rect(0.0, 0.0, 1.0, 1.0),
-                                Color::WHITE,
-                            );
-                        }
-                        let txt = format!(
-                            "[{}] {} · {} [{}]",
-                            entry.timestamp_hms, short_acc, entry.item_name, entry.rarity
+                        let gl = ui.layout_text(&gems_txt, &TextStyle::new(11.5).weight(Weight::Bold));
+                        ui.painter().text(
+                            vec2(cx, r.center().y - gl.size.y * 0.5),
+                            &gl,
+                            if *gems_gained > 0 { pal.success } else { pal.muted },
                         );
-                        let l = ui.layout_text(&txt, &TextStyle::new(11.0).mono());
-                        ui.painter().text(vec2(r.min.x + 28.0, r.center().y - l.size.y * 0.5), &l, col);
-                        ui.space(2.0);
+                        cx += gl.size.x + 10.0;
+
+                        if !item_id.is_empty() {
+                            if let Some(&img_id) = app.apl_icons.get(item_id.as_str()) {
+                                ui.painter().image(
+                                    Rect::from_min_size(vec2(cx, r.min.y + 4.0), vec2(22.0, 22.0)),
+                                    Corner::Radius(4.0),
+                                    img_id,
+                                    rect(0.0, 0.0, 1.0, 1.0),
+                                    Color::WHITE,
+                                );
+                                cx += 26.0;
+                            }
+                            let item_col = match rarity.as_str() {
+                                "Secret" => Color::hex(0xFBBF24),
+                                "Mythic" => Color::hex(0xFB7185),
+                                "Legendary" => Color::hex(0xF59E0B),
+                                "Epic" => Color::hex(0xC084FC),
+                                _ => pal.secondary,
+                            };
+                            let il = ui.layout_text(item_name, &TextStyle::new(11.0).weight(Weight::Semibold));
+                            ui.painter().text(vec2(cx, r.center().y - il.size.y * 0.5), &il, item_col);
+                        }
+
+                        // Right-aligned timestamp (+ short account name in All Accounts mode)
+                        let meta_txt = if filter_slot.is_none() {
+                            format!("{acc_short} · {ts}")
+                        } else {
+                            ts.clone()
+                        };
+                        let ml = ui.layout_text(&meta_txt, &TextStyle::new(10.0).mono());
+                        ui.painter().text(
+                            vec2((r.max.x - ml.size.x - 8.0).max(cx + 6.0), r.center().y - ml.size.y * 0.5),
+                            &ml,
+                            pal.faint,
+                        );
+                        ui.space(4.0);
                     }
                 }
             });
         });
     });
+}
+
+fn draw_item_icon_box(
+    ui: &mut Ui,
+    app: &DeskApp,
+    pal: Palette,
+    rect_box: Rect,
+    item_id: &str,
+    item_name: &str,
+    rar_col: Color,
+) {
+    if let Some(&img_id) = app.apl_icons.get(item_id) {
+        ui.painter()
+            .image(rect_box, Corner::Radius(6.0), img_id, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
+    } else {
+        let mono = item_monogram(item_name);
+        let ml = ui.layout_text(&mono, &TextStyle::new((rect_box.height() * 0.34).clamp(10.0, 14.0)).weight(Weight::Bold));
+        let mut p = ui.painter();
+        p.fill(rect_box, Corner::Radius(6.0), pal.raised);
+        p.stroke(rect_box, Corner::Radius(6.0), 1.0, rar_col.fade(0.6));
+        p.text_centered(rect_box, &ml, rar_col, 1.0);
+    }
 }
 
 fn draw_inline_icon(ui: &mut Ui, app: &DeskApp, key: &str, size: f32, fallback_col: Color) {
@@ -955,21 +1075,23 @@ fn draw_mini_loot_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, obtained: &[(S
         for c in 0..n {
             let (item_id, count) = &obtained[i + c];
             let r = Rect::from_min_size(vec2(row_r.min.x + c as f32 * (chip_w + gap), row_r.min.y), vec2(chip_w, chip_h));
-            let rar_col = find_item_def(item_id).map(|d| rarity_color(d.rarity)).unwrap_or(pal.border);
+            let def = find_item_def(item_id);
+            let rar_col = def.map(|d| rarity_color(d.rarity)).unwrap_or(pal.border);
+            let name = def.map(|d| d.name).unwrap_or(item_id.as_str());
             let cnt_l = ui.layout_text(&format!("×{count}"), &TextStyle::new(11.0).weight(Weight::Bold));
-            let mut p = ui.painter();
-            p.fill(r, Corner::Radius(8.0), pal.input);
-            p.stroke(r, Corner::Radius(8.0), 1.0, rar_col.fade(0.65));
-            if let Some(&img_id) = app.apl_icons.get(item_id.as_str()) {
-                p.image(
-                    Rect::from_min_size(r.min + vec2(4.0, 4.0), vec2(26.0, 26.0)),
-                    Corner::Radius(5.0),
-                    img_id,
-                    rect(0.0, 0.0, 1.0, 1.0),
-                    Color::WHITE,
-                );
-            }
-            p.text(vec2(r.min.x + 33.0, r.center().y - cnt_l.size.y * 0.5), &cnt_l, pal.text);
+            ui.painter().fill(r, Corner::Radius(8.0), pal.input);
+            ui.painter().stroke(r, Corner::Radius(8.0), 1.0, rar_col.fade(0.65));
+            draw_item_icon_box(
+                ui,
+                app,
+                pal,
+                Rect::from_min_size(r.min + vec2(4.0, 4.0), vec2(26.0, 26.0)),
+                item_id,
+                name,
+                rar_col,
+            );
+            ui.painter()
+                .text(vec2(r.min.x + 33.0, r.center().y - cnt_l.size.y * 0.5), &cnt_l, pal.text);
         }
         i += n;
         if i < obtained.len() {

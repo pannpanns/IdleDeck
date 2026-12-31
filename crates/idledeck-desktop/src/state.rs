@@ -107,7 +107,7 @@ pub struct DeskApp {
 
     pub brand_image: Option<ImageId>,
     pub apl_icons: HashMap<&'static str, ImageId>,
-    pub edit_grid_layout: bool,
+    pub apl_phone_synced: bool,
 
     // Live GPU textures keyed by slot_id + latest CPU RGBA snapshot for OCR scanning
     pub textures: HashMap<i32, FrameSlotTexture>,
@@ -119,7 +119,6 @@ pub struct DeskApp {
     pub apl_selected_slot: Option<i32>,
     pub apl_boss_filter: usize,
     pub apl_blue_draft: String,
-    pub apl_pink_draft: String,
     pub last_apl_autoscan: Option<Instant>,
 
     // Smooth spring animation state for tab/Full-View transitions & startup reveal
@@ -193,7 +192,7 @@ impl DeskApp {
             hold_stop: HoldState::default(),
             brand_image: None,
             apl_icons: HashMap::new(),
-            edit_grid_layout: false,
+            apl_phone_synced: false,
             textures: HashMap::new(),
             latest_frames_rgba: HashMap::new(),
             last_touch_coords: None,
@@ -201,7 +200,6 @@ impl DeskApp {
             apl_selected_slot: None,
             apl_boss_filter: 0,
             apl_blue_draft: String::new(),
-            apl_pink_draft: String::new(),
             last_apl_autoscan: None,
             last_view_key: 0,
             view_anim: Spring::new(1.0),
@@ -241,6 +239,12 @@ impl DeskApp {
     }
 
     pub fn trigger_apl_scan_slot(&self, slot_id: i32) -> bool {
+        if self.is_connected() {
+            self.send_cmd(ClientMessage::AplAction {
+                payload: format!("scan:{slot_id}"),
+            });
+            return true;
+        }
         let Some(tx) = &self.apl_tx else {
             return false;
         };
@@ -265,6 +269,12 @@ impl DeskApp {
     }
 
     pub fn trigger_apl_scan_all(&self) -> usize {
+        if self.is_connected() {
+            self.send_cmd(ClientMessage::AplAction {
+                payload: "scan".into(),
+            });
+            return self.engine.slots.iter().filter(|s| s.on_vd).count().max(1);
+        }
         let mut sent = 0;
         for slot in &self.engine.slots {
             if slot.on_vd && self.trigger_apl_scan_slot(slot.slot_id) {

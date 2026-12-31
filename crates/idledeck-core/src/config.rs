@@ -1,6 +1,5 @@
 //! Persistent configuration for IdleDeck Desktop (%APPDATA%\IdleDeck\config.json).
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use idledeck_proto::DEFAULT_PORT;
@@ -243,14 +242,6 @@ pub enum TileSize {
     Large,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CardLayoutRect {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -269,7 +260,6 @@ pub struct AppConfig {
     pub tile_size: TileSize,
     pub large_tiles: bool,
     pub direct_grid_control: bool,
-    pub custom_grid_layout: BTreeMap<String, CardLayoutRect>,
     pub auto_scan_apl: bool,
     pub auto_check_updates: bool,
     pub scrcpy: ScrcpySettings,
@@ -291,7 +281,6 @@ impl Default for AppConfig {
             tile_size: TileSize::Medium,
             large_tiles: false,
             direct_grid_control: true,
-            custom_grid_layout: BTreeMap::new(),
             auto_scan_apl: true,
             auto_check_updates: true,
             scrcpy: ScrcpySettings::default(),

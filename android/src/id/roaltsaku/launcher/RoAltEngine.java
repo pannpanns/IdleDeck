@@ -171,8 +171,105 @@ public class RoAltEngine extends Binder {
     private final Map<Integer, Long> showGraceUntilMs = new HashMap<>();
     private volatile long watchdogPausedUntilMs = 0L;
 
+    private final AplRaidTracker aplTracker = new AplRaidTracker();
+    private Timer aplTimer;
+    private final Map<Integer, Long> aplLastNativeScanMs = new ConcurrentHashMap<>();
+
     public RoAltEngine() {
         trackedPackages.add(ROBLOX_PKG);
+        startAplTrackerTimer();
+    }
+
+    private void startAplTrackerTimer() {
+        if (aplTimer != null) return;
+        aplTimer = new Timer("IdleDeckApl24x7", true);
+        aplTimer.scheduleAtFixedRate(new TimerTask() {
+            @Override
+            public void run() {
+                try {
+                    if (previews.isEmpty()) return;
+                    long now = SystemClock.elapsedRealtime();
+                    for (Map.Entry<Integer, Preview> entry : previews.entrySet()) {
+                        int sid = entry.getKey();
+                        Preview p = entry.getValue();
+                        if (p == null || p.display <= 0) continue;
+                        aplTracker.syncAccountName(sid, displayNameFor(sid));
+                        Long last = aplLastNativeScanMs.get(sid);
+                        boolean periodicDue = (last == null || (now - last) >= 4000L);
+                        if (!periodicDue) continue;
+                        aplLastNativeScanMs.put(sid, now);
+                        Bitmap bmp = captureDisplayBitmap(String.valueOf(p.display));
+                        if (bmp != null) {
+                            try {
+                                String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp);
+                                if (logLine != null) record(logLine);
+                            } finally {
+                                bmp.recycle();
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }, 5000L, 4000L);
+    }
+
+    private void handleAplAction(String payload) {
+        if (payload == null) return;
+        String p = payload.trim();
+        if (p.equals("scan")) {
+            for (Map.Entry<Integer, Preview> entry : previews.entrySet()) {
+                int sid = entry.getKey();
+                Preview pv = entry.getValue();
+                if (pv == null || pv.display <= 0) continue;
+                Bitmap bmp = captureDisplayBitmap(String.valueOf(pv.display));
+                if (bmp != null) {
+                    try {
+                        String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp);
+                        if (logLine != null) record(logLine);
+                    } finally {
+                        bmp.recycle();
+                    }
+                }
+            }
+        } else if (p.startsWith("scan:")) {
+            try {
+                int sid = Integer.parseInt(p.substring(5).trim());
+                Preview pv = previews.get(sid);
+                if (pv != null && pv.display > 0) {
+                    Bitmap bmp = captureDisplayBitmap(String.valueOf(pv.display));
+                    if (bmp != null) {
+                        try {
+                            String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp);
+                            if (logLine != null) record(logLine);
+                        } finally {
+                            bmp.recycle();
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        } else if (p.startsWith("item:")) {
+            String[] parts = p.split(":");
+            if (parts.length >= 4) {
+                try {
+                    int sid = Integer.parseInt(parts[1]);
+                    String itemId = parts[2];
+                    int delta = Integer.parseInt(parts[3]);
+                    aplTracker.adjustItem(sid, displayNameFor(sid), itemId, delta);
+                } catch (Exception ignored) {}
+            }
+        } else if (p.startsWith("gems:")) {
+            String[] parts = p.split(":");
+            if (parts.length >= 3) {
+                try {
+                    int sid = Integer.parseInt(parts[1]);
+                    long gems = Long.parseLong(parts[2]);
+                    aplTracker.setManualGems(sid, displayNameFor(sid), gems);
+                } catch (Exception ignored) {}
+            }
+        } else if (p.equals("reset")) {
+            aplTracker.resetSession();
+            record("APL raid & gems session reset");
+        }
     }
 
     public RoAltEngine(Context context) {
@@ -2461,7 +2558,8 @@ public class RoAltEngine extends Binder {
                 || op == Protocol.OP_WEBHOOK_TEST
                 || op == Protocol.OP_SET_FPS_CAP
                 || op == Protocol.OP_SEND_INPUT
-                || op == Protocol.OP_SET_ALIASES);
+                || op == Protocol.OP_SET_ALIASES
+                || op == Protocol.OP_APL_ACTION);
         boolean forceFull = (op == Protocol.OP_STATUS && arg1 == 1)
                 || op == Protocol.OP_SET_CUSTOM_PKGS
                 || op == Protocol.OP_TOGGLE_OVERLAY;
@@ -2480,6 +2578,9 @@ public class RoAltEngine extends Binder {
                 if (payload != null && !payload.isEmpty()) {
                     updateAliasesFromJson(new JSONObject(payload));
                 }
+                break;
+            case Protocol.OP_APL_ACTION:
+                handleAplAction(payload);
                 break;
             case Protocol.OP_JOIN_SLOT: {
                 SlotInfo target = slotById.get(arg1);
@@ -2697,7 +2798,48 @@ public class RoAltEngine extends Binder {
         JSONArray histArr = new JSONArray();
         for (String h : history) histArr.put(h);
         root.put("history", histArr);
+        for (SlotInfo s : slots) {
+            aplTracker.syncAccountName(s.slotId, displayNameFor(s.slotId));
+        }
+        root.put("aplTracker", aplTracker.toJson());
         return root.toString();
+    }
+
+    private Bitmap captureDisplayBitmap(String displayArg) {
+        Process proc = null;
+        try {
+            ProcessBuilder pb = displayArg == null
+                    ? new ProcessBuilder("/system/bin/screencap")
+                    : new ProcessBuilder("/system/bin/screencap", "-d", displayArg);
+            pb.environment().remove("CLASSPATH");
+            proc = pb.start();
+            ByteArrayOutputStream rawOut = new ByteArrayOutputStream(512 * 1024);
+            try (InputStream is = proc.getInputStream()) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = is.read(buf)) != -1) rawOut.write(buf, 0, n);
+            }
+            if (proc.waitFor() == 0 && rawOut.size() >= 16) {
+                byte[] raw = rawOut.toByteArray();
+                int w = readLeInt(raw, 0);
+                int h = readLeInt(raw, 4);
+                int fmt = readLeInt(raw, 8);
+                if (fmt == 1 && w > 0 && h > 0 && w <= 4096 && h <= 4096) {
+                    long pixelBytes = (long) w * (long) h * 4L;
+                    int hdr = (raw.length == 16 + pixelBytes) ? 16
+                            : (raw.length == 12 + pixelBytes) ? 12 : -1;
+                    if (hdr > 0) {
+                        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(raw, hdr, (int) pixelBytes));
+                        return bmp;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (proc != null) proc.destroy();
+        }
+        return null;
     }
 
     private static int readLeInt(byte[] b, int off) {
