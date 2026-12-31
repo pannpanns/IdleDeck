@@ -981,7 +981,7 @@ fn draw_mini_loot_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, obtained: &[(S
 fn collect_sorted_drops(items: &BTreeMap<String, u32>) -> Vec<(String, u32)> {
     let mut out: Vec<(String, u32)> = items
         .iter()
-        .filter(|(_, &c)| c > 0)
+        .filter(|&(_, &c)| c > 0)
         .map(|(k, &c)| (k.clone(), c))
         .collect();
     out.sort_by(|a, b| {
