@@ -45,10 +45,10 @@ final class AplRaidTracker {
             "001000110000100001000010011111", // 1
             "011101000100011011101100011111", // 2
             "111100001000110001111000101110", // 3
-            "001100111010110111110001000010", // 4
+            "001110011101011110111111100011", // 4
             "111111000011110000011000101110", // 5
             "011101000011110100011000101110", // 6
-            "111110001000100010000100001000", // 7
+            "111111000100010001000110001100", // 7
             "011101000101110100011000101110", // 8
             "011101000101111000010001001100"  // 9
     };
@@ -659,8 +659,8 @@ final class AplRaidTracker {
                     ItemBoxInfo boxInfo = locateRaidItemBox(bmp, modal.bannerBottomY);
                     String bossKey = readRaidBossKey(bmp, modal.bannerBottomY);
                     match = classifyRaidItemHybrid(bmp, bossKey, boxInfo);
-                    long salvageBonus = boxInfo.found ? readAutoSalvageGems(bmp, boxInfo) : 0L;
-                    earned = Math.max(0L, baseRaidGems) + Math.max(0L, salvageBonus);
+                    // Record EXACT +Gems shown on the RAID CLEARED! modal (never inflate with +150 salvage)
+                    earned = Math.max(0L, baseRaidGems);
                 }
                 ItemDef matchedItem = match != null ? match.item : null;
                 int matchedQty = match != null ? match.quantity : 0;
@@ -1141,7 +1141,7 @@ final class AplRaidTracker {
         int y1 = Math.min(h - 1, by1 + 4);
         if (x1 <= x0 + 10 || y1 <= y0 + 4) return -1L;
         // Strict per-digit quality (0.62) + reject frame if ANY digit is ambiguous/corrupted!
-        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, false, 0.52f, 0.62f, 4, true, false);
+        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, false, 0.52f, 0.62f, 4, true, false, false);
     }
 
     /** Reads exact "+2,244 GEMS" right next to the cyan Blue Gem icon anchored below bannerBottomY. */
@@ -1169,9 +1169,9 @@ final class AplRaidTracker {
         int x1 = Math.min(w - 1, bx1 + Math.round(w * 0.145f));
         int y0 = Math.max(0, by0 - 1);
         int y1 = Math.min(h - 1, by1 + Math.max(5, h / 72));
-        // Use cyanMode=true (pure Green channel) because "+2,244 GEMS" is light cyan on dark purple!
-        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, true, 0.48f, 0.56f, 4, false, true);
-        return (v >= 50 && v <= 100000) ? v : -1L;
+        // Use cyanMode=true + expectLeadingPlus=true so leading '+' NEVER turns +2,244 into 22,244!
+        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, true, 0.48f, 0.56f, 4, false, true, true);
+        return (v >= 50 && v <= 12000) ? v : -1L;
     }
 
     private static boolean isBorderPixel(int c) {
@@ -1219,8 +1219,8 @@ final class AplRaidTracker {
         int yStart = Math.min(h - 6, bannerBottomY + Math.round(h * 0.31f));
         int yEnd = Math.min(h - 1, bannerBottomY + Math.round(h * 0.42f));
         int[] band = findWhiteTextBand(bmp, x0, yStart, x1, yEnd);
-        long v = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.42f, 0.52f, 3, false, false);
-        if (v >= 50 && v <= 50000) return v;
+        long v = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.42f, 0.54f, 3, false, false, true);
+        if (v >= 50 && v <= 12000) return v;
         return -1L;
     }
 
@@ -1249,7 +1249,7 @@ final class AplRaidTracker {
         int yStart = Math.min(h - 6, bannerBottomY + Math.round(h * 0.31f));
         int yEnd = Math.min(h - 1, bannerBottomY + Math.round(h * 0.42f));
         int[] band = findWhiteTextBand(bmp, x0, yStart, x1, yEnd);
-        long shards = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.42f, 0.50f, 3, false, false);
+        long shards = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.42f, 0.50f, 3, false, false, true);
         int qty = (shards >= 1 && shards <= 25) ? (int) shards : 1;
         ItemDef def = findItem("frost_shards");
         if (def == null) return null;
@@ -1388,13 +1388,13 @@ final class AplRaidTracker {
 
     private long readPixelDigits(
             Bitmap bmp, int x0, int y0, int x1, int y1, boolean stopAtWordGap, float minMaxLuma) {
-        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, stopAtWordGap, minMaxLuma, 0.56f, 4, false, false);
+        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, stopAtWordGap, minMaxLuma, 0.56f, 4, false, false, false);
     }
 
     private long readPixelDigitsStrict(
             Bitmap bmp, int x0, int y0, int x1, int y1,
             boolean stopAtWordGap, float minMaxLuma, float minDigitScore, int minGlyphH,
-            boolean rejectOnBadDigit, boolean cyanMode) {
+            boolean rejectOnBadDigit, boolean cyanMode, boolean expectLeadingPlus) {
         int rw = x1 - x0 + 1;
         int rh = y1 - y0 + 1;
         if (rw < 6 || rh < Math.max(3, minGlyphH)) return -1L;
@@ -1423,10 +1423,9 @@ final class AplRaidTracker {
         if (rawSpans.isEmpty()) return -1L;
         List<int[]> spans = splitMergedSpans(luma, rw, rh, rawSpans, 0.48f);
 
-        // Precompute typical digit height & top Y among first few spans to reliably detect shorter leading '+' sign
-        int maxSpanH = 0, minSpanY0 = rh;
-        int checkN = Math.min(spans.size(), 5);
-        for (int si = 0; si < checkN; si++) {
+        // Precompute typical digit height & valid glyph count to unconditionally skip the mandatory leading '+'
+        int maxSpanH = 0, minSpanY0 = rh, validGlyphCount = 0;
+        for (int si = 0; si < spans.size(); si++) {
             int[] sp = spans.get(si);
             if (sp[1] - sp[0] + 1 < 2) continue;
             int sy0 = rh, sy1 = -1;
@@ -1439,12 +1438,16 @@ final class AplRaidTracker {
                 }
             }
             int sh = sy1 - sy0 + 1;
-            if (sh > maxSpanH) maxSpanH = sh;
-            if (sh >= minGlyphH && sy0 < minSpanY0) minSpanY0 = sy0;
+            if (sh >= minGlyphH) validGlyphCount++;
+            if (si < 5) {
+                if (sh > maxSpanH) maxSpanH = sh;
+                if (sh >= minGlyphH && sy0 < minSpanY0) minSpanY0 = sy0;
+            }
         }
 
         StringBuilder digits = new StringBuilder();
         int lastRight = -1;
+        boolean skippedLeadingPlus = false;
         for (int[] sp : spans) {
             int gx0 = sp[0], gx1 = sp[1];
             int gw = gx1 - gx0 + 1;
@@ -1466,9 +1469,17 @@ final class AplRaidTracker {
             if (stopAtWordGap && digits.length() > 0 && lastRight >= 0 && (gx0 - lastRight) >= Math.max(7, gh + 1)) {
                 break;
             }
+            // In RAID CLEARED! reward text ("+2,244 GEMS", "+2,400 GEMS", "+3 SHARDS"), the first glyph
+            // is ALWAYS '+' -> skip it unconditionally so '+' NEVER gets misread as '2' (-> 22,244)!
+            if (expectLeadingPlus && !skippedLeadingPlus && digits.length() == 0 && validGlyphCount >= 2) {
+                skippedLeadingPlus = true;
+                lastRight = gx1;
+                continue;
+            }
             if (stopAtWordGap && digits.length() == 0
                     && (isPlusSign(luma, rw, gx0, gy0, gw, gh)
                         || (maxSpanH >= 5 && gh <= maxSpanH - 2 && gy0 >= minSpanY0 + 1))) {
+                skippedLeadingPlus = true;
                 lastRight = gx1;
                 continue;
             }
