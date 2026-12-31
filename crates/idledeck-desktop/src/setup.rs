@@ -1,8 +1,4 @@
-//! Rustify-style single-file Windows Setup & Uninstaller for IdleDeck Desktop.
-//!
-//! Installing writes ONLY a single `IdleDeck.exe` into `%LOCALAPPDATA%\Programs\IdleDeck\`
-//! (zero `unins000.exe`, zero `.dat`, zero loose `.ico` files) and registers clean Start Menu,
-//! Desktop, and Windows Add/Remove Programs entries pointing to `IdleDeck.exe --uninstall`.
+//! Clean native Windows Setup & Uninstaller for IdleDeck Desktop.
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -13,13 +9,14 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use idledeck_core::config::{AppConfig, Language, ThemeId};
 use rust_glass::context::HostCommand;
 use rust_glass::input::Key;
 use rust_glass::prelude::*;
 
+use crate::i18n::tr;
 use crate::theme::Palette;
-use crate::widgets::{BtnVariant, deck_button, label_styled, label_wrapped, paint_brand_mark};
-use idledeck_core::config::ThemeId;
+use crate::widgets::{BtnVariant, animate_seeded, deck_button, label_styled, label_wrapped, paint_brand_mark};
 
 pub const SETUP_TRAILER: &[u8; 17] = b"IdleDeck.Setup.v1";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -44,9 +41,6 @@ pub fn default_install_dir() -> PathBuf {
     PathBuf::from(r"C:\IdleDeck")
 }
 
-/// Entrypoint hook called at the very start of `main()`.
-/// Returns `Some(result)` when Setup/Uninstall ran (and app should exit),
-/// or `None` to continue launching the normal IdleDeck Desktop window.
 pub fn startup() -> Option<Result<(), String>> {
     let exe = std::env::current_exe().ok()?;
     let arg = std::env::args().nth(1);
@@ -58,7 +52,7 @@ pub fn startup() -> Option<Result<(), String>> {
     if is_silent {
         let dir = existing_install_dir().unwrap_or_else(default_install_dir);
         let desktop = desktop_shortcut_path().is_some_and(|p| p.exists());
-        match perform_install(&exe, &dir, desktop, false) {
+        match perform_install(&exe, &dir, desktop, false, None) {
             Ok(target) => {
                 let _ = Command::new(&target).current_dir(&dir).spawn();
                 return Some(Ok(()));
@@ -71,9 +65,12 @@ pub fn startup() -> Option<Result<(), String>> {
         return None;
     }
 
+    let cfg = AppConfig::load();
+    let lang = cfg.language;
     let existing = existing_install_dir();
     let dir = existing.clone().unwrap_or_else(default_install_dir);
     let app = SetupApp {
+        lang,
         exe_path: exe,
         dir_text: dir.to_string_lossy().into_owned(),
         desktop_shortcut: existing.is_none() || desktop_shortcut_path().is_some_and(|p| p.exists()),
@@ -82,21 +79,21 @@ pub fn startup() -> Option<Result<(), String>> {
         remove: is_uninstall,
         brand_image: None,
         task_rx: None,
+        progress: 0.0,
         error: String::new(),
-        status_note: String::new(),
         startup_anim: Spring::new(0.0),
     };
 
     Some(run(
         Options {
             title: if is_uninstall {
-                "Uninstall IdleDeck".into()
+                tr(lang, "Uninstall IdleDeck", "Hapus IdleDeck").into()
             } else {
                 "IdleDeck Setup".into()
             },
             app_id: "idledeck.setup".into(),
-            size: (540.0, 420.0),
-            min_size: (500.0, 390.0),
+            size: (520.0, 410.0),
+            min_size: (480.0, 380.0),
             low_power: true,
             icon: crate::load_window_icon(),
             title_bar_follows_theme: true,
@@ -106,7 +103,13 @@ pub fn startup() -> Option<Result<(), String>> {
     ))
 }
 
+enum SetupMsg {
+    Progress(f32),
+    Done(Result<Option<PathBuf>, String>),
+}
+
 struct SetupApp {
+    lang: Language,
     exe_path: PathBuf,
     dir_text: String,
     desktop_shortcut: bool,
@@ -114,9 +117,9 @@ struct SetupApp {
     existing: bool,
     remove: bool,
     brand_image: Option<ImageId>,
-    task_rx: Option<mpsc::Receiver<Result<Option<PathBuf>, String>>>,
+    task_rx: Option<mpsc::Receiver<SetupMsg>>,
+    progress: f32,
     error: String,
-    status_note: String,
     startup_anim: Spring,
 }
 
@@ -126,55 +129,75 @@ impl SetupApp {
             return;
         }
         self.error.clear();
+        self.progress = 0.12;
         let exe = self.exe_path.clone();
         let dir = PathBuf::from(self.dir_text.trim());
         let desktop = self.desktop_shortcut;
         let autostart = self.autostart;
         let remove = self.remove;
-        self.status_note = if remove {
-            "Menghapus IdleDeck & shortcut...".into()
-        } else {
-            "Memasang IdleDeck.exe (single-file) & shortcut...".into()
-        };
 
         let (tx, rx) = mpsc::channel();
         self.task_rx = Some(rx);
         std::thread::spawn(move || {
             let res = if remove {
-                perform_uninstall(&exe).map(|()| None)
+                let _ = tx.send(SetupMsg::Progress(0.45));
+                let r = perform_uninstall(&exe).map(|()| None);
+                let _ = tx.send(SetupMsg::Progress(1.0));
+                r
             } else {
-                perform_install(&exe, &dir, desktop, autostart).map(Some)
+                perform_install(&exe, &dir, desktop, autostart, Some(&tx)).map(Some)
             };
-            let _ = tx.send(res);
+            std::thread::sleep(Duration::from_millis(220));
+            let _ = tx.send(SetupMsg::Done(res));
         });
         ctx.request_repaint();
     }
 
     fn poll_task(&mut self, ctx: &mut Context) {
         let Some(rx) = &self.task_rx else { return };
-        match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(Duration::from_millis(40));
-            }
-            Err(_) => {
-                self.task_rx = None;
-                self.error = "Proses pemasangan terhenti tak terduga.".into();
-            }
-            Ok(Ok(Some(installed_exe))) => {
-                self.task_rx = None;
-                if let Some(parent) = installed_exe.parent() {
-                    let _ = Command::new(&installed_exe).current_dir(parent).spawn();
+        let mut finished: Option<Result<Option<PathBuf>, String>> = None;
+        loop {
+            match rx.try_recv() {
+                Ok(SetupMsg::Progress(p)) => {
+                    self.progress = p.clamp(0.0, 1.0);
+                    ctx.request_repaint();
                 }
-                ctx.host_commands.push(HostCommand::Close);
+                Ok(SetupMsg::Done(res)) => {
+                    finished = Some(res);
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(32));
+                    break;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    finished = Some(Err(tr(
+                        self.lang,
+                        "Setup stopped unexpectedly. Please try again.",
+                        "Proses pemasangan terhenti tak terduga. Silakan coba lagi.",
+                    )
+                    .into()));
+                    break;
+                }
             }
-            Ok(Ok(None)) => {
-                self.task_rx = None;
-                ctx.host_commands.push(HostCommand::Close);
-            }
-            Ok(Err(e)) => {
-                self.task_rx = None;
-                self.status_note.clear();
-                self.error = e;
+        }
+
+        if let Some(res) = finished {
+            self.task_rx = None;
+            match res {
+                Ok(Some(installed_exe)) => {
+                    if let Some(parent) = installed_exe.parent() {
+                        let _ = Command::new(&installed_exe).current_dir(parent).spawn();
+                    }
+                    ctx.host_commands.push(HostCommand::Close);
+                }
+                Ok(None) => {
+                    ctx.host_commands.push(HostCommand::Close);
+                }
+                Err(e) => {
+                    self.progress = 0.0;
+                    self.error = e;
+                }
             }
         }
     }
@@ -206,33 +229,30 @@ impl App for SetupApp {
             ctx.request_repaint();
         }
         let t = self.startup_anim.value.clamp(0.0, 1.0);
-        let area = ctx.screen.shrink(22.0);
+        let area = screen.shrink(24.0);
         let busy = self.task_rx.is_some();
+        let lang = self.lang;
 
         region(ctx, "setup_root", area, |ui| {
             ui.opacity = t.max(0.05);
             let w = ui.available_width();
 
-            // Header with user iD logo
-            let hdr = ui.allocate(vec2(w, 60.0));
+            // Clean minimalist header with iD logo
+            let hdr = ui.allocate(vec2(w, 58.0));
             let title = if self.remove {
-                "Uninstall IdleDeck Desktop"
+                tr(lang, "Uninstall IdleDeck", "Hapus IdleDeck")
             } else if self.existing {
-                "Perbarui IdleDeck Desktop"
+                tr(lang, "Update IdleDeck", "Perbarui IdleDeck")
             } else {
-                "Pasang IdleDeck Desktop"
+                tr(lang, "Install IdleDeck", "Pasang IdleDeck")
             };
             let sub = if self.remove {
-                "Menghapus IdleDeck.exe, shortcut, dan entri Windows Apps."
+                tr(lang, "Remove IdleDeck and its shortcuts from this PC.", "Hapus IdleDeck dan shortcut dari PC ini.")
             } else {
-                concat!(
-                    "Versi v",
-                    env!("CARGO_PKG_VERSION"),
-                    "  ·  Single-file bersih (hanya IdleDeck.exe) + scrcpy & ADB bawaan"
-                )
+                concat!("Version v", env!("CARGO_PKG_VERSION"))
             };
             let tl = ui.layout_text(title, &TextStyle::new(19.0).weight(Weight::Bold));
-            let sl = ui.layout_text(sub, &TextStyle::new(11.5).wrap((w - 64.0).max(120.0)));
+            let sl = ui.layout_text(sub, &TextStyle::new(12.0));
             {
                 let mut p = ui.painter();
                 if let Some(img) = self.brand_image {
@@ -245,12 +265,49 @@ impl App for SetupApp {
             ui.space(12.0);
             let div = ui.allocate(vec2(w, 1.0));
             ui.painter().fill(div, 0.0, pal.border);
-            ui.space(14.0);
+            ui.space(16.0);
+
+            if busy {
+                ui.space(28.0);
+                let status_lbl = if self.remove {
+                    tr(lang, "Removing IdleDeck...", "Menghapus IdleDeck...")
+                } else if self.existing {
+                    tr(lang, "Updating IdleDeck...", "Memperbarui IdleDeck...")
+                } else {
+                    tr(lang, "Installing IdleDeck...", "Memasang IdleDeck...")
+                };
+                let smooth_p = animate_seeded(ui.ctx, Id::new("setup_progress"), self.progress, Tuning::new(0.28, 0.94));
+                let pct = (smooth_p * 100.0).round().clamp(0.0, 100.0) as u32;
+                ui.horizontal(|ui| {
+                    label_styled(ui, status_lbl, 13.5, Weight::Semibold, pal.text);
+                    let pct_str = format!("{pct}%");
+                    let pl = ui.layout_text(&pct_str, &TextStyle::new(12.5).weight(Weight::Semibold));
+                    ui.space((ui.available_width() - pl.size.x - 2.0).max(8.0));
+                    let pr = ui.allocate(pl.size);
+                    ui.painter().text(pr.min, &pl, pal.muted);
+                });
+                ui.space(10.0);
+                let bar = ui.allocate(vec2(w, 10.0));
+                let mut p = ui.painter();
+                p.fill(bar, Corner::Capsule, pal.raised);
+                p.stroke(bar, Corner::Capsule, 1.0, pal.border);
+                let fill_w = (bar.width() * smooth_p).max(10.0);
+                p.fill(
+                    Rect::from_min_size(bar.min, vec2(fill_w, bar.height())),
+                    Corner::Capsule,
+                    pal.success,
+                );
+                return;
+            }
 
             if self.remove {
                 label_wrapped(
                     ui,
-                    "IdleDeck.exe dan shortcut akan dihapus dari laptop ini. File konfigurasi Anda di AppData tetap aman jika suatu saat ingin pasang ulang.",
+                    tr(
+                        lang,
+                        "IdleDeck and its shortcuts will be removed. Your saved preferences will remain safe on this PC.",
+                        "IdleDeck dan shortcut-nya akan dihapus. Pengaturan tersimpan Anda tetap aman di PC ini.",
+                    ),
                     12.5,
                     Weight::Regular,
                     pal.secondary,
@@ -258,37 +315,39 @@ impl App for SetupApp {
                 ui.space(8.0);
                 label_styled(ui, &self.dir_text, 12.0, Weight::Medium, pal.muted);
             } else {
-                label_styled(ui, "Folder Pemasangan", 12.0, Weight::Semibold, pal.secondary);
+                label_styled(
+                    ui,
+                    tr(lang, "Install Location", "Lokasi Pemasangan"),
+                    12.0,
+                    Weight::Semibold,
+                    pal.secondary,
+                );
                 ui.space(4.0);
-                ui.add_enabled(!busy, |ui| {
-                    ui.add(
-                        TextEdit::new(&mut self.dir_text)
-                            .hint(r"C:\Users\...\AppData\Local\Programs\IdleDeck")
-                            .width(w)
-                            .corner(9.0),
-                    );
-                });
-                ui.space(10.0);
-                ui.add_enabled(!busy, |ui| {
-                    ui.add(Checkbox::new(&mut self.desktop_shortcut, "Buat shortcut IdleDeck di Desktop").width(w));
-                    ui.add(
-                        Checkbox::new(
-                            &mut self.autostart,
-                            "Jalankan IdleDeck otomatis saat Windows dinyalakan",
-                        )
-                        .width(w),
-                    );
-                });
+                ui.add(
+                    TextEdit::new(&mut self.dir_text)
+                        .hint(r"C:\Users\...\AppData\Local\Programs\IdleDeck")
+                        .width(w)
+                        .corner(9.0),
+                );
+                ui.space(12.0);
+                ui.add(
+                    Checkbox::new(
+                        &mut self.desktop_shortcut,
+                        tr(lang, "Create a Desktop shortcut", "Buat shortcut di Desktop"),
+                    )
+                    .width(w),
+                );
+                ui.add(
+                    Checkbox::new(
+                        &mut self.autostart,
+                        tr(lang, "Launch IdleDeck when Windows starts", "Jalankan saat Windows dinyalakan"),
+                    )
+                    .width(w),
+                );
             }
 
-            ui.space(12.0);
-            if busy {
-                ui.horizontal(|ui| {
-                    ui.add(Spinner::new().size(18.0));
-                    ui.space(6.0);
-                    label_styled(ui, &self.status_note, 12.5, Weight::Medium, pal.accent);
-                });
-            } else if !self.error.is_empty() {
+            if !self.error.is_empty() {
+                ui.space(10.0);
                 label_wrapped(ui, &self.error, 12.0, Weight::Medium, pal.danger);
             }
 
@@ -296,22 +355,20 @@ impl App for SetupApp {
             ui.space(push);
 
             ui.horizontal_right(|ui| {
-                ui.add_enabled(!busy, |ui| {
-                    if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(88.0), 38.0, None).clicked {
-                        ui.ctx.host_commands.push(HostCommand::Close);
-                    }
-                    let primary_lbl = if self.remove {
-                        "Hapus IdleDeck"
-                    } else if self.existing {
-                        "Perbarui Sekarang"
-                    } else {
-                        "Pasang IdleDeck"
-                    };
-                    let var = if self.remove { BtnVariant::Danger } else { BtnVariant::Primary };
-                    if deck_button(ui, pal, primary_lbl, var, Some(154.0), 38.0, None).clicked {
-                        self.begin_action(ui.ctx);
-                    }
-                });
+                if deck_button(ui, pal, tr(lang, "Cancel", "Batal"), BtnVariant::Ghost, Some(88.0), 38.0, None).clicked {
+                    ui.ctx.host_commands.push(HostCommand::Close);
+                }
+                let primary_lbl = if self.remove {
+                    tr(lang, "Uninstall", "Hapus")
+                } else if self.existing {
+                    tr(lang, "Update", "Perbarui")
+                } else {
+                    tr(lang, "Install", "Pasang")
+                };
+                let var = if self.remove { BtnVariant::Danger } else { BtnVariant::Primary };
+                if deck_button(ui, pal, primary_lbl, var, Some(136.0), 38.0, None).clicked {
+                    self.begin_action(ui.ctx);
+                }
             });
         });
     }
@@ -341,7 +398,7 @@ fn copy_stripped_payload(source: &Path, dest: &Path) -> io::Result<()> {
         let mut output = File::create(&tmp)?;
         let copied = io::copy(&mut input.take(size), &mut output)?;
         if copied != size {
-            return Err(io::Error::other("Ukuran file salinan tidak lengkap"));
+            return Err(io::Error::other("Incomplete installer payload"));
         }
         output.sync_all()?;
     }
@@ -352,11 +409,23 @@ fn copy_stripped_payload(source: &Path, dest: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn perform_install(source_exe: &Path, dir: &Path, desktop: bool, autostart: bool) -> Result<PathBuf, String> {
+fn perform_install(
+    source_exe: &Path,
+    dir: &Path,
+    desktop: bool,
+    autostart: bool,
+    progress_tx: Option<&mpsc::Sender<SetupMsg>>,
+) -> Result<PathBuf, String> {
+    let report = |p: f32| {
+        if let Some(tx) = progress_tx {
+            let _ = tx.send(SetupMsg::Progress(p));
+        }
+    };
     if dir.as_os_str().is_empty() {
-        return Err("Folder pemasangan tidak boleh kosong.".into());
+        return Err("Install folder cannot be empty.".into());
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("Gagal membuat folder {}: {e}", dir.display()))?;
+    report(0.20);
+    std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create folder: {e}"))?;
 
     let target_exe = dir.join("IdleDeck.exe");
     let same_file = source_exe
@@ -366,7 +435,6 @@ fn perform_install(source_exe: &Path, dir: &Path, desktop: bool, autostart: bool
         .is_some_and(|(a, b)| a == b);
 
     if !same_file {
-        // Gracefully close any older running IdleDeck.exe before replacing the single file
         #[cfg(windows)]
         {
             let cur_pid = std::process::id();
@@ -377,10 +445,10 @@ fn perform_install(source_exe: &Path, dir: &Path, desktop: bool, autostart: bool
                 .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_kill])
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
-            std::thread::sleep(Duration::from_millis(350));
+            std::thread::sleep(Duration::from_millis(300));
         }
+        report(0.45);
 
-        // Remove any leftover Inno Setup files from older v0.3.0 installs so folder stays 1 single file!
         for legacy in ["idledeck.ico", "unins000.exe", "unins000.dat"] {
             let p = dir.join(legacy);
             if p.exists() {
@@ -389,15 +457,16 @@ fn perform_install(source_exe: &Path, dir: &Path, desktop: bool, autostart: bool
         }
 
         copy_stripped_payload(source_exe, &target_exe)
-            .map_err(|e| format!("Gagal menyalin IdleDeck.exe (pastikan IdleDeck tidak terkunci): {e}"))?;
+            .map_err(|e| format!("Could not write application file: {e}"))?;
     }
+    report(0.75);
 
     #[cfg(windows)]
     {
         let exe_str = target_exe.to_string_lossy().replace('\'', "''");
         let dir_str = dir.to_string_lossy().replace('\'', "''");
         let ver = env!("CARGO_PKG_VERSION");
-        let size_kb = target_exe.metadata().map(|m| m.len().div_ceil(1024)).unwrap_or(14000);
+        let size_kb = target_exe.metadata().map(|m| m.len().div_ceil(1024)).unwrap_or(20000);
         let mk_desk = if desktop { "$true" } else { "$false" };
         let mk_auto = if autostart { "$true" } else { "$false" };
 
@@ -426,12 +495,13 @@ fn perform_install(source_exe: &Path, dir: &Path, desktop: bool, autostart: bool
             .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
             .creation_flags(CREATE_NO_WINDOW)
             .status()
-            .map_err(|e| format!("Gagal membuat shortcut Windows: {e}"))?;
+            .map_err(|e| format!("Failed to create shortcuts: {e}"))?;
         if !status.success() {
-            return Err("Gagal mendaftarkan shortcut & Windows Apps entry.".into());
+            return Err("Failed to register shortcuts.".into());
         }
     }
 
+    report(1.0);
     Ok(target_exe)
 }
 

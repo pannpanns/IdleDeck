@@ -1,5 +1,5 @@
-//! Async background controller bridging IdleDeck Desktop UI with either a live
-//! IdleDeck Android WebSocket server (Wi-Fi / Tailscale) or the offline Simulator.
+//! Async background controller bridging IdleDeck Desktop UI with a live
+//! IdleDeck Android WebSocket server over Tailscale or local Wi-Fi.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,13 +11,20 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::config::DeviceProfile;
-use crate::simulator::{DecodedFrame, SimulatorEngine};
+
+#[derive(Clone, Debug)]
+pub struct DecodedFrame {
+    pub slot_id: i32,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionPhase {
     Disconnected,
     Connecting { target: String, attempt: u32 },
-    Connected { device_name: String, latency_ms: Option<u32>, is_simulator: bool },
+    Connected { device_name: String, latency_ms: Option<u32> },
     Error { target: String, reason: String },
 }
 
@@ -33,7 +40,6 @@ pub enum ControllerEvent {
 #[derive(Clone, Debug)]
 pub enum ControllerAction {
     ConnectDevice(DeviceProfile),
-    EnableSimulator,
     Disconnect,
     TestDevice(DeviceProfile),
     Send(ClientMessage),
@@ -58,106 +64,65 @@ pub fn spawn_controller(
             (wake)();
         };
 
-        let mut simulator: Option<SimulatorEngine> = None;
         let mut active_profile: Option<DeviceProfile> = None;
         let mut ws_outbound: Option<mpsc::UnboundedSender<ClientMessage>> = None;
         let mut ws_task: Option<tokio::task::JoinHandle<()>> = None;
-        let mut focused_slot: Option<i32> = None;
-        let mut sim_interval = tokio::time::interval(Duration::from_millis(500));
 
-        loop {
-            tokio::select! {
-                Some(action) = act_rx.recv() => {
-                    match action {
-                        ControllerAction::Disconnect => {
-                            if let Some(h) = ws_task.take() { h.abort(); }
-                            ws_outbound = None;
-                            active_profile = None;
-                            simulator = None;
-                            emit(ControllerEvent::PhaseChanged(ConnectionPhase::Disconnected));
-                        }
-                        ControllerAction::EnableSimulator => {
-                            if let Some(h) = ws_task.take() { h.abort(); }
-                            ws_outbound = None;
-                            active_profile = None;
-                            let mut sim = SimulatorEngine::new();
-                            let state = Box::new(sim.state.clone());
-                            let frames = sim.render_frames(focused_slot);
-                            simulator = Some(sim);
-                            emit(ControllerEvent::PhaseChanged(ConnectionPhase::Connected {
-                                device_name: "Mode Simulator".into(),
-                                latency_ms: Some(0),
-                                is_simulator: true,
-                            }));
-                            emit(ControllerEvent::StateUpdated(state));
-                            for f in frames {
-                                emit(ControllerEvent::FrameReceived(f));
-                            }
-                        }
-                        ControllerAction::TestDevice(profile) => {
-                            let ev_clone = ev_tx.clone();
-                            let w_clone = Arc::clone(&wake);
-                            tokio::spawn(async move {
-                                let res = test_device_once(&profile).await;
-                                let _ = ev_clone.send(res);
-                                (w_clone)();
-                            });
-                        }
-                        ControllerAction::ConnectDevice(profile) => {
-                            if let Some(h) = ws_task.take() { h.abort(); }
-                            simulator = None;
-                            active_profile = Some(profile.clone());
-                            let (out_tx, out_rx) = mpsc::unbounded_channel();
-                            ws_outbound = Some(out_tx);
-                            let ev_clone = ev_tx.clone();
-                            let w_clone = Arc::clone(&wake);
-                            ws_task = Some(tokio::spawn(run_ws_loop(profile, out_rx, ev_clone, w_clone)));
-                        }
-                        ControllerAction::SetStreamFocus {
-                            focused_slot: fslot,
+        while let Some(action) = act_rx.recv().await {
+            match action {
+                ControllerAction::Disconnect => {
+                    if let Some(h) = ws_task.take() {
+                        h.abort();
+                    }
+                    ws_outbound = None;
+                    active_profile = None;
+                    emit(ControllerEvent::PhaseChanged(ConnectionPhase::Disconnected));
+                }
+                ControllerAction::TestDevice(profile) => {
+                    let ev_clone = ev_tx.clone();
+                    let w_clone = Arc::clone(&wake);
+                    tokio::spawn(async move {
+                        let res = test_device_once(&profile).await;
+                        let _ = ev_clone.send(res);
+                        (w_clone)();
+                    });
+                }
+                ControllerAction::ConnectDevice(profile) => {
+                    if let Some(h) = ws_task.take() {
+                        h.abort();
+                    }
+                    active_profile = Some(profile.clone());
+                    let (out_tx, out_rx) = mpsc::unbounded_channel();
+                    ws_outbound = Some(out_tx);
+                    let ev_clone = ev_tx.clone();
+                    let w_clone = Arc::clone(&wake);
+                    ws_task = Some(tokio::spawn(run_ws_loop(profile, out_rx, ev_clone, w_clone)));
+                }
+                ControllerAction::SetStreamFocus {
+                    focused_slot,
+                    grid_fps,
+                    focus_fps,
+                    max_width,
+                    quality,
+                } => {
+                    if let Some(tx) = &ws_outbound {
+                        let _ = tx.send(ClientMessage::SetStreamFocus {
+                            focused_slot,
                             grid_fps,
                             focus_fps,
                             max_width,
                             quality,
-                        } => {
-                            focused_slot = fslot;
-                            let fps = if fslot.is_some() { focus_fps } else { grid_fps }.clamp(1, 30);
-                            sim_interval = tokio::time::interval(Duration::from_millis((1000 / fps as u64).max(40)));
-                            if let Some(tx) = &ws_outbound {
-                                let _ = tx.send(ClientMessage::SetStreamFocus {
-                                    focused_slot: fslot,
-                                    grid_fps,
-                                    focus_fps,
-                                    max_width,
-                                    quality,
-                                });
-                            }
-                        }
-                        ControllerAction::Send(msg) => {
-                            if let Some(sim) = simulator.as_mut() {
-                                if let Some((toast, is_err)) = sim.handle_command(msg) {
-                                    emit(ControllerEvent::Toast { message: toast, is_error: is_err });
-                                }
-                                emit(ControllerEvent::StateUpdated(Box::new(sim.state.clone())));
-                                for f in sim.render_frames(focused_slot) {
-                                    emit(ControllerEvent::FrameReceived(f));
-                                }
-                            } else if let Some(tx) = &ws_outbound {
-                                let _ = tx.send(msg);
-                            } else if active_profile.is_none() {
-                                emit(ControllerEvent::Toast {
-                                    message: "Belum terhubung ke HP. Tambahkan HP atau aktifkan Mode Simulator.".into(),
-                                    is_error: true,
-                                });
-                            }
-                        }
+                        });
                     }
                 }
-                _ = sim_interval.tick(), if simulator.is_some() => {
-                    if let Some(sim) = simulator.as_mut() {
-                        for f in sim.render_frames(focused_slot) {
-                            emit(ControllerEvent::FrameReceived(f));
-                        }
+                ControllerAction::Send(msg) => {
+                    if let Some(tx) = &ws_outbound {
+                        let _ = tx.send(msg);
+                    } else if active_profile.is_none() {
+                        emit(ControllerEvent::Toast {
+                            message: "No device connected. Add a phone to begin.".into(),
+                            is_error: true,
+                        });
                     }
                 }
             }
@@ -181,15 +146,15 @@ async fn test_device_once(profile: &DeviceProfile) -> ControllerEvent {
         Ok(Err(e)) => {
             return ControllerEvent::TestResult {
                 ok: false,
-                summary: "Gagal menjangkau perangkat".into(),
+                summary: "Could not reach device".into(),
                 detail: format!("{url} · {e}"),
             };
         }
         Err(_) => {
             return ControllerEvent::TestResult {
                 ok: false,
-                summary: "Timeout menjangkau perangkat (4000 ms)".into(),
-                detail: "Pastikan Tailscale/Wi-Fi aktif dan Remote Server menyala di IdleDeck HP.".into(),
+                summary: "Connection timed out (4000 ms)".into(),
+                detail: "Check Tailscale/Wi-Fi and make sure Remote Server is running on IdleDeck Android.".into(),
             };
         }
     };
@@ -212,25 +177,25 @@ async fn test_device_once(profile: &DeviceProfile) -> ControllerEvent {
             Ok(ServerMessage::Welcome { device_name, android_version, app_version, .. }) => {
                 ControllerEvent::TestResult {
                     ok: true,
-                    summary: format!("Perangkat ditemukan · Latency {ms} ms"),
+                    summary: format!("Device reachable · {ms} ms"),
                     detail: format!("{device_name} · Android {android_version} · IdleDeck v{app_version}"),
                 }
             }
             Ok(ServerMessage::AuthFailed { reason }) => ControllerEvent::TestResult {
                 ok: false,
-                summary: "PIN tidak cocok".into(),
+                summary: "Invalid PIN".into(),
                 detail: reason,
             },
             _ => ControllerEvent::TestResult {
                 ok: true,
-                summary: format!("Terhubung · Latency {ms} ms"),
-                detail: format!("Server merespons di {url}"),
+                summary: format!("Connected · {ms} ms"),
+                detail: format!("Server responded at {url}"),
             },
         },
         _ => ControllerEvent::TestResult {
             ok: false,
-            summary: "Tidak ada respons handshake".into(),
-            detail: "Pastikan port mengarah ke Remote Server IdleDeck Android.".into(),
+            summary: "No handshake response".into(),
+            detail: "Verify the port points to IdleDeck Android's Remote Server.".into(),
         },
     }
 }
@@ -266,7 +231,7 @@ async fn run_ws_loop(
             Ok(Err(e)) => {
                 send_ev(ControllerEvent::PhaseChanged(ConnectionPhase::Error {
                     target: url.clone(),
-                    reason: format!("Gagal terhubung: {e}"),
+                    reason: format!("Connection failed: {e}"),
                 }));
                 tokio::time::sleep(Duration::from_secs((attempt as u64).min(8))).await;
                 continue;
@@ -274,7 +239,7 @@ async fn run_ws_loop(
             Err(_) => {
                 send_ev(ControllerEvent::PhaseChanged(ConnectionPhase::Error {
                     target: url.clone(),
-                    reason: "Timeout 5000 ms. Periksa Tailscale/Wi-Fi dan Remote Server di IdleDeck HP.".into(),
+                    reason: "Timed out after 5000 ms. Check Tailscale/Wi-Fi and Remote Server on your phone.".into(),
                 }));
                 tokio::time::sleep(Duration::from_secs((attempt as u64).min(8))).await;
                 continue;
@@ -333,7 +298,6 @@ async fn run_ws_loop(
                                         send_ev(ControllerEvent::PhaseChanged(ConnectionPhase::Connected {
                                             device_name: device_name.clone(),
                                             latency_ms,
-                                            is_simulator: false,
                                         }));
                                         if let Ok(req) = serde_json::to_string(&ClientMessage::RequestStatus) {
                                             let _ = ws.send(Message::Text(req.into())).await;
@@ -343,7 +307,7 @@ async fn run_ws_loop(
                                         auth_failed = true;
                                         send_ev(ControllerEvent::PhaseChanged(ConnectionPhase::Error {
                                             target: url.clone(),
-                                            reason: format!("PIN ditolak: {reason}"),
+                                            reason: format!("PIN rejected: {reason}"),
                                         }));
                                         break;
                                     }
@@ -355,7 +319,6 @@ async fn run_ws_loop(
                                             send_ev(ControllerEvent::PhaseChanged(ConnectionPhase::Connected {
                                                 device_name: device_name.clone(),
                                                 latency_ms,
-                                                is_simulator: false,
                                             }));
                                         }
                                     }
@@ -390,7 +353,6 @@ async fn run_ws_loop(
         }
 
         if auth_failed {
-            // Stop retrying until user edits PIN
             break;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;

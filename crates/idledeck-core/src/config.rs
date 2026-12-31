@@ -7,6 +7,23 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    En,
+    Id,
+}
+
+impl Language {
+    pub fn label(self) -> &'static str {
+        match self {
+            Language::En => "English",
+            Language::Id => "Bahasa Indonesia",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum ThemeId {
     #[default]
     ModernBlackGlass,
@@ -76,7 +93,7 @@ impl StreamPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            StreamPreset::Low => "Hemat (540p · 2/8 FPS)",
+            StreamPreset::Low => "Saver (540p · 2/8 FPS)",
             StreamPreset::Balanced => "HD 720p (3/15 FPS)",
             StreamPreset::Smooth => "Full HD 1080p (4/24 FPS)",
             StreamPreset::UltraHd => "Ultra HD (5/30 FPS)",
@@ -117,9 +134,9 @@ impl ScrcpyPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            ScrcpyPreset::Low => "Hemat (720p · 15)",
-            ScrcpyPreset::Balanced => "Seimbang (1080p · 30)",
-            ScrcpyPreset::Sharp => "Tajam (Native · 60)",
+            ScrcpyPreset::Low => "Saver (720p · 15)",
+            ScrcpyPreset::Balanced => "Balanced (1080p · 30)",
+            ScrcpyPreset::Sharp => "Sharp (Native · 60)",
         }
     }
 
@@ -155,7 +172,7 @@ impl Default for DeviceProfile {
     fn default() -> Self {
         Self {
             id: "dev_1".to_string(),
-            name: "POCO X3 NFC".to_string(),
+            name: "Android Phone".to_string(),
             host: String::new(),
             port: DEFAULT_PORT,
             pin: String::new(),
@@ -194,8 +211,8 @@ pub struct ScrcpySettings {
 impl Default for ScrcpySettings {
     fn default() -> Self {
         Self {
-            adb_path: detect_default_bin("adb.exe", &[r"D:\AndroidSDK\platform-tools\adb.exe"]),
-            scrcpy_path: detect_default_bin("scrcpy.exe", &[r"C:\Tools\scrcpy\scrcpy.exe"]),
+            adb_path: detect_default_bin("adb.exe"),
+            scrcpy_path: detect_default_bin("scrcpy.exe"),
             preset: ScrcpyPreset::Balanced,
             turn_screen_off: false,
             stay_awake: false,
@@ -213,6 +230,7 @@ impl Default for ScrcpySettings {
 pub struct AppConfig {
     pub devices: Vec<DeviceProfile>,
     pub active_device_id: Option<String>,
+    pub language: Language,
     pub theme: ThemeId,
     pub glass_accent: bool,
     pub sync_theme_to_phone: bool,
@@ -229,6 +247,7 @@ impl Default for AppConfig {
         Self {
             devices: Vec::new(),
             active_device_id: None,
+            language: Language::En,
             theme: ThemeId::ModernBlackGlass,
             glass_accent: true,
             sync_theme_to_phone: true,
@@ -388,15 +407,10 @@ pub fn ensure_bundled_scrcpy_extracted(zip_bytes: &[u8]) -> Result<(PathBuf, Pat
     }
 }
 
-fn detect_default_bin(name: &str, fallbacks: &[&str]) -> String {
+fn detect_default_bin(name: &str) -> String {
     let bundled = bundled_scrcpy_dir().join(name);
     if bundled.exists() {
         return bundled.to_string_lossy().into_owned();
-    }
-    for p in fallbacks {
-        if std::path::Path::new(p).exists() {
-            return (*p).to_string();
-        }
     }
     name.to_string()
 }
@@ -411,14 +425,14 @@ mod tests {
         cfg.theme = ThemeId::GraphiteSlate;
         cfg.stream_preset = StreamPreset::Smooth;
         let id = cfg.upsert_device(DeviceProfile {
-            id: "poco_1".into(),
-            name: "POCO X3 NFC".into(),
-            host: "100.64.0.12".into(),
+            id: "phone_1".into(),
+            name: "Android Phone".into(),
+            host: "100.64.0.10".into(),
             port: 8765,
             pin: "482910".into(),
             kind: ConnectionKind::Tailscale,
         });
-        assert_eq!(cfg.active_device().unwrap().ws_url(), "ws://100.64.0.12:8765/ws");
+        assert_eq!(cfg.active_device().unwrap().ws_url(), "ws://100.64.0.10:8765/ws");
 
         let path = std::env::temp_dir().join("idledeck_test_config.json");
         cfg.save_to(&path).unwrap();

@@ -1,4 +1,4 @@
-//! All 5 IdleDeck Desktop views plus the shared Glass Sidebar / collapsed Rail.
+//! All 6 IdleDeck Desktop views plus the shared Glass Sidebar / collapsed Rail.
 
 pub mod adb_scrcpy;
 pub mod automation;
@@ -13,7 +13,8 @@ use idledeck_core::updater::UpdateStatus;
 use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
 
-use crate::state::{DeskApp, Tab};
+use crate::i18n::tr;
+use crate::state::{DeskApp, SettingsTab, Tab};
 use crate::theme::Palette;
 use crate::widgets::{animate_seeded, paint_brand_mark, paint_dot};
 
@@ -21,10 +22,10 @@ pub const SIDEBAR_FULL_W: f32 = 232.0;
 pub const SIDEBAR_RAIL_W: f32 = 64.0;
 
 pub fn draw_sidebar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Rect, collapsed: bool) {
-    if app.brand_image.is_none() {
-        if let Some(icon) = crate::load_window_icon() {
-            app.brand_image = Some(ctx.add_image(icon.width, icon.height, icon.rgba));
-        }
+    if app.brand_image.is_none()
+        && let Some(icon) = crate::load_window_icon()
+    {
+        app.brand_image = Some(ctx.add_image(icon.width, icon.height, icon.rgba));
     }
     Panel::new("idledeck_sidebar", rect)
         .corner(Corner::Radius(16.0))
@@ -39,7 +40,7 @@ pub fn draw_sidebar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Re
 }
 
 fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
-    // Brand mark centered
+    let lang = app.lang();
     let top = ui.allocate(vec2(ui.available_width(), 34.0));
     let mark_pos = vec2(top.center().x - 16.0, top.min.y + 1.0);
     if let Some(image) = app.brand_image {
@@ -52,16 +53,16 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     ui.space(10.0);
 
     let items = [
-        (Tab::LiveGrid, Icon::Grid, "Live Grid"),
-        (Tab::Slots, Icon::User, "Slot & Akun"),
-        (Tab::Automation, Icon::Repeat, "Otomasi"),
-        (Tab::Performance, Icon::Sliders, "Performa"),
+        (Tab::LiveGrid, Icon::Grid, tr(lang, "Live Grid", "Live Grid")),
+        (Tab::Slots, Icon::User, tr(lang, "Slots & Accounts", "Slot & Akun")),
+        (Tab::Automation, Icon::Repeat, tr(lang, "Automation", "Otomasi")),
+        (Tab::Performance, Icon::Sliders, tr(lang, "Performance", "Performa")),
         (Tab::AdbScrcpy, Icon::Flash, "USB & ADB (scrcpy)"),
-        (Tab::Settings, Icon::Palette, "Tema & Update"),
+        (Tab::Settings, Icon::Gear, tr(lang, "Settings", "Pengaturan")),
     ];
     let w = ui.available_width();
     let list_origin = ui.next_pos();
-    let item_h = 42.0;
+    let item_h = 40.0;
     let stride = item_h + ui.spacing + 4.0;
     let active_idx = items.iter().position(|(t, _, _)| *t == app.tab).unwrap_or(0);
     let target_y = list_origin.y + active_idx as f32 * stride;
@@ -71,7 +72,7 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         let mut p = ui.painter();
         p.fill(pill_r, Corner::Radius(10.0), pal.raised);
         p.stroke(pill_r, Corner::Radius(10.0), 1.0, pal.border_strong);
-        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.0, pill_r.min.y + 10.0), vec2(3.0, item_h - 20.0));
+        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.0, pill_r.min.y + 9.0), vec2(3.0, item_h - 18.0));
         p.fill(accent_bar, Corner::Capsule, Color::hex(0x4ADE80));
     }
 
@@ -100,13 +101,11 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         ui.space(4.0);
     }
 
-    // Bottom real connection status dot
     let rem = (ui.available_height() - 20.0).max(8.0);
     ui.space(rem);
     let dot_box = ui.allocate(vec2(ui.available_width(), 16.0));
     let dot_color = match &app.phase {
-        ConnectionPhase::Connected { is_simulator: false, .. } => pal.success,
-        ConnectionPhase::Connected { is_simulator: true, .. } => pal.muted,
+        ConnectionPhase::Connected { .. } => pal.success,
         ConnectionPhase::Error { .. } => pal.danger,
         _ => pal.faint,
     };
@@ -114,6 +113,7 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 }
 
 fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+    let lang = app.lang();
     let w = ui.available_width();
 
     // Brand Row
@@ -124,7 +124,7 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         let ver_st = TextStyle::new(10.0).weight(Weight::Semibold);
         let ver_lay = ui.layout_text(concat!("v", env!("CARGO_PKG_VERSION")), &ver_st);
         let sub_st = TextStyle::new(9.5).weight(Weight::Semibold);
-        let sub_lay = ui.layout_text("DESKTOP · NATIVE RUST", &sub_st);
+        let sub_lay = ui.layout_text("DESKTOP CONTROLLER", &sub_st);
 
         let mut p = ui.painter();
         if let Some(image) = app.brand_image {
@@ -135,7 +135,7 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         p.fill(tag_r, Corner::Radius(6.0), pal.raised);
         p.stroke(tag_r, Corner::Radius(6.0), 1.0, pal.border);
         p.text_centered(tag_r, &ver_lay, pal.muted, 1.0);
-        p.text(brand_rect.min + vec2(43.0, 26.0), &sub_lay, pal.faint);
+        p.text(brand_rect.min + vec2(43.0, 25.0), &sub_lay, pal.faint);
     }
 
     ui.space(10.0);
@@ -151,8 +151,10 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     }
 
     let (dev_title, dev_status, dev_sub, dot_color) = match &app.phase {
-        ConnectionPhase::Connected { device_name, latency_ms, is_simulator: false } => {
-            let lat = latency_ms.map(|m| format!("Terhubung · {m} ms")).unwrap_or_else(|| "Terhubung".into());
+        ConnectionPhase::Connected { device_name, latency_ms } => {
+            let lat = latency_ms
+                .map(|m| format!("{} · {m} ms", tr(lang, "Connected", "Terhubung")))
+                .unwrap_or_else(|| tr(lang, "Connected", "Terhubung").into());
             let sub = app
                 .config
                 .active_device()
@@ -160,28 +162,28 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 .unwrap_or_else(|| "IdleDeck Android".into());
             (device_name.clone(), lat, sub, pal.success)
         }
-        ConnectionPhase::Connected { is_simulator: true, .. } => (
-            "Mode Simulator".into(),
-            "Offline · Lokal (0 ms)".into(),
-            "Pratinjau uji UI laptop".into(),
-            pal.muted,
-        ),
         ConnectionPhase::Connecting { attempt, .. } => (
-            app.config.active_device().map(|d| d.name.clone()).unwrap_or_else(|| "Menyambung...".into()),
-            format!("Menyambung (#{attempt})..."),
-            "Menunggu handshake PIN".into(),
+            app.config
+                .active_device()
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| tr(lang, "Connecting...", "Menyambung...").into()),
+            format!("{} (#{attempt})...", tr(lang, "Connecting", "Menyambung")),
+            tr(lang, "Waiting for PIN handshake", "Menunggu handshake PIN").into(),
             pal.muted,
         ),
         ConnectionPhase::Error { .. } => (
-            app.config.active_device().map(|d| d.name.clone()).unwrap_or_else(|| "Koneksi Gagal".into()),
-            "Terputus · Klik untuk ubah".into(),
-            "Cek Tailscale / PIN".into(),
+            app.config
+                .active_device()
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| tr(lang, "Connection Failed", "Koneksi Gagal").into()),
+            tr(lang, "Disconnected · Click to edit", "Terputus · Klik untuk ubah").into(),
+            tr(lang, "Check Tailscale / PIN", "Cek Tailscale / PIN").into(),
             pal.danger,
         ),
         ConnectionPhase::Disconnected => (
-            "Belum ada perangkat".into(),
-            "Tidak terhubung".into(),
-            "Tambah HP atau Simulator".into(),
+            tr(lang, "No Device", "Belum ada perangkat").into(),
+            tr(lang, "Not connected", "Tidak terhubung").into(),
+            tr(lang, "Click to add a phone", "Klik untuk tambah HP").into(),
             pal.faint,
         ),
     };
@@ -206,17 +208,17 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     ui.painter().fill(div, 0.0, pal.border);
     ui.space(10.0);
 
-    // 6 Real Navigation Items with smooth sliding spring active indicator
+    // 6 Navigation Items with smooth sliding spring active indicator
     let nav_items = [
-        (Tab::LiveGrid, Icon::Grid, "Live Grid"),
-        (Tab::Slots, Icon::User, "Slot & Akun"),
-        (Tab::Automation, Icon::Repeat, "Otomasi"),
-        (Tab::Performance, Icon::Sliders, "Performa"),
+        (Tab::LiveGrid, Icon::Grid, tr(lang, "Live Grid", "Live Grid")),
+        (Tab::Slots, Icon::User, tr(lang, "Slots & Accounts", "Slot & Akun")),
+        (Tab::Automation, Icon::Repeat, tr(lang, "Automation", "Otomasi")),
+        (Tab::Performance, Icon::Sliders, tr(lang, "Performance", "Performa")),
         (Tab::AdbScrcpy, Icon::Flash, "USB & ADB (scrcpy)"),
-        (Tab::Settings, Icon::Palette, "Tema & Update"),
+        (Tab::Settings, Icon::Gear, tr(lang, "Settings", "Pengaturan")),
     ];
     let nav_origin = ui.next_pos();
-    let item_h = 38.0;
+    let item_h = 36.0;
     let stride = item_h + ui.spacing + 3.0;
     let active_idx = nav_items.iter().position(|(t, _, _)| *t == app.tab).unwrap_or(0);
     let target_y = nav_origin.y + active_idx as f32 * stride;
@@ -226,7 +228,7 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         let mut p = ui.painter();
         p.fill(pill_r, Corner::Radius(10.0), pal.raised);
         p.stroke(pill_r, Corner::Radius(10.0), 1.0, pal.border_strong);
-        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.5, pill_r.min.y + 9.0), vec2(3.0, item_h - 18.0));
+        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.5, pill_r.min.y + 8.0), vec2(3.0, item_h - 16.0));
         p.fill(accent_bar, Corner::Capsule, Color::hex(0x4ADE80));
     }
 
@@ -256,7 +258,6 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     }
 
     ui.space(6.0);
-    // Quick Add Phone Button
     let add_r = ui.allocate_response(vec2(w, 34.0), Sense::Click);
     ui.focusable(add_r.id);
     if add_r.hovered {
@@ -266,7 +267,10 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         app.open_add_device_modal(None);
     }
     {
-        let lay = ui.layout_text("Tambah Perangkat HP", &TextStyle::new(11.5).weight(Weight::Semibold));
+        let lay = ui.layout_text(
+            tr(lang, "Add Phone Device", "Tambah Perangkat HP"),
+            &TextStyle::new(11.5).weight(Weight::Semibold),
+        );
         let mut p = ui.painter();
         let bg = if add_r.hovered { pal.raised } else { pal.card };
         p.fill(add_r.rect, Corner::Radius(9.0), bg);
@@ -275,15 +279,20 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         p.text(vec2(add_r.rect.min.x + 32.0, add_r.rect.center().y - lay.size.y * 0.5), &lay, pal.muted);
     }
 
-    // Optional compact update pill when a new GitHub Release is available
+    // Compact update pill when a new release is available
     let update_pill_lbl = match &app.update_status {
-        UpdateStatus::Available { latest, .. } => Some(format!("Update v{latest} tersedia")),
-        UpdateStatus::ReadyToInstall { latest, .. } => Some(format!("Pasang v{latest} & Restart")),
+        UpdateStatus::Available { latest, .. } => Some(format!(
+            "{} v{latest}",
+            tr(lang, "Update available:", "Update tersedia:")
+        )),
+        UpdateStatus::ReadyToInstall { latest, .. } => Some(format!(
+            "{} v{latest}",
+            tr(lang, "Install & Restart", "Pasang & Restart")
+        )),
         _ => None,
     };
     let upd_h = if update_pill_lbl.is_some() { 38.0 } else { 0.0 };
 
-    // Push Telemetry Card cleanly to bottom
     let tel_h = 128.0;
     let spacer = (ui.available_height() - tel_h - upd_h - 8.0).max(12.0);
     ui.space(spacer);
@@ -296,6 +305,7 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         }
         if ur.clicked {
             app.tab = Tab::Settings;
+            app.settings_tab = SettingsTab::Updates;
             app.close_full_view();
         }
         let lay = ui.layout_text(&lbl, &TextStyle::new(11.5).weight(Weight::Semibold));
@@ -333,18 +343,18 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         "—".into()
     };
     let adb_str = if app.adb_devices.is_empty() {
-        "Tidak ada".into()
+        tr(lang, "None", "Tidak ada").into()
     } else {
-        format!("{} aktif", app.adb_devices.len())
+        format!("{} {}", app.adb_devices.len(), tr(lang, "ready", "aktif"))
     };
 
     {
-        let hdr = ui.layout_text("TELEMETRI HP", &TextStyle::new(9.5).weight(Weight::Bold));
-        let k1 = ui.layout_text("RAM Roblox", &TextStyle::new(11.0));
+        let hdr = ui.layout_text(tr(lang, "DEVICE TELEMETRY", "TELEMETRI HP"), &TextStyle::new(9.5).weight(Weight::Bold));
+        let k1 = ui.layout_text("RAM", &TextStyle::new(11.0));
         let v1 = ui.layout_text(&ram_str, &TextStyle::new(11.0).weight(Weight::Semibold));
         let k2 = ui.layout_text("CPU / Bat", &TextStyle::new(11.0));
         let v2 = ui.layout_text(&temp_str, &TextStyle::new(11.0).weight(Weight::Semibold));
-        let k3 = ui.layout_text("Batas FPS", &TextStyle::new(11.0));
+        let k3 = ui.layout_text(tr(lang, "FPS Cap", "Batas FPS"), &TextStyle::new(11.0));
         let v3 = ui.layout_text(&fps_str, &TextStyle::new(11.0).weight(Weight::Semibold));
         let k4 = ui.layout_text("USB / ADB", &TextStyle::new(11.0));
         let v4 = ui.layout_text(&adb_str, &TextStyle::new(11.0).weight(Weight::Semibold));

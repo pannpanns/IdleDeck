@@ -1,13 +1,16 @@
-//! Live Grid primary cockpit + honest Empty/Onboarding, Loading, and Error states.
+//! Live Grid primary cockpit + clean Onboarding, Connecting, and Error states.
 
 use idledeck_core::client::{ConnectionPhase, ControllerAction};
 use idledeck_proto::{ClientMessage, SlotSnapshot, TouchAction, clamp_uv};
 use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
 
+use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
-use crate::widgets::{BtnVariant, deck_button, grid_columns, hold_stop_button, label_styled, label_wrapped, paint_dot};
+use crate::widgets::{
+    BtnVariant, deck_button, grid_columns, hold_stop_button, label_styled, label_wrapped, paint_dot,
+};
 
 pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     match app.phase.clone() {
@@ -23,12 +26,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             draw_error(app, ui, pal, &target, &reason);
             return;
         }
-        ConnectionPhase::Connected { is_simulator, .. } => {
-            if is_simulator {
-                draw_simulator_banner(app, ui, pal);
-                ui.space(10.0);
-            }
-        }
+        ConnectionPhase::Connected { .. } => {}
     }
 
     draw_toolbar(app, ui, pal);
@@ -37,6 +35,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 }
 
 fn draw_onboarding(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+    let lang = app.lang();
     let w = ui.available_width();
     let card_w = w.min(680.0);
     let pad_x = ((w - card_w) * 0.5).max(0.0);
@@ -48,11 +47,21 @@ fn draw_onboarding(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
     let id = ui.make_id("onboarding_card");
     ui.in_rect(id, card.shrink(28.0), |ui| {
-        label_styled(ui, "Hubungkan HP IdleDeck Android", 20.0, Weight::Bold, pal.text);
+        label_styled(
+            ui,
+            tr(lang, "Connect Your Android Device", "Hubungkan Perangkat Android Anda"),
+            20.0,
+            Weight::Bold,
+            pal.text,
+        );
         ui.space(6.0);
         label_wrapped(
             ui,
-            "Belum ada perangkat HP yang tersimpan. Ikuti 3 langkah di bawah untuk mengontrol 5 slot Roblox langsung dari laptop tanpa scrcpy.",
+            tr(
+                lang,
+                "No saved devices yet. Follow the 3 steps below to monitor and control all slots directly from your desktop.",
+                "Belum ada perangkat tersimpan. Ikuti 3 langkah di bawah untuk memantau dan mengontrol seluruh slot langsung dari laptop.",
+            ),
             12.5,
             Weight::Regular,
             pal.muted,
@@ -60,9 +69,33 @@ fn draw_onboarding(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         ui.space(16.0);
 
         let steps = [
-            ("1", "Aktifkan Remote Server di IdleDeck HP", "Buka tab Performa pada IdleDeck Android, aktifkan Remote Server, lalu catat Alamat IP & PIN 6 digit."),
-            ("2", "Pastikan Satu Wi-Fi atau Nyalakan Tailscale", "Untuk kontrol beda jaringan / dari luar rumah, pasang Tailscale gratis di HP dan laptop ini."),
-            ("3", "Tambahkan Perangkat di Laptop", "Masukkan IP (mis. 100.64.0.12), port 8765, dan PIN untuk menyambungkan Live Grid."),
+            (
+                "1",
+                tr(lang, "Enable Remote Server on IdleDeck Android", "Aktifkan Remote Server di IdleDeck Android"),
+                tr(
+                    lang,
+                    "Open IdleDeck on your phone, turn on Remote Server, and note the IP address & 6-digit PIN.",
+                    "Buka IdleDeck di HP Anda, aktifkan Remote Server, lalu catat alamat IP & PIN 6 digit.",
+                ),
+            ),
+            (
+                "2",
+                tr(lang, "Use Same Wi-Fi or Tailscale", "Gunakan Satu Wi-Fi atau Tailscale"),
+                tr(
+                    lang,
+                    "For remote access outside your local network, connect both your phone and laptop to Tailscale.",
+                    "Untuk kontrol jarak jauh lintas jaringan, nyalakan Tailscale di HP dan laptop ini.",
+                ),
+            ),
+            (
+                "3",
+                tr(lang, "Add Your Phone to IdleDeck Desktop", "Tambahkan Perangkat di IdleDeck Desktop"),
+                tr(
+                    lang,
+                    "Enter the IP address (e.g. 100.64.0.10), port 8765, and PIN to open the Live Grid.",
+                    "Masukkan alamat IP (mis. 100.64.0.10), port 8765, dan PIN untuk membuka Live Grid.",
+                ),
+            ),
         ];
         let rw = ui.available_width();
         for (num, title, desc) in steps {
@@ -83,20 +116,24 @@ fn draw_onboarding(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         }
 
         ui.space(12.0);
-        let bw = ((rw - 12.0) * 0.5).max(120.0);
-        ui.horizontal(|ui| {
-            if deck_button(ui, pal, "Tambah Perangkat HP", BtnVariant::Primary, Some(bw), 42.0, Some(Icon::Plus)).clicked {
-                app.open_add_device_modal(None);
-            }
-            ui.space(4.0);
-            if deck_button(ui, pal, "Buka Mode Simulator (Offline)", BtnVariant::Secondary, Some(bw), 42.0, None).clicked {
-                app.send_action(ControllerAction::EnableSimulator);
-            }
-        });
+        if deck_button(
+            ui,
+            pal,
+            tr(lang, "Add Phone Device", "Tambah Perangkat HP"),
+            BtnVariant::Primary,
+            Some(220.0),
+            42.0,
+            Some(Icon::Plus),
+        )
+        .clicked
+        {
+            app.open_add_device_modal(None);
+        }
     });
 }
 
 fn draw_connecting(app: &mut DeskApp, ui: &mut Ui, pal: Palette, target: &str, attempt: u32) {
+    let lang = app.lang();
     let w = ui.available_width();
     let card_w = w.min(540.0);
     let pad_x = ((w - card_w) * 0.5).max(0.0);
@@ -108,30 +145,32 @@ fn draw_connecting(app: &mut DeskApp, ui: &mut Ui, pal: Palette, target: &str, a
 
     let id = ui.make_id("connecting_card");
     ui.in_rect(id, card.shrink(24.0), |ui| {
-        label_styled(ui, "STATE · MENYAMBUNG", 10.0, Weight::Bold, pal.muted);
+        label_styled(ui, tr(lang, "CONNECTING", "MENYAMBUNG"), 10.0, Weight::Bold, pal.muted);
         ui.space(6.0);
-        label_styled(ui, "Menyambung ke IdleDeck HP", 18.0, Weight::Bold, pal.text);
-        ui.space(6.0);
-        label_wrapped(
+        label_styled(
             ui,
-            &format!("Target: {target}\nPercobaan #{attempt} · memverifikasi koneksi WebSocket & PIN akses..."),
-            12.5,
-            Weight::Regular,
-            pal.muted,
+            tr(lang, "Connecting to IdleDeck Android", "Menyambung ke IdleDeck Android"),
+            18.0,
+            Weight::Bold,
+            pal.text,
         );
+        ui.space(6.0);
+        let detail = format!(
+            "Target: {target}\n{} #{attempt} · {}",
+            tr(lang, "Attempt", "Percobaan"),
+            tr(lang, "verifying WebSocket & PIN handshake...", "memverifikasi koneksi WebSocket & PIN...")
+        );
+        label_wrapped(ui, &detail, 12.5, Weight::Regular, pal.muted);
         ui.space(18.0);
-        ui.horizontal(|ui| {
-            if deck_button(ui, pal, "Batalkan", BtnVariant::Secondary, Some(120.0), 38.0, None).clicked {
-                app.send_action(ControllerAction::Disconnect);
-            }
-            if deck_button(ui, pal, "Buka Mode Simulator", BtnVariant::Ghost, Some(172.0), 38.0, None).clicked {
-                app.send_action(ControllerAction::EnableSimulator);
-            }
-        });
+        if deck_button(ui, pal, tr(lang, "Cancel", "Batalkan"), BtnVariant::Secondary, Some(120.0), 38.0, None).clicked
+        {
+            app.send_action(ControllerAction::Disconnect);
+        }
     });
 }
 
 fn draw_error(app: &mut DeskApp, ui: &mut Ui, pal: Palette, target: &str, reason: &str) {
+    let lang = app.lang();
     let w = ui.available_width();
     let card_w = w.min(580.0);
     let pad_x = ((w - card_w) * 0.5).max(0.0);
@@ -143,70 +182,75 @@ fn draw_error(app: &mut DeskApp, ui: &mut Ui, pal: Palette, target: &str, reason
 
     let id = ui.make_id("error_card");
     ui.in_rect(id, card.shrink(24.0), |ui| {
-        label_styled(ui, "STATE · KONEKSI GAGAL", 10.0, Weight::Bold, pal.danger);
+        label_styled(ui, tr(lang, "CONNECTION FAILED", "KONEKSI GAGAL"), 10.0, Weight::Bold, pal.danger);
         ui.space(6.0);
-        label_styled(ui, "Gagal Terhubung ke HP", 18.0, Weight::Bold, pal.text);
+        label_styled(
+            ui,
+            tr(lang, "Could Not Connect to Phone", "Gagal Terhubung ke HP"),
+            18.0,
+            Weight::Bold,
+            pal.text,
+        );
         ui.space(6.0);
-        label_wrapped(ui, &format!("Alamat: {target}\nPenyebab: {reason}"), 12.5, Weight::Regular, pal.muted);
+        label_wrapped(
+            ui,
+            &format!(
+                "{}: {target}\n{}: {reason}",
+                tr(lang, "Address", "Alamat"),
+                tr(lang, "Reason", "Penyebab")
+            ),
+            12.5,
+            Weight::Regular,
+            pal.muted,
+        );
         ui.space(12.0);
         label_wrapped(
             ui,
-            "• Pastikan Tailscale aktif di HP & laptop (atau di Wi-Fi lokal yang sama)\n• Pastikan Remote Server menyala di tab Performa IdleDeck HP\n• Periksa PIN 6 digit sudah cocok",
+            tr(
+                lang,
+                "• Make sure Tailscale is active on both devices (or on the same Wi-Fi)\n• Verify Remote Server is enabled on IdleDeck Android\n• Confirm your 6-digit PIN matches",
+                "• Pastikan Tailscale aktif di HP & laptop (atau di Wi-Fi lokal yang sama)\n• Pastikan Remote Server menyala di IdleDeck Android\n• Periksa PIN 6 digit sudah cocok",
+            ),
             11.5,
             Weight::Regular,
             pal.secondary,
         );
         ui.space(16.0);
         ui.horizontal(|ui| {
-            if deck_button(ui, pal, "Coba Sambung Ulang", BtnVariant::Primary, Some(166.0), 38.0, None).clicked
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Retry Connection", "Coba Sambung Ulang"),
+                BtnVariant::Primary,
+                Some(166.0),
+                38.0,
+                None,
+            )
+            .clicked
                 && let Some(dev) = app.config.active_device().cloned()
             {
                 app.send_action(ControllerAction::ConnectDevice(dev));
             }
-            if deck_button(ui, pal, "Edit IP / PIN", BtnVariant::Secondary, Some(118.0), 38.0, None).clicked {
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Edit IP / PIN", "Edit IP / PIN"),
+                BtnVariant::Secondary,
+                Some(124.0),
+                38.0,
+                None,
+            )
+            .clicked
+            {
                 let existing = app.config.active_device().cloned();
                 app.open_add_device_modal(existing.as_ref());
-            }
-            if deck_button(ui, pal, "Mode Simulator", BtnVariant::Ghost, Some(130.0), 38.0, None).clicked {
-                app.send_action(ControllerAction::EnableSimulator);
-            }
-        });
-    });
-}
-
-fn draw_simulator_banner(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
-    let w = ui.available_width();
-    let r = ui.allocate(vec2(w, 42.0));
-    ui.painter().fill(r, Corner::Radius(11.0), pal.raised);
-    ui.painter().stroke(r, Corner::Radius(11.0), 1.0, pal.border_strong);
-
-    let id = ui.make_id("sim_banner");
-    ui.in_rect(id, r.shrink2(vec2(12.0, 5.0)), |ui| {
-        ui.horizontal(|ui| {
-            let badge = ui.allocate(vec2(84.0, 22.0));
-            ui.painter().fill(badge, Corner::Radius(6.0), pal.card);
-            ui.painter().stroke(badge, Corner::Radius(6.0), 1.0, pal.border_strong);
-            let bl = ui.layout_text("SIMULATOR", &TextStyle::new(10.0).weight(Weight::Bold));
-            ui.painter().text_centered(badge, &bl, pal.text, 1.0);
-
-            ui.space(4.0);
-            label_styled(
-                ui,
-                "Pratinjau simulasi lokal (uji UI sebelum disambungkan ke IdleDeck HP).",
-                12.0,
-                Weight::Regular,
-                pal.secondary,
-            );
-            let gap = (ui.available_width() - 144.0).max(8.0);
-            ui.space(gap);
-            if deck_button(ui, pal, "Hubungkan HP Asli", BtnVariant::Primary, Some(138.0), 30.0, None).clicked {
-                app.open_add_device_modal(None);
             }
         });
     });
 }
 
 fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+    let lang = app.lang();
     let total = app.engine.slots.len();
     let active = app.engine.active_count();
     let w = ui.available_width();
@@ -217,25 +261,20 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         ui.horizontal(|ui| {
             label_styled(ui, "Live Grid", 20.0, Weight::Bold, pal.text);
             ui.space(4.0);
-            let summary = if app.is_simulator() {
-                format!("·  {active} / {total} simulasi")
-            } else {
-                format!("·  {active} / {total} aktif")
-            };
+            let summary = format!("·  {active} / {total} {}", tr(lang, "active", "aktif"));
             label_styled(ui, &summary, 13.0, Weight::Medium, pal.muted);
 
-            let right_w = 108.0 + 84.0 + 110.0 + 120.0 + 82.0 + 82.0 + 84.0 + 6.0 * 8.0;
+            let right_w = 108.0 + 86.0 + 110.0 + 124.0 + 84.0 + 82.0 + 84.0 + 6.0 * 8.0;
             let spacer = (ui.available_width() - right_w).max(12.0);
             ui.space(spacer);
 
-            // Exact user-approved toolbar order: Stop Semua (left of Pulih) | Pulih | Reconnect | Kontrol Grid | Perbesar | Join All | Fit All
             if hold_stop_button(ui, pal, &mut app.hold_stop, 108.0, 36.0) {
                 app.send_cmd(ClientMessage::StopAll);
             }
 
             let pulih_var = if app.engine.guard_active { BtnVariant::Success } else { BtnVariant::Secondary };
             let pulih_ic = if app.engine.guard_active { Some(Icon::Check) } else { None };
-            if deck_button(ui, pal, "Pulih", pulih_var, Some(84.0), 36.0, pulih_ic).clicked {
+            if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(86.0), 36.0, pulih_ic).clicked {
                 app.open_guard_modal();
             }
 
@@ -248,21 +287,35 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
             let ctl_var = if app.config.direct_grid_control { BtnVariant::Success } else { BtnVariant::Secondary };
             let ctl_ic = if app.config.direct_grid_control { Some(Icon::Check) } else { None };
-            if deck_button(ui, pal, "Kontrol Grid", ctl_var, Some(120.0), 36.0, ctl_ic).clicked {
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Grid Control", "Kontrol Grid"),
+                ctl_var,
+                Some(124.0),
+                36.0,
+                ctl_ic,
+            )
+            .clicked
+            {
                 app.config.direct_grid_control = !app.config.direct_grid_control;
                 app.save_config(ui.ctx);
                 ui.ctx.toast(
                     Some(Icon::Check),
                     if app.config.direct_grid_control {
-                        "Kontrol langsung Live Grid aktif (klik & geser tiap layar seperti scrcpy)"
+                        tr(lang, "Direct Live Grid touch control enabled", "Kontrol sentuh langsung Live Grid aktif")
                     } else {
-                        "Kontrol langsung Live Grid dimatikan (klik layar untuk Full View)"
+                        tr(lang, "Direct Live Grid control paused (click tile for Full View)", "Kontrol langsung Live Grid dimatikan")
                     },
                 );
             }
 
-            let zoom_lbl = if app.config.large_tiles { "Ringkas" } else { "Perbesar" };
-            if deck_button(ui, pal, zoom_lbl, BtnVariant::Secondary, Some(82.0), 36.0, None).clicked {
+            let zoom_lbl = if app.config.large_tiles {
+                tr(lang, "Compact", "Ringkas")
+            } else {
+                tr(lang, "Expand", "Perbesar")
+            };
+            if deck_button(ui, pal, zoom_lbl, BtnVariant::Secondary, Some(84.0), 36.0, None).clicked {
                 app.config.large_tiles = !app.config.large_tiles;
                 app.save_config(ui.ctx);
             }
@@ -271,7 +324,11 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 app.send_cmd(ClientMessage::JoinAll);
             }
 
-            let fit_lbl = if app.engine.batch_fitting { "Batal" } else { "Fit All" };
+            let fit_lbl = if app.engine.batch_fitting {
+                tr(lang, "Cancel", "Batal")
+            } else {
+                "Fit All"
+            };
             if deck_button(ui, pal, fit_lbl, BtnVariant::Primary, Some(84.0), 36.0, None).clicked {
                 if app.engine.batch_fitting {
                     app.send_cmd(ClientMessage::CancelFitAll);
@@ -284,13 +341,17 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 }
 
 fn draw_tiles(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+    let lang = app.lang();
     let slots = app.engine.slots.clone();
     if slots.is_empty() {
         let w = ui.available_width();
         let box_r = ui.allocate(vec2(w, 160.0));
         ui.painter().fill(box_r, Corner::Radius(14.0), pal.card);
         ui.painter().stroke(box_r, Corner::Radius(14.0), 1.0, pal.border);
-        let msg = ui.layout_text("Menunggu daftar slot dari IdleDeck HP...", &TextStyle::new(13.0));
+        let msg = ui.layout_text(
+            tr(lang, "Waiting for slot list from IdleDeck Android...", "Menunggu daftar slot dari IdleDeck Android..."),
+            &TextStyle::new(13.0),
+        );
         ui.painter().text_centered(box_r, &msg, pal.muted, 1.0);
         return;
     }
@@ -302,41 +363,46 @@ fn draw_tiles(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     let stage_h = (tile_w - 16.0) * 9.0 / 16.0;
     let tile_h = stage_h + 68.0;
 
-    let mut row_idx = 0usize;
     let mut i = 0usize;
     while i < slots.len() {
         let count_in_row = (slots.len() - i).min(cols);
         let row_r = ui.allocate(vec2(avail_w, tile_h));
-        // Center bottom row of 2 tiles neatly under 3-column grid (matching IdleDeck Android & FigCraft spec!)
         let used_w = count_in_row as f32 * tile_w + (count_in_row.saturating_sub(1)) as f32 * gap;
         let start_x = row_r.min.x + if count_in_row < cols { (avail_w - used_w) * 0.5 } else { 0.0 };
 
         for c in 0..count_in_row {
             let slot = &slots[i + c];
-            let tr = Rect::from_min_size(
+            let tr_rect = Rect::from_min_size(
                 vec2(start_x + c as f32 * (tile_w + gap), row_r.min.y),
                 vec2(tile_w, tile_h),
             );
-            draw_single_tile(app, ui, pal, tr, slot);
+            draw_single_tile(app, ui, pal, tr_rect, slot);
         }
         i += count_in_row;
-        row_idx += 1;
         if i < slots.len() {
             ui.space(gap);
         }
-        let _ = row_idx;
     }
 
     ui.space(10.0);
     let hint_line = if app.config.direct_grid_control {
-        "Kontrol Grid aktif: klik & geser langsung di tiap layar seperti scrcpy  ·  Klik kanan = Back  ·  Scroll = Zoom  ·  Klik 2× / Full view untuk layar penuh."
+        tr(
+            lang,
+            "Grid Control active: click & drag directly on any tile  ·  Right-click = Back  ·  Scroll = Zoom  ·  Double-click for Full View.",
+            "Kontrol Grid aktif: klik & geser langsung di tiap layar  ·  Klik kanan = Back  ·  Scroll = Zoom  ·  Klik 2× untuk Full View.",
+        )
     } else {
-        "Ketuk layar untuk Full View  ·  Ketuk nama slot untuk rename  ·  Tahan Stop Semua 1,2 detik untuk hentikan semua sesi."
+        tr(
+            lang,
+            "Click any screen for Full View  ·  Click slot name to rename  ·  Hold Stop All 1.2s to end all sessions.",
+            "Ketuk layar untuk Full View  ·  Ketuk nama slot untuk rename  ·  Tahan Stop Semua 1,2 detik untuk hentikan semua sesi.",
+        )
     };
     label_styled(ui, hint_line, 11.5, Weight::Regular, pal.faint);
 }
 
 fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, slot: &SlotSnapshot) {
+    let lang = app.lang();
     let tile_hovered = ui.ctx.input.pointer.is_some_and(|pt| card_r.contains(pt));
     let hov = ui.ctx.animate_bool(ui.make_id(("tile_hov", slot.slot_id)), tile_hovered, Tuning::new(0.18, 1.0));
     let card_border = pal.border.lerp(pal.border_strong, hov);
@@ -344,7 +410,6 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
     ui.painter().fill(card_r, Corner::Radius(14.0), card_fill);
     ui.painter().stroke(card_r, Corner::Radius(14.0), 1.0 + hov * 0.35, card_border);
 
-    // 16:9 Stage area (supports direct scrcpy-like touch/drag/scroll when Kontrol Grid is active!)
     let stage_r = Rect::from_min_size(
         card_r.min + vec2(8.0, 8.0),
         vec2(card_r.width() - 16.0, card_r.height() - 68.0),
@@ -426,11 +491,11 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
             p.image(stage_r, Corner::Radius(10.0), tex.image_id, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
         } else {
             let hint = if slot.fitting {
-                "Membuka..."
+                tr(lang, "Launching...", "Membuka...")
             } else if slot.on_vd {
-                "Menghubungkan stream..."
+                tr(lang, "Connecting stream...", "Menghubungkan stream...")
             } else {
-                "+  Fit clone"
+                "+  Fit slot"
             };
             let hl = ui.layout_text(hint, &TextStyle::new(12.5).weight(Weight::Medium));
             ui.painter().text_centered(stage_r, &hl, pal.faint, 1.0);
@@ -438,9 +503,8 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
         ui.painter().stroke(stage_r, Corner::Radius(10.0), 1.0, pal.border);
     }
 
-    // Bottom info & action row
     let foot_y = stage_r.max.y + 8.0;
-    let btn_group_w = 148.0;
+    let btn_group_w = 152.0;
     let title_w = (card_r.width() - btn_group_w - 22.0).max(80.0);
     let title_r = Rect::from_min_size(vec2(card_r.min.x + 10.0, foot_y), vec2(title_w, 42.0));
     let title_id = ui.make_id(("tile_rename", slot.slot_id));
@@ -457,7 +521,7 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
     } else if !slot.status_text.is_empty() {
         slot.status_text.clone()
     } else {
-        "Belum dibuka".into()
+        tr(lang, "Stopped", "Belum dibuka").into()
     };
 
     {
@@ -477,7 +541,6 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
         p.text(title_r.min + vec2(17.0, 23.0), &sl, if slot.live { pal.muted } else { pal.faint });
     }
 
-    // Buttons: Opsi / Fit clone + Full view
     let btns_r = Rect::from_min_size(vec2(card_r.max.x - btn_group_w - 8.0, foot_y + 4.0), vec2(btn_group_w, 34.0));
     let btns_id = ui.make_id(("tile_btns", slot.slot_id));
     ui.in_rect(btns_id, btns_r, |ui| {
@@ -485,11 +548,11 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
             let fit_lbl = if slot.fitting {
                 "..."
             } else if slot.on_vd && !slot.container_only {
-                "Opsi"
+                tr(lang, "Options", "Opsi")
             } else {
-                "Fit clone"
+                "Fit"
             };
-            if deck_button(ui, pal, fit_lbl, BtnVariant::Secondary, Some(64.0), 32.0, None).clicked {
+            if deck_button(ui, pal, fit_lbl, BtnVariant::Secondary, Some(66.0), 32.0, None).clicked {
                 if slot.on_vd && !slot.container_only {
                     app.open_session_modal(slot);
                 } else {
@@ -498,7 +561,7 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
             }
             let fv_var = if slot.on_vd { BtnVariant::Primary } else { BtnVariant::Ghost };
             ui.add_enabled(slot.on_vd, |ui| {
-                if deck_button(ui, pal, "Full view", fv_var, Some(74.0), 32.0, None).clicked {
+                if deck_button(ui, pal, "Full view", fv_var, Some(76.0), 32.0, None).clicked {
                     app.open_full_view(slot.slot_id);
                 }
             });

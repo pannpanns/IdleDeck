@@ -1,7 +1,6 @@
-//! Core runtime, config persistence, WebSocket controller, Simulator, and ADB/scrcpy engine.
+//! Core runtime, config persistence, WebSocket controller, ADB/scrcpy engine, and Auto-Updater.
 
 pub mod adb;
 pub mod client;
 pub mod config;
-pub mod simulator;
 pub mod updater;

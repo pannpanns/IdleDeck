@@ -523,13 +523,13 @@ mod tests {
     #[test]
     fn parses_usb_and_wireless_adb_devices() {
         let sample = "List of devices attached\n\
-8a4f21c0               device product:surya_global model:M2007J20CG device:surya transport_id:4\n\
-192.168.0.85:5555      device product:surya_global model:M2007J20CG transport_id:7\n";
+8a4f21c0               device product:panther model:Pixel_8 device:panther transport_id:4\n\
+192.168.1.50:5555      device product:panther model:Pixel_8 transport_id:7\n";
         let list = parse_adb_devices(sample);
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].serial, "8a4f21c0");
         assert!(!list[0].is_wireless);
-        assert_eq!(list[0].model, "M2007J20CG");
+        assert_eq!(list[0].model, "Pixel 8");
         assert!(list[1].is_wireless);
     }
 

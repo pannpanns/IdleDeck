@@ -307,28 +307,28 @@ mod tests {
 
     #[test]
     fn alias_formatting_matches_android_rules() {
-        assert_eq!(format_slot_alias("Cloner", "Pann", true), "Cloner (Pann)");
-        assert_eq!(format_slot_alias("Cloner", "Cloner (Pann)", true), "Cloner (Pann)");
-        assert_eq!(format_slot_alias("Utama", "theking321145", true), "Utama (theking321145)");
+        assert_eq!(format_slot_alias("Cloner", "AccountOne", true), "Cloner (AccountOne)");
+        assert_eq!(format_slot_alias("Cloner", "Cloner (AccountOne)", true), "Cloner (AccountOne)");
+        assert_eq!(format_slot_alias("Main", "PlayerOne", true), "Main (PlayerOne)");
         assert_eq!(
-            format_slot_alias("Multiverse (Utama)", "Kenzi", true),
-            "Multiverse Utama (Kenzi)"
+            format_slot_alias("Clone (Main)", "AccountTwo", true),
+            "Clone Main (AccountTwo)"
         );
         assert_eq!(
-            format_slot_alias("Multiverse (XSpace)", "Pann2", true),
-            "Multiverse XSpace (Pann2)"
+            format_slot_alias("Clone (Alt)", "AccountThree", true),
+            "Clone Alt (AccountThree)"
         );
-        assert_eq!(format_slot_alias("Cloner", "Akun3", false), "Akun3");
+        assert_eq!(format_slot_alias("Cloner", "CustomOnly", false), "CustomOnly");
         assert_eq!(format_slot_alias("Cloner", "   ", true), "");
     }
 
     #[test]
     fn extract_round_trip() {
-        assert!(is_prefixed_alias("Cloner", "Cloner (Pann)"));
-        assert_eq!(extract_account_input("Cloner", "Cloner (Pann)"), "Pann");
+        assert!(is_prefixed_alias("Cloner", "Cloner (AccountOne)"));
+        assert_eq!(extract_account_input("Cloner", "Cloner (AccountOne)"), "AccountOne");
         assert_eq!(
-            extract_account_input("Multiverse (Utama)", "Multiverse Utama (Kenzi)"),
-            "Kenzi"
+            extract_account_input("Clone (Main)", "Clone Main (AccountTwo)"),
+            "AccountTwo"
         );
         assert!(!is_prefixed_alias("Cloner", "CustomOnly"));
         assert_eq!(extract_account_input("Cloner", "CustomOnly"), "CustomOnly");

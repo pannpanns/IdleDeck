@@ -1,70 +1,86 @@
-//! Dedicated Tema & Pembaruan view: 5-Theme Gallery, Glass/Motion preferences, Auto-Updater & Bundled Tools info.
+//! Organized Settings view with clickable sub-navigation bar: Theme | Updates | General (Language & Tools).
 
-use idledeck_core::config::{AppConfig, ThemeId, bundled_scrcpy_dir};
+use idledeck_core::config::{AppConfig, Language, ThemeId, bundled_scrcpy_dir};
 use idledeck_core::updater::{UpdateRequest, UpdateStatus};
 use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
 
-use crate::state::DeskApp;
+use crate::i18n::tr;
+use crate::state::{DeskApp, SettingsTab};
 use crate::theme::Palette;
 use crate::widgets::{
     BtnVariant, animate_seeded, deck_button, label_styled, label_wrapped, matte_card, paint_dot,
-    two_columns_top,
+    segmented_row,
 };
 
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
-    let total_w = ui.available_width().max(380.0);
+    let lang = app.lang();
+    let content_w = ui.available_width().clamp(380.0, 880.0);
 
-    label_styled(ui, "Tema & Pembaruan", 20.0, Weight::Bold, pal.text);
+    label_styled(ui, tr(lang, "Settings", "Pengaturan"), 20.0, Weight::Bold, pal.text);
     label_styled(
         ui,
-        "Personalisasi 5 varian tema IdleDeck, preferensi animasi & glass, serta pembaruan otomatis aplikasi",
+        tr(
+            lang,
+            "Customize appearance, manage app updates, and switch language",
+            "Atur tampilan tema, kelola pembaruan aplikasi, dan pilih bahasa",
+        ),
         12.5,
         Weight::Regular,
         pal.muted,
     );
     ui.space(12.0);
 
-    if total_w >= 860.0 {
-        two_columns_top(
-            ui,
-            app,
-            total_w,
-            0.58,
-            16.0,
-            |ui, app, lw| draw_theme_card(ui, app, pal, lw),
-            |ui, app, rw| {
-                draw_update_card(ui, app, pal, rw);
-                ui.space(12.0);
-                draw_app_info_card(ui, app, pal, rw);
-            },
-        );
-    } else {
-        draw_theme_card(ui, app, pal, total_w);
-        ui.space(14.0);
-        draw_update_card(ui, app, pal, total_w);
-        ui.space(14.0);
-        draw_app_info_card(ui, app, pal, total_w);
+    // Clean clickable Settings sub-navigation bar
+    let tab_idx = match app.settings_tab {
+        SettingsTab::Theme => 0,
+        SettingsTab::Updates => 1,
+        SettingsTab::General => 2,
+    };
+    let tabs = [
+        tr(lang, "Theme", "Tema"),
+        tr(lang, "Updates", "Pembaruan"),
+        tr(lang, "General", "Umum"),
+    ];
+    if let Some(i) = segmented_row(ui, pal, &tabs, tab_idx, content_w.min(420.0), 38.0) {
+        app.settings_tab = match i {
+            1 => SettingsTab::Updates,
+            2 => SettingsTab::General,
+            _ => SettingsTab::Theme,
+        };
+    }
+
+    ui.space(14.0);
+
+    match app.settings_tab {
+        SettingsTab::Theme => draw_theme_section(ui, app, pal, content_w),
+        SettingsTab::Updates => draw_updates_section(ui, app, pal, content_w),
+        SettingsTab::General => draw_general_section(ui, app, pal, content_w),
     }
 }
 
-fn draw_theme_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
+fn draw_theme_section(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
+    let lang = app.lang();
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
-        label_styled(ui, "Tema IdleDeck (5 Varian)", 15.0, Weight::Bold, pal.text);
+        label_styled(ui, tr(lang, "Theme Gallery", "Galeri Tema"), 15.0, Weight::Bold, pal.text);
         label_wrapped(
             ui,
-            "Pilih tampilan utama laptop. Seluruh palet sudah terkalibrasi kontras WCAG AA.",
+            tr(
+                lang,
+                "Choose a color palette for IdleDeck Desktop. All 5 themes are calibrated for crisp readability.",
+                "Pilih palet warna utama untuk IdleDeck Desktop. Seluruh 5 tema terkalibrasi kontras tinggi.",
+            ),
             12.0,
             Weight::Regular,
             pal.muted,
         );
         ui.space(10.0);
 
-        let cols = if iw >= 480.0 { 3 } else { 2 };
+        let cols = if iw >= 520.0 { 3 } else { 2 };
         let gap = 10.0;
-        let tile_w = ((iw - gap * (cols as f32 - 1.0)) / cols as f32).floor().max(130.0);
-        let tile_h = 94.0;
+        let tile_w = ((iw - gap * (cols as f32 - 1.0)) / cols as f32).floor().max(140.0);
+        let tile_h = 96.0;
 
         for chunk in ThemeId::ALL.chunks(cols) {
             ui.horizontal(|ui| {
@@ -133,7 +149,7 @@ fn draw_theme_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
                     );
                     if active {
                         let tag_st = TextStyle::new(10.0).weight(Weight::Bold);
-                        let tag_l = ui.layout_text("Aktif", &tag_st);
+                        let tag_l = ui.layout_text(tr(lang, "Active", "Aktif"), &tag_st);
                         let pill = Rect::from_min_size(
                             vec2(inner.max.x - tag_l.size.x - 10.0, inner.max.y - 17.0),
                             vec2(tag_l.size.x + 10.0, 17.0),
@@ -151,7 +167,7 @@ fn draw_theme_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         if ui
             .add(
                 Toggle::new(&mut app.config.glass_accent)
-                    .label("Aksen Glass pada Sidebar & Modal")
+                    .label(tr(lang, "Glass accent on sidebar & modals", "Aksen glass pada sidebar & modal"))
                     .tint(pal.success),
             )
             .changed
@@ -161,7 +177,7 @@ fn draw_theme_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         if ui
             .add(
                 Toggle::new(&mut app.config.sync_theme_to_phone)
-                    .label("Sinkronkan Tema ke IdleDeck Android")
+                    .label(tr(lang, "Sync theme to IdleDeck Android", "Sinkronkan tema ke IdleDeck Android"))
                     .tint(pal.success),
             )
             .changed
@@ -171,7 +187,7 @@ fn draw_theme_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         if ui
             .add(
                 Toggle::new(&mut app.config.reduce_motion)
-                    .label("Kurangi Animasi (Reduce Motion · Hemat GPU)")
+                    .label(tr(lang, "Reduce motion (lower GPU usage)", "Kurangi animasi (hemat GPU)"))
                     .tint(pal.success),
             )
             .changed
@@ -181,32 +197,62 @@ fn draw_theme_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
     });
 }
 
-fn draw_update_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
+fn draw_updates_section(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
+    let lang = app.lang();
     let status = app.update_status.clone();
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
         let cur_ver = env!("CARGO_PKG_VERSION");
 
         ui.horizontal(|ui| {
-            label_styled(ui, "Pembaruan Otomatis", 15.0, Weight::Bold, pal.text);
+            label_styled(ui, tr(lang, "Software Updates", "Pembaruan Aplikasi"), 15.0, Weight::Bold, pal.text);
             ui.space(8.0);
             label_styled(ui, &format!("v{cur_ver}"), 12.0, Weight::Semibold, pal.muted);
         });
 
         let (summary, col) = match &status {
-            UpdateStatus::Idle => ("Siap memeriksa versi terbaru dari GitHub Releases.".into(), pal.muted),
-            UpdateStatus::Checking => ("Memeriksa rilis terbaru di GitHub...".into(), pal.secondary),
-            UpdateStatus::UpToDate { current } => (format!("IdleDeck v{current} sudah versi terbaru."), pal.success),
+            UpdateStatus::Idle => (
+                tr(
+                    lang,
+                    "Check GitHub Releases for newer versions of IdleDeck Desktop.",
+                    "Periksa versi terbaru IdleDeck Desktop dari GitHub Releases.",
+                )
+                .into(),
+                pal.muted,
+            ),
+            UpdateStatus::Checking => (
+                tr(lang, "Checking for updates...", "Memeriksa pembaruan...").into(),
+                pal.secondary,
+            ),
+            UpdateStatus::UpToDate { current } => (
+                format!(
+                    "IdleDeck v{current} {}",
+                    tr(lang, "is up to date.", "sudah versi terbaru.")
+                ),
+                pal.success,
+            ),
             UpdateStatus::Available { latest, size_bytes, .. } => {
                 let mb = *size_bytes as f64 / (1024.0 * 1024.0);
-                (format!("Versi baru v{latest} tersedia ({mb:.1} MB)."), pal.success)
+                (
+                    format!(
+                        "{} v{latest} ({mb:.1} MB)",
+                        tr(lang, "New version available:", "Versi baru tersedia:")
+                    ),
+                    pal.success,
+                )
             }
             UpdateStatus::Downloading { latest, downloaded, total } => {
                 let pct = if *total > 0 { (*downloaded * 100 / *total).min(100) } else { 0 };
-                (format!("Mengunduh v{latest}... {pct}%"), pal.accent)
+                (
+                    format!("{} v{latest}... {pct}%", tr(lang, "Downloading", "Mengunduh")),
+                    pal.accent,
+                )
             }
             UpdateStatus::ReadyToInstall { latest, .. } => (
-                format!("IdleDeck v{latest} selesai diunduh dan siap dipasang."),
+                format!(
+                    "IdleDeck v{latest} {}",
+                    tr(lang, "is ready to install.", "siap dipasang.")
+                ),
                 pal.success,
             ),
             UpdateStatus::Error(e) => (e.clone(), pal.danger),
@@ -214,24 +260,32 @@ fn draw_update_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         label_wrapped(ui, &summary, 12.0, Weight::Regular, col);
 
         if let UpdateStatus::Downloading { downloaded, total, .. } = &status {
-            ui.space(4.0);
+            ui.space(6.0);
             let frac = if *total > 0 { (*downloaded as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.15 };
             let smooth_frac = animate_seeded(ui.ctx, Id::new("upd_dl_bar"), frac, Tuning::new(0.28, 0.95));
-            let bar = ui.allocate(vec2(iw, 6.0));
-            ui.painter().fill(bar, Corner::Radius(3.0), pal.raised);
+            let bar = ui.allocate(vec2(iw, 7.0));
+            ui.painter().fill(bar, Corner::Capsule, pal.raised);
             ui.painter().fill(
-                Rect::from_min_size(bar.min, vec2(bar.width() * smooth_frac, 6.0)),
-                Corner::Radius(3.0),
-                pal.accent,
+                Rect::from_min_size(bar.min, vec2(bar.width() * smooth_frac, 7.0)),
+                Corner::Capsule,
+                pal.success,
             );
         }
 
-        ui.space(8.0);
+        ui.space(10.0);
         ui.horizontal(|ui| {
             let busy = matches!(status, UpdateStatus::Checking | UpdateStatus::Downloading { .. });
             ui.add_enabled(!busy, |ui| {
-                if deck_button(ui, pal, "Cek Update", BtnVariant::Secondary, None, 34.0, Some(Icon::Refresh))
-                    .clicked
+                if deck_button(
+                    ui,
+                    pal,
+                    tr(lang, "Check for Updates", "Cek Pembaruan"),
+                    BtnVariant::Secondary,
+                    None,
+                    36.0,
+                    Some(Icon::Refresh),
+                )
+                .clicked
                 {
                     app.send_update(UpdateRequest::CheckNow {
                         current_version: cur_ver.into(),
@@ -245,10 +299,10 @@ fn draw_update_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
                     if deck_button(
                         ui,
                         pal,
-                        &format!("Download v{latest}"),
+                        &format!("{} v{latest}", tr(lang, "Download", "Unduh")),
                         BtnVariant::Primary,
                         None,
-                        34.0,
+                        36.0,
                         Some(Icon::Download),
                     )
                     .clicked
@@ -260,8 +314,16 @@ fn draw_update_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
                     }
                 }
                 UpdateStatus::ReadyToInstall { installer_path, .. } => {
-                    if deck_button(ui, pal, "Pasang & Restart", BtnVariant::Success, None, 34.0, Some(Icon::Check))
-                        .clicked
+                    if deck_button(
+                        ui,
+                        pal,
+                        tr(lang, "Install & Restart", "Pasang & Restart"),
+                        BtnVariant::Success,
+                        None,
+                        36.0,
+                        Some(Icon::Check),
+                    )
+                    .clicked
                     {
                         app.send_update(UpdateRequest::InstallAndRestart {
                             installer_path: installer_path.clone(),
@@ -272,11 +334,15 @@ fn draw_update_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
             }
         });
 
-        ui.space(6.0);
+        ui.space(8.0);
         if ui
             .add(
                 Toggle::new(&mut app.config.auto_check_updates)
-                    .label("Cek update otomatis saat aplikasi dibuka")
+                    .label(tr(
+                        lang,
+                        "Check for updates automatically on startup",
+                        "Cek pembaruan otomatis saat aplikasi dibuka",
+                    ))
                     .tint(pal.success),
             )
             .changed
@@ -286,19 +352,63 @@ fn draw_update_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
     });
 }
 
-fn draw_app_info_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
+fn draw_general_section(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
+    let lang = app.lang();
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
-        label_styled(ui, "Aplikasi & Paket Bawaan", 14.5, Weight::Bold, pal.text);
+        label_styled(ui, tr(lang, "Language", "Bahasa"), 15.0, Weight::Bold, pal.text);
+        label_wrapped(
+            ui,
+            tr(
+                lang,
+                "Switch the display language instantly across IdleDeck Desktop.",
+                "Ganti bahasa tampilan IdleDeck Desktop secara langsung.",
+            ),
+            12.0,
+            Weight::Regular,
+            pal.muted,
+        );
+        ui.space(8.0);
+
+        let lang_idx = match app.config.language {
+            Language::En => 0,
+            Language::Id => 1,
+        };
+        if let Some(i) = segmented_row(ui, pal, &["English", "Bahasa Indonesia"], lang_idx, iw.min(340.0), 36.0) {
+            app.config.language = if i == 1 { Language::Id } else { Language::En };
+            app.save_config(ui.ctx);
+            ui.ctx.toast(
+                Some(Icon::Check),
+                match app.config.language {
+                    Language::En => "Language changed to English",
+                    Language::Id => "Bahasa diubah ke Bahasa Indonesia",
+                },
+            );
+        }
+    });
+
+    ui.space(12.0);
+
+    matte_card(ui, pal, col_w, 14.0, |ui| {
+        let iw = ui.available_width();
+        label_styled(ui, tr(lang, "Bundled Tools & Info", "Alat Bawaan & Info"), 15.0, Weight::Bold, pal.text);
         ui.space(6.0);
 
         let st_row = ui.allocate(vec2(iw, 20.0));
         let dot_col = if app.bundled_scrcpy_ready { pal.success } else { pal.faint };
         paint_dot(&mut ui.painter(), vec2(st_row.min.x + 5.0, st_row.center().y), 4.0, dot_col);
         let status_txt = if app.bundled_scrcpy_ready {
-            "Bundled scrcpy + ADB siap dipakai (otomatis tanpa isi path)"
+            tr(
+                lang,
+                "Bundled scrcpy + ADB ready (no manual path required)",
+                "Bundled scrcpy + ADB siap dipakai (tanpa isi path manual)",
+            )
         } else {
-            "Menggunakan ADB / scrcpy dari sistem atau path manual"
+            tr(
+                lang,
+                "Using system or custom ADB / scrcpy path",
+                "Menggunakan path ADB / scrcpy sistem atau manual",
+            )
         };
         let l = ui.layout_text(status_txt, &TextStyle::new(12.0).weight(Weight::Medium));
         ui.painter().text(
@@ -308,9 +418,26 @@ fn draw_app_info_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) 
         );
 
         ui.space(6.0);
-        let cfg_str = format!("Config: {}", AppConfig::config_path().display());
-        label_wrapped(ui, &cfg_str, 11.0, Weight::Regular, pal.faint);
-        let tools_str = format!("Tools:  {}", bundled_scrcpy_dir().display());
-        label_wrapped(ui, &tools_str, 11.0, Weight::Regular, pal.faint);
+        label_wrapped(
+            ui,
+            &format!("Version: IdleDeck Desktop v{}", env!("CARGO_PKG_VERSION")),
+            11.5,
+            Weight::Regular,
+            pal.secondary,
+        );
+        label_wrapped(
+            ui,
+            &format!("Config:  {}", AppConfig::config_path().display()),
+            11.0,
+            Weight::Regular,
+            pal.faint,
+        );
+        label_wrapped(
+            ui,
+            &format!("Tools:   {}", bundled_scrcpy_dir().display()),
+            11.0,
+            Weight::Regular,
+            pal.faint,
+        );
     });
 }

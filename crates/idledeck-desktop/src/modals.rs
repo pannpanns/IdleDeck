@@ -1,4 +1,4 @@
-//! Glass modal dialogs for IdleDeck Desktop (all called every frame for smooth spring close).
+//! Glass modal dialogs for IdleDeck Desktop (called every frame for smooth spring close).
 
 use idledeck_core::adb::AdbRequest;
 use idledeck_core::client::ControllerAction;
@@ -7,6 +7,7 @@ use idledeck_proto::{ClientMessage, DEFAULT_PORT, base_slot_label, format_slot_a
 use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
 
+use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
 use crate::widgets::{BtnVariant, deck_button, label_styled, label_wrapped, paint_dot, segmented_row};
@@ -21,6 +22,7 @@ pub fn draw_all(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 }
 
 fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
+    let lang = app.lang();
     let mut open = app.switcher_open;
     let mut close_now = false;
     let mut edit_target: Option<DeviceProfile> = None;
@@ -28,10 +30,14 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
     modal(ctx, Id::new("modal_switcher"), &mut open, 440.0, |ui| {
         let w = ui.available_width();
-        label_styled(ui, "Pilih Perangkat HP", 17.0, Weight::Bold, pal.text);
+        label_styled(ui, tr(lang, "Select Phone Device", "Pilih Perangkat HP"), 17.0, Weight::Bold, pal.text);
         label_wrapped(
             ui,
-            "Pindah antar HP yang tersimpan (Tailscale / Wi-Fi Lokal) atau aktifkan Mode Simulator.",
+            tr(
+                lang,
+                "Switch between saved Android phones over Tailscale or local Wi-Fi.",
+                "Pindah antar HP yang tersimpan lewat Tailscale atau Wi-Fi lokal.",
+            ),
             12.0,
             Weight::Regular,
             pal.muted,
@@ -45,12 +51,15 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             let empty = ui.allocate(vec2(w, 60.0));
             ui.painter().fill(empty, Corner::Radius(10.0), pal.input);
             ui.painter().stroke(empty, Corner::Radius(10.0), 1.0, pal.border);
-            let l = ui.layout_text("Belum ada perangkat tersimpan.", &TextStyle::new(12.0));
+            let l = ui.layout_text(
+                tr(lang, "No saved devices yet.", "Belum ada perangkat tersimpan."),
+                &TextStyle::new(12.0),
+            );
             ui.painter().text_centered(empty, &l, pal.muted, 1.0);
             ui.space(8.0);
         } else {
             for dev in &devices {
-                let is_active = active_id.as_deref() == Some(dev.id.as_str()) && !app.is_simulator();
+                let is_active = active_id.as_deref() == Some(dev.id.as_str());
                 let row = ui.allocate(vec2(w, 56.0));
                 ui.painter().fill(row, Corner::Radius(10.0), if is_active { pal.raised } else { pal.card });
                 ui.painter().stroke(
@@ -60,7 +69,6 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
                     if is_active { pal.accent } else { pal.border },
                 );
 
-                // Left clickable area connects this device
                 let click_r = Rect::from_min_size(row.min, vec2((w - 118.0).max(120.0), 56.0));
                 let click_id = ui.make_id(("sw_pick", &dev.id));
                 let resp = ui.interact(click_id, click_r, Sense::Click);
@@ -77,7 +85,7 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
                 let t1 = ui.layout_text(&dev.name, &TextStyle::new(13.0).weight(Weight::Semibold));
                 let kind_lbl = match dev.kind {
                     ConnectionKind::Tailscale => "Tailscale",
-                    ConnectionKind::LocalLan => "Wi-Fi Lokal",
+                    ConnectionKind::LocalLan => tr(lang, "Local Wi-Fi", "Wi-Fi Lokal"),
                 };
                 let sub = format!("{}:{} · {kind_lbl}", dev.host, dev.port);
                 let t2 = ui.layout_text(&sub, &TextStyle::new(11.0).mono());
@@ -105,7 +113,10 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
                         {
                             app.config.remove_device(&dev.id);
                             app.save_config(ui.ctx);
-                            ui.ctx.toast(Some(Icon::Info), format!("Perangkat '{}' dihapus", dev.name));
+                            ui.ctx.toast(
+                                Some(Icon::Info),
+                                format!("{} '{}'", tr(lang, "Removed device", "Perangkat dihapus:"), dev.name),
+                            );
                         }
                     });
                 });
@@ -115,15 +126,14 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
         ui.space(6.0);
         ui.horizontal(|ui| {
-            if deck_button(ui, pal, "Tambah HP", BtnVariant::Primary, None, 36.0, Some(Icon::Plus)).clicked {
+            if deck_button(ui, pal, tr(lang, "Add Phone", "Tambah HP"), BtnVariant::Primary, None, 36.0, Some(Icon::Plus))
+                .clicked
+            {
                 open_new = true;
             }
-            if deck_button(ui, pal, "Mode Simulator", BtnVariant::Secondary, None, 36.0, None).clicked {
-                app.send_action(ControllerAction::EnableSimulator);
-                close_now = true;
-            }
             if app.is_connected()
-                && deck_button(ui, pal, "Putuskan", BtnVariant::DangerSoft, None, 36.0, None).clicked
+                && deck_button(ui, pal, tr(lang, "Disconnect", "Putuskan"), BtnVariant::DangerSoft, None, 36.0, None)
+                    .clicked
             {
                 app.send_action(ControllerAction::Disconnect);
                 close_now = true;
@@ -131,7 +141,7 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         });
         ui.space(6.0);
         ui.horizontal_right(|ui| {
-            if deck_button(ui, pal, "Tutup", BtnVariant::Ghost, Some(84.0), 32.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Close", "Tutup"), BtnVariant::Ghost, Some(84.0), 32.0, None).clicked {
                 close_now = true;
             }
         });
@@ -149,6 +159,7 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 }
 
 fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
+    let lang = app.lang();
     let mut open = app.add_device.open;
     let mut close_now = false;
     let mut do_test = false;
@@ -159,14 +170,22 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         let is_edit = app.add_device.editing_id.is_some();
         label_styled(
             ui,
-            if is_edit { "Edit Perangkat HP" } else { "Tambah Perangkat HP" },
+            if is_edit {
+                tr(lang, "Edit Phone Device", "Edit Perangkat HP")
+            } else {
+                tr(lang, "Add Phone Device", "Tambah Perangkat HP")
+            },
             17.5,
             Weight::Bold,
             pal.text,
         );
         label_wrapped(
             ui,
-            "Masukkan alamat IP Tailscale (jarak jauh) atau IP Wi-Fi lokal beserta PIN 6 digit dari IdleDeck Android.",
+            tr(
+                lang,
+                "Enter your phone's Tailscale IP (remote) or local Wi-Fi IP along with the 6-digit PIN from IdleDeck Android.",
+                "Masukkan alamat IP Tailscale (jarak jauh) atau IP Wi-Fi lokal beserta PIN 6 digit dari IdleDeck Android.",
+            ),
             12.0,
             Weight::Regular,
             pal.muted,
@@ -177,14 +196,11 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             ConnectionKind::Tailscale => 0,
             ConnectionKind::LocalLan => 1,
         };
-        if let Some(i) = segmented_row(
-            ui,
-            pal,
-            &["Tailscale (Jarak Jauh)", "Wi-Fi Lokal"],
-            kind_idx,
-            w,
-            36.0,
-        ) {
+        let kinds = [
+            tr(lang, "Tailscale (Remote)", "Tailscale (Jarak Jauh)"),
+            tr(lang, "Local Wi-Fi", "Wi-Fi Lokal"),
+        ];
+        if let Some(i) = segmented_row(ui, pal, &kinds, kind_idx, w, 36.0) {
             app.add_device.kind = if i == 0 {
                 ConnectionKind::Tailscale
             } else {
@@ -193,10 +209,10 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         }
 
         ui.space(10.0);
-        label_styled(ui, "Nama Perangkat", 12.0, Weight::Semibold, pal.secondary);
+        label_styled(ui, tr(lang, "Device Name", "Nama Perangkat"), 12.0, Weight::Semibold, pal.secondary);
         ui.add(
             TextEdit::new(&mut app.add_device.name)
-                .hint("mis. POCO X3 NFC")
+                .hint(tr(lang, "e.g. Android Phone", "mis. HP Android"))
                 .width(w)
                 .corner(9.0),
         );
@@ -207,10 +223,10 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.horizontal(|ui| {
             ui.vertical(host_w, |ui| {
                 let host_hint = match app.add_device.kind {
-                    ConnectionKind::Tailscale => "100.64.x.x (IP Tailscale HP)",
-                    ConnectionKind::LocalLan => "192.168.0.85 (IP Wi-Fi HP)",
+                    ConnectionKind::Tailscale => "100.64.0.10",
+                    ConnectionKind::LocalLan => "192.168.1.50",
                 };
-                label_styled(ui, "IP / Host HP", 12.0, Weight::Semibold, pal.secondary);
+                label_styled(ui, tr(lang, "IP / Host", "IP / Host"), 12.0, Weight::Semibold, pal.secondary);
                 ui.add(
                     TextEdit::new(&mut app.add_device.host)
                         .hint(host_hint)
@@ -230,11 +246,17 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         });
 
         ui.space(8.0);
-        label_styled(ui, "PIN Akses (6 digit dari IdleDeck HP)", 12.0, Weight::Semibold, pal.secondary);
+        label_styled(
+            ui,
+            tr(lang, "Access PIN (6 digits from IdleDeck Android)", "PIN Akses (6 digit dari IdleDeck HP)"),
+            12.0,
+            Weight::Semibold,
+            pal.secondary,
+        );
         ui.horizontal(|ui| {
             let pw = (w - 46.0).max(140.0);
             let mut te = TextEdit::new(&mut app.add_device.pin)
-                .hint("482910")
+                .hint("000000")
                 .width(pw)
                 .corner(9.0);
             if !app.add_device.show_pin {
@@ -264,15 +286,34 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
         ui.space(14.0);
         ui.horizontal(|ui| {
-            if deck_button(ui, pal, "Tes Koneksi", BtnVariant::Secondary, None, 36.0, Some(Icon::Wifi)).clicked {
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Test Connection", "Tes Koneksi"),
+                BtnVariant::Secondary,
+                None,
+                36.0,
+                Some(Icon::Wifi),
+            )
+            .clicked
+            {
                 do_test = true;
             }
             let gap = (ui.available_width() - 252.0).max(8.0);
             ui.space(gap);
-            if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(78.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Cancel", "Batal"), BtnVariant::Ghost, Some(78.0), 36.0, None).clicked {
                 close_now = true;
             }
-            if deck_button(ui, pal, "Simpan & Hubungkan", BtnVariant::Primary, Some(164.0), 36.0, None).clicked
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Save & Connect", "Simpan & Hubungkan"),
+                BtnVariant::Primary,
+                Some(164.0),
+                36.0,
+                None,
+            )
+            .clicked
             {
                 do_save = true;
             }
@@ -288,8 +329,8 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         if host.is_empty() {
             app.add_device.test_status = Some((
                 false,
-                "IP / Host belum diisi".into(),
-                "Masukkan IP Tailscale atau IP Wi-Fi lokal HP Anda.".into(),
+                tr(lang, "IP / Host is required", "IP / Host belum diisi").into(),
+                tr(lang, "Enter your phone's Tailscale or local Wi-Fi IP address.", "Masukkan IP Tailscale atau Wi-Fi lokal HP Anda.").into(),
             ));
         } else {
             let port = app
@@ -314,7 +355,7 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             if do_test {
                 app.add_device.test_status = Some((
                     true,
-                    "Menguji koneksi ke HP...".into(),
+                    tr(lang, "Testing connection...", "Menguji koneksi ke HP...").into(),
                     profile.ws_url(),
                 ));
                 app.send_action(ControllerAction::TestDevice(profile));
@@ -331,6 +372,7 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 }
 
 fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
+    let lang = app.lang();
     let mut open = app.rename.open;
     let mut close_now = false;
     let mut do_reset = false;
@@ -338,28 +380,32 @@ fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
     modal(ctx, Id::new("modal_rename"), &mut open, 440.0, |ui| {
         let w = ui.available_width();
-        let title = format!("Ubah Nama · {}", app.rename.default_name);
+        let title = format!("{} · {}", tr(lang, "Rename Slot", "Ubah Nama"), app.rename.default_name);
         label_styled(ui, &title, 17.0, Weight::Bold, pal.text);
         label_wrapped(
             ui,
-            "Nama akun akan tampil di Live Grid, Slot & Akun, serta laporan Discord Webhook.",
+            tr(
+                lang,
+                "The account label appears in Live Grid, Slots & Accounts, and Discord Webhook reports.",
+                "Nama akun akan tampil di Live Grid, Slot & Akun, serta laporan Discord Webhook.",
+            ),
             12.0,
             Weight::Regular,
             pal.muted,
         );
         ui.space(10.0);
 
-        label_styled(ui, "Nama Akun", 12.0, Weight::Semibold, pal.secondary);
+        label_styled(ui, tr(lang, "Account Name", "Nama Akun"), 12.0, Weight::Semibold, pal.secondary);
         ui.add(
             TextEdit::new(&mut app.rename.account_input)
-                .hint("mis. pannpanns2")
+                .hint(tr(lang, "e.g. AccountName", "mis. NamaAkun"))
                 .width(w)
                 .corner(9.0),
         );
 
         ui.space(8.0);
         let base = base_slot_label(&app.rename.default_name);
-        let cb_lbl = format!("Format otomatis: {base} (nama akun)");
+        let cb_lbl = format!("{}: {base} ({})", tr(lang, "Auto-format", "Format otomatis"), tr(lang, "name", "nama"));
         ui.add(Checkbox::new(&mut app.rename.keep_prefix, &cb_lbl).width(w));
 
         ui.space(8.0);
@@ -377,7 +423,7 @@ fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.painter().fill(pv_r, Corner::Radius(9.0), pal.input);
         ui.painter().stroke(pv_r, Corner::Radius(9.0), 1.0, pal.border);
         let pv_l = ui.layout_text(
-            &format!("Tampil sebagai:  {shown}"),
+            &format!("{}:  {shown}", tr(lang, "Preview", "Tampil sebagai")),
             &TextStyle::new(12.5).weight(Weight::Semibold),
         );
         ui.painter().text(
@@ -388,15 +434,16 @@ fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
         ui.space(14.0);
         ui.horizontal(|ui| {
-            if deck_button(ui, pal, "Reset Default", BtnVariant::DangerSoft, None, 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Reset", "Reset Default"), BtnVariant::DangerSoft, None, 36.0, None).clicked
+            {
                 do_reset = true;
             }
             let gap = (ui.available_width() - 180.0).max(8.0);
             ui.space(gap);
-            if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(76.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Cancel", "Batal"), BtnVariant::Ghost, Some(76.0), 36.0, None).clicked {
                 close_now = true;
             }
-            if deck_button(ui, pal, "Simpan", BtnVariant::Primary, Some(92.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Save", "Simpan"), BtnVariant::Primary, Some(92.0), 36.0, None).clicked {
                 do_save = true;
             }
         });
@@ -411,7 +458,7 @@ fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             slot_id: app.rename.slot_id,
             alias: String::new(),
         });
-        ctx.toast(Some(Icon::Check), "Nama slot dikembalikan ke default");
+        ctx.toast(Some(Icon::Check), tr(lang, "Slot name reset to default", "Nama slot dikembalikan ke default"));
         open = false;
     } else if do_save {
         let alias = format_slot_alias(
@@ -423,7 +470,7 @@ fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             slot_id: app.rename.slot_id,
             alias,
         });
-        ctx.toast(Some(Icon::Check), "Nama slot diperbarui");
+        ctx.toast(Some(Icon::Check), tr(lang, "Slot name updated", "Nama slot diperbarui"));
         open = false;
     }
 
@@ -431,23 +478,34 @@ fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 }
 
 fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
+    let lang = app.lang();
     let mut open = app.guard_modal.open;
     let mut close_now = false;
     let mut submit_enabled: Option<bool> = None;
 
     modal(ctx, Id::new("modal_guard"), &mut open, 500.0, |ui| {
         let w = ui.available_width();
-        label_styled(ui, "Pulih & Auto-Rejoin Server", 17.5, Weight::Bold, pal.text);
+        label_styled(
+            ui,
+            tr(lang, "Auto-Recovery & Server Rejoin", "Pulih & Auto-Rejoin Server"),
+            17.5,
+            Weight::Bold,
+            pal.text,
+        );
         label_wrapped(
             ui,
-            "Slot Utama & XSpace dipulihkan lebih dulu via Link VIP Server, lalu slot clone otomatis mengikuti via daftar username/display name target.",
+            tr(
+                lang,
+                "Primary slots recover first via the Private Server link, then secondary clone slots follow via target usernames.",
+                "Slot utama dipulihkan lebih dulu via Link Private Server, lalu slot klon mengikuti via daftar username target.",
+            ),
             12.0,
             Weight::Regular,
             pal.muted,
         );
         ui.space(10.0);
 
-        label_styled(ui, "Link Private Server (VIP)", 12.0, Weight::Semibold, pal.secondary);
+        label_styled(ui, tr(lang, "Private Server Link (VIP)", "Link Private Server (VIP)"), 12.0, Weight::Semibold, pal.secondary);
         ui.add(
             TextEdit::new(&mut app.guard_modal.vip_link)
                 .hint("https://www.roblox.com/share?code=...")
@@ -458,14 +516,18 @@ fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.space(8.0);
         label_styled(
             ui,
-            "Username / Display Name Target (pisahkan koma untuk cadangan)",
+            tr(
+                lang,
+                "Target Usernames / Display Names (comma separated for backups)",
+                "Username / Display Name Target (pisahkan koma untuk cadangan)",
+            ),
             12.0,
             Weight::Semibold,
             pal.secondary,
         );
         ui.add(
             TextEdit::new(&mut app.guard_modal.usernames)
-                .hint("mis. Pann, Kenz, pannpanns2")
+                .hint("e.g. PlayerOne, PlayerTwo")
                 .width(w)
                 .corner(9.0),
         );
@@ -473,21 +535,31 @@ fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.space(10.0);
         ui.add(
             Toggle::new(&mut app.guard_modal.enabled)
-                .label("Aktifkan pemantauan Pulih otomatis")
+                .label(tr(lang, "Enable automatic recovery monitoring", "Aktifkan pemantauan Pulih otomatis"))
                 .tint(pal.success),
         );
 
         ui.space(14.0);
         ui.horizontal(|ui| {
-            if deck_button(ui, pal, "Matikan Pulih", BtnVariant::DangerSoft, None, 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Disable", "Matikan"), BtnVariant::DangerSoft, None, 36.0, None).clicked {
                 submit_enabled = Some(false);
             }
             let gap = (ui.available_width() - 242.0).max(8.0);
             ui.space(gap);
-            if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(74.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Cancel", "Batal"), BtnVariant::Ghost, Some(74.0), 36.0, None).clicked {
                 close_now = true;
             }
-            if deck_button(ui, pal, "Simpan & Aktifkan", BtnVariant::Primary, Some(156.0), 36.0, None).clicked {
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Save & Enable", "Simpan & Aktifkan"),
+                BtnVariant::Primary,
+                Some(156.0),
+                36.0,
+                None,
+            )
+            .clicked
+            {
                 submit_enabled = Some(true);
             }
         });
@@ -506,9 +578,9 @@ fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ctx.toast(
             Some(Icon::Check),
             if en {
-                "Sistem Pulih diaktifkan"
+                tr(lang, "Auto-Recovery enabled", "Sistem Pulih diaktifkan")
             } else {
-                "Sistem Pulih dimatikan"
+                tr(lang, "Auto-Recovery disabled", "Sistem Pulih dimatikan")
             },
         );
         open = false;
@@ -518,33 +590,39 @@ fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 }
 
 fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
+    let lang = app.lang();
     let mut open = app.session_modal.open;
     let mut close_now = false;
     let mut do_save = false;
 
     modal(ctx, Id::new("modal_session"), &mut open, 510.0, |ui| {
         let w = ui.available_width();
-        let title = format!("Opsi Sesi · {}", app.session_modal.default_name);
+        let title = format!("{} · {}", tr(lang, "Session Options", "Opsi Sesi"), app.session_modal.default_name);
         label_styled(ui, &title, 17.0, Weight::Bold, pal.text);
         ui.space(8.0);
 
-        // Rename section inside session options
-        label_styled(ui, "Nama Akun Slot", 12.0, Weight::Semibold, pal.secondary);
+        label_styled(ui, tr(lang, "Account Name", "Nama Akun Slot"), 12.0, Weight::Semibold, pal.secondary);
         ui.add(
             TextEdit::new(&mut app.session_modal.account_input)
-                .hint("Nama akun (kosongkan untuk default)")
+                .hint(tr(lang, "Leave blank for default name", "Kosongkan untuk nama default"))
                 .width(w)
                 .corner(9.0),
         );
         let base = base_slot_label(&app.session_modal.default_name);
-        ui.add(Checkbox::new(&mut app.session_modal.keep_prefix, &format!("Format: {base} (nama akun)")).width(w));
+        ui.add(
+            Checkbox::new(
+                &mut app.session_modal.keep_prefix,
+                &format!("Format: {base} ({})", tr(lang, "name", "nama")),
+            )
+            .width(w),
+        );
 
         ui.space(8.0);
-        label_styled(ui, "Resolusi Virtual Display", 12.0, Weight::Semibold, pal.secondary);
+        label_styled(ui, tr(lang, "Virtual Display Resolution", "Resolusi Virtual Display"), 12.0, Weight::Semibold, pal.secondary);
         if let Some(i) = segmented_row(
             ui,
             pal,
-            &["640×360 (Standar)", "480×270 (Hemat)", "1280×720 (HD)"],
+            &["640×360", "480×270", "1280×720 HD"],
             app.session_modal.size_idx.min(2),
             w,
             34.0,
@@ -553,11 +631,11 @@ fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         }
 
         ui.space(8.0);
-        label_styled(ui, "Jeda Auto-Reconnect", 12.0, Weight::Semibold, pal.secondary);
+        label_styled(ui, tr(lang, "Auto-Reconnect Delay", "Jeda Auto-Reconnect"), 12.0, Weight::Semibold, pal.secondary);
         if let Some(i) = segmented_row(
             ui,
             pal,
-            &["30d", "45d", "1m", "2m", "5m"],
+            &["30s", "45s", "1m", "2m", "5m"],
             app.session_modal.delay_idx.min(4),
             w,
             34.0,
@@ -566,18 +644,30 @@ fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         }
 
         ui.space(8.0);
-        label_styled(ui, "Batas Percobaan Reconnect", 12.0, Weight::Semibold, pal.secondary);
+        label_styled(ui, tr(lang, "Reconnect Retry Limit", "Batas Percobaan Reconnect"), 12.0, Weight::Semibold, pal.secondary);
         let r_idx = app.session_modal.retry_limit.clamp(1, 5) as usize - 1;
         if let Some(i) = segmented_row(ui, pal, &["1×", "2×", "3×", "4×", "5×"], r_idx, w, 34.0) {
             app.session_modal.retry_limit = (i + 1) as u32;
         }
 
         ui.space(8.0);
-        ui.add(Checkbox::new(&mut app.session_modal.paused, "Jeda auto-reconnect khusus slot ini").width(w));
+        ui.add(
+            Checkbox::new(
+                &mut app.session_modal.paused,
+                tr(lang, "Pause auto-reconnect for this slot", "Jeda auto-reconnect khusus slot ini"),
+            )
+            .width(w),
+        );
 
         if app.session_modal.is_native {
             ui.space(8.0);
-            label_styled(ui, "Link Game / Private Server Khusus (Opsional)", 12.0, Weight::Semibold, pal.secondary);
+            label_styled(
+                ui,
+                tr(lang, "Custom Game / Private Server Link (Optional)", "Link Game / Private Server Khusus (Opsional)"),
+                12.0,
+                Weight::Semibold,
+                pal.secondary,
+            );
             ui.add(
                 TextEdit::new(&mut app.session_modal.game_link)
                     .hint("https://www.roblox.com/share?code=...")
@@ -588,10 +678,12 @@ fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
         ui.space(14.0);
         ui.horizontal_right(|ui| {
-            if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(80.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Cancel", "Batal"), BtnVariant::Ghost, Some(80.0), 36.0, None).clicked {
                 close_now = true;
             }
-            if deck_button(ui, pal, "Simpan Opsi", BtnVariant::Primary, Some(122.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Save Options", "Simpan Opsi"), BtnVariant::Primary, Some(122.0), 36.0, None)
+                .clicked
+            {
                 do_save = true;
             }
         });
@@ -621,7 +713,7 @@ fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             paused: app.session_modal.paused,
             game_link: app.session_modal.game_link.trim().to_string(),
         });
-        ctx.toast(Some(Icon::Check), "Opsi sesi disimpan");
+        ctx.toast(Some(Icon::Check), tr(lang, "Session options saved", "Opsi sesi disimpan"));
         open = false;
     }
 
@@ -629,6 +721,7 @@ fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 }
 
 fn draw_install_apk(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
+    let lang = app.lang();
     let mut open = app.install_apk.open;
     let mut close_now = false;
     let mut do_install = false;
@@ -638,17 +731,17 @@ fn draw_install_apk(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         label_styled(ui, "Install APK via ADB", 17.0, Weight::Bold, pal.text);
         label_styled(
             ui,
-            &format!("Target perangkat: {}", app.install_apk.serial),
+            &format!("{}: {}", tr(lang, "Target device", "Perangkat target"), app.install_apk.serial),
             12.0,
             Weight::Medium,
             pal.muted,
         );
         ui.space(10.0);
 
-        label_styled(ui, "Path File APK", 12.0, Weight::Semibold, pal.secondary);
+        label_styled(ui, tr(lang, "APK File Path", "Path File APK"), 12.0, Weight::Semibold, pal.secondary);
         ui.add(
             TextEdit::new(&mut app.install_apk.apk_path)
-                .hint(r"C:\path\ke\IdleDeck-release.apk")
+                .hint(r"C:\path\to\app-release.apk")
                 .width(w)
                 .corner(9.0),
         );
@@ -657,25 +750,33 @@ fn draw_install_apk(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.add(
             Checkbox::new(
                 &mut app.install_apk.clean_install,
-                "Clean Install (tutup aplikasi lama sebelum pasang)",
+                tr(lang, "Clean install (close running sessions before installing)", "Clean Install (tutup sesi lama sebelum pasang)"),
             )
             .width(w),
         );
         ui.add(
             Checkbox::new(
                 &mut app.install_apk.auto_shizuku,
-                "Jalankan Shizuku otomatis setelah selesai install",
+                tr(lang, "Auto-start Shizuku after installation", "Jalankan Shizuku otomatis setelah install"),
             )
             .width(w),
         );
 
         ui.space(14.0);
         ui.horizontal_right(|ui| {
-            if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(80.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Cancel", "Batal"), BtnVariant::Ghost, Some(80.0), 36.0, None).clicked {
                 close_now = true;
             }
-            if deck_button(ui, pal, "Install Sekarang", BtnVariant::Primary, Some(144.0), 36.0, Some(Icon::Download))
-                .clicked
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Install Now", "Install Sekarang"),
+                BtnVariant::Primary,
+                Some(144.0),
+                36.0,
+                Some(Icon::Download),
+            )
+            .clicked
             {
                 do_install = true;
             }
@@ -689,7 +790,10 @@ fn draw_install_apk(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
     if do_install {
         let path = app.install_apk.apk_path.trim().to_string();
         if path.is_empty() {
-            ctx.toast(Some(Icon::Warning), "Masukkan path file .apk terlebih dahulu");
+            ctx.toast(
+                Some(Icon::Warning),
+                tr(lang, "Enter an .apk file path first", "Masukkan path file .apk terlebih dahulu"),
+            );
         } else {
             app.config.scrcpy.last_apk_path = path.clone();
             app.config.scrcpy.clean_install = app.install_apk.clean_install;
@@ -701,7 +805,10 @@ fn draw_install_apk(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
                 clean_install: app.install_apk.clean_install,
                 auto_shizuku: app.install_apk.auto_shizuku,
             });
-            ctx.toast(Some(Icon::Info), "Proses install APK dimulai — pantau di Terminal ADB");
+            ctx.toast(
+                Some(Icon::Info),
+                tr(lang, "APK installation started — check ADB Terminal", "Install APK dimulai — pantau di Terminal ADB"),
+            );
             open = false;
         }
     }

@@ -121,7 +121,7 @@ pub fn spawn_updater(
                             }));
                             if !silent {
                                 emit(UpdateEvent::Toast {
-                                    message: "Versi Anda sudah paling baru (belum ada rilis lebih tinggi)".into(),
+                                    message: "You are already on the latest version.".into(),
                                     is_error: false,
                                 });
                             }
@@ -154,7 +154,7 @@ pub fn spawn_updater(
                                             size_bytes: a.size,
                                         }));
                                         emit(UpdateEvent::Toast {
-                                            message: format!("Update IdleDeck v{latest} tersedia!"),
+                                            message: format!("IdleDeck v{latest} is available!"),
                                             is_error: false,
                                         });
                                     } else {
@@ -168,7 +168,7 @@ pub fn spawn_updater(
                                     }));
                                     if !silent {
                                         emit(UpdateEvent::Toast {
-                                            message: format!("IdleDeck v{latest} sudah versi terbaru"),
+                                            message: format!("IdleDeck v{latest} is up to date."),
                                             is_error: false,
                                         });
                                     }
@@ -276,7 +276,7 @@ pub fn spawn_updater(
                                             installer_path: path_str,
                                         }));
                                         emit(UpdateEvent::Toast {
-                                            message: format!("IdleDeck v{latest} siap dipasang — klik Pasang & Restart"),
+                                            message: format!("IdleDeck v{latest} is ready — click Install & Restart"),
                                             is_error: false,
                                         });
                                     }

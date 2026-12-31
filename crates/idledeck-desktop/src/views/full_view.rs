@@ -5,11 +5,13 @@ use rust_glass::context::Cursor;
 use rust_glass::input::Key;
 use rust_glass::prelude::*;
 
+use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
 use crate::widgets::{BtnVariant, deck_button, label_styled, paint_dot};
 
 pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
+    let lang = app.lang();
     let Some(slot) = app.engine.slots.iter().find(|s| s.slot_id == slot_id).cloned() else {
         app.close_full_view();
         return;
@@ -41,7 +43,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             let spacer = (ui.available_width() - ctrl_w).max(12.0);
             ui.space(spacer);
 
-            if deck_button(ui, pal, "Teman", BtnVariant::Secondary, Some(72.0), 34.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Friends", "Teman"), BtnVariant::Secondary, Some(72.0), 34.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id, command: "tap:160,7".into() });
             }
             if deck_button(ui, pal, "Game", BtnVariant::Secondary, Some(68.0), 34.0, None).clicked {
@@ -56,7 +58,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             if deck_button(ui, pal, ">", BtnVariant::Secondary, Some(38.0), 34.0, None).clicked {
                 step_focused_slot(app, 1);
             }
-            if deck_button(ui, pal, "Tutup · Esc", BtnVariant::Primary, Some(104.0), 34.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Close · Esc", "Tutup · Esc"), BtnVariant::Primary, Some(104.0), 34.0, None).clicked {
                 app.close_full_view();
             }
         });
@@ -140,15 +142,25 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
         if let Some(tex) = app.textures.get(&slot_id) {
             p.image(stage_r, Corner::Radius(12.0), tex.image_id, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
         } else {
-            let msg = ui.layout_text("Menunggu stream layar dari HP...", &TextStyle::new(13.5));
+            let msg = ui.layout_text(
+                tr(lang, "Waiting for live stream from phone...", "Menunggu stream layar dari HP..."),
+                &TextStyle::new(13.5),
+            );
             ui.painter().text_centered(stage_r, &msg, pal.muted, 1.0);
         }
         ui.painter().stroke(stage_r, Corner::Radius(12.0), 1.0, pal.border_strong);
 
-        // Subtle coordinate feedback badge in top-right of canvas
         let hint_txt = match app.last_touch_coords {
-            Some((x, y)) => format!("Touch ({x}, {y}) · Klik kanan = Back · Scroll = Zoom"),
-            None => "Kontrol scrcpy aktif · Klik/Geser · Klik kanan = Back · WASD / Space".into(),
+            Some((x, y)) => format!(
+                "Touch ({x}, {y}) · {}",
+                tr(lang, "Right-click = Back · Scroll = Zoom", "Klik kanan = Back · Scroll = Zoom")
+            ),
+            None => tr(
+                lang,
+                "Direct control active · Drag · Right-click = Back · WASD / Space",
+                "Kontrol langsung aktif · Klik/Geser · Klik kanan = Back · WASD / Space",
+            )
+            .into(),
         };
         let hl = ui.layout_text(&hint_txt, &TextStyle::new(11.0).weight(Weight::Medium));
         let pill_w = hl.size.x + 20.0;
@@ -177,7 +189,11 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             let field_w = (ui.available_width() - btns_w).max(160.0);
             let field = ui.add(
                 TextEdit::new(&mut app.keyboard_input)
-                    .hint("Ketik teks atau username lalu Enter untuk dikirim ke slot ini...")
+                    .hint(tr(
+                        lang,
+                        "Type text or username and press Enter...",
+                        "Ketik teks atau username lalu tekan Enter...",
+                    ))
                     .width(field_w)
                     .corner(9.0),
             );
@@ -185,13 +201,13 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             text_field_focused = field.focused || enter_hit;
             app.kb_input_focused = field.focused;
 
-            if deck_button(ui, pal, "Kirim", BtnVariant::Secondary, Some(72.0), 36.0, None).clicked
+            if deck_button(ui, pal, tr(lang, "Send", "Kirim"), BtnVariant::Secondary, Some(72.0), 36.0, None).clicked
                 && !app.keyboard_input.trim().is_empty()
             {
                 let txt = std::mem::take(&mut app.keyboard_input);
                 app.send_cmd(ClientMessage::SendInput { slot_id, command: format!("text:{txt}") });
             }
-            if (deck_button(ui, pal, "Kirim + Enter", BtnVariant::Primary, Some(112.0), 36.0, None).clicked || enter_hit)
+            if (deck_button(ui, pal, tr(lang, "Send + Enter", "Kirim + Enter"), BtnVariant::Primary, Some(112.0), 36.0, None).clicked || enter_hit)
                 && !app.keyboard_input.trim().is_empty()
             {
                 let txt = std::mem::take(&mut app.keyboard_input);
@@ -206,7 +222,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             if deck_button(ui, pal, "Space", BtnVariant::Secondary, Some(70.0), 36.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id, command: "key:62".into() });
             }
-            if deck_button(ui, pal, "Hapus", BtnVariant::Secondary, Some(74.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Del", "Hapus"), BtnVariant::Secondary, Some(74.0), 36.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id, command: "key:67".into() });
             }
         });

@@ -1,34 +1,43 @@
-//! Slot & Akun view — clean 5-slot management list matching IdleDeck Android.
+//! Slots & Accounts view — clean slot management list.
 
 use idledeck_proto::ClientMessage;
 use rust_glass::prelude::*;
 
+use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
 use crate::widgets::{BtnVariant, deck_button, label_styled, paint_dot};
 
 pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+    let lang = app.lang();
     let w = ui.available_width();
 
-    // Header row
     ui.horizontal(|ui| {
-        label_styled(ui, "Slot & Akun Roblox", 20.0, Weight::Bold, pal.text);
+        label_styled(ui, tr(lang, "Slots & Accounts", "Slot & Akun"), 20.0, Weight::Bold, pal.text);
         let gap = (ui.available_width() - 108.0).max(12.0);
         ui.space(gap);
-        if deck_button(ui, pal, "Segarkan", BtnVariant::Secondary, Some(100.0), 34.0, None).clicked {
+        if deck_button(ui, pal, tr(lang, "Refresh", "Segarkan"), BtnVariant::Secondary, Some(100.0), 34.0, None).clicked
+        {
             app.send_cmd(ClientMessage::RequestStatus);
         }
     });
     ui.space(4.0);
     let sub = if app.is_connected() {
         format!(
-            "{} slot terdeteksi di {}  ·  {} sedang berjalan",
+            "{} {} {}  ·  {} {}",
             app.engine.slots.len(),
-            if app.engine.device_name.is_empty() { "HP" } else { &app.engine.device_name },
-            app.engine.active_count()
+            tr(lang, "slots detected on", "slot terdeteksi di"),
+            if app.engine.device_name.is_empty() { "Phone" } else { &app.engine.device_name },
+            app.engine.active_count(),
+            tr(lang, "running", "sedang berjalan")
         )
     } else {
-        "Hubungkan HP atau buka Mode Simulator di Live Grid untuk melihat daftar slot.".into()
+        tr(
+            lang,
+            "Connect an IdleDeck Android device to view and manage slots.",
+            "Hubungkan perangkat IdleDeck Android untuk melihat dan mengelola slot.",
+        )
+        .into()
     };
     label_styled(ui, &sub, 12.5, Weight::Regular, pal.muted);
     ui.space(14.0);
@@ -38,7 +47,10 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         let empty = ui.allocate(vec2(w, 120.0));
         ui.painter().fill(empty, Corner::Radius(14.0), pal.card);
         ui.painter().stroke(empty, Corner::Radius(14.0), 1.0, pal.border);
-        let msg = ui.layout_text("Belum ada slot aktif. Sambungkan perangkat HP terlebih dahulu.", &TextStyle::new(13.0));
+        let msg = ui.layout_text(
+            tr(lang, "No active slots. Connect a phone first.", "Belum ada slot aktif. Hubungkan HP terlebih dahulu."),
+            &TextStyle::new(13.0),
+        );
         ui.painter().text_centered(empty, &msg, pal.muted, 1.0);
         return;
     }
@@ -50,7 +62,6 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
         let id = ui.make_id(("slot_card", slot.slot_id));
         ui.in_rect(id, card.shrink2(vec2(16.0, 12.0)), |ui| {
-            // Top row: Name + Slot #N + Rename + RAM
             ui.horizontal(|ui| {
                 label_styled(ui, slot.display_title(), 14.5, Weight::Bold, pal.text);
                 ui.space(4.0);
@@ -74,28 +85,31 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
             ui.space(4.0);
 
-            // Middle status line
             ui.horizontal(|ui| {
                 let d = ui.allocate(vec2(10.0, 16.0));
                 paint_dot(&mut ui.painter(), d.center(), 3.5, if slot.live { pal.success } else { pal.faint });
-                let st_txt = if slot.status_text.is_empty() { "Belum dibuka" } else { &slot.status_text };
+                let st_txt = if slot.status_text.is_empty() {
+                    tr(lang, "Stopped", "Belum dibuka")
+                } else {
+                    &slot.status_text
+                };
                 label_styled(ui, st_txt, 11.5, Weight::Medium, pal.muted);
 
                 if !slot.last_trim_text.is_empty() {
                     let tl = ui.layout_text(&slot.last_trim_text, &TextStyle::new(11.0));
                     let gap = (ui.available_width() - tl.size.x - 4.0).max(8.0);
                     ui.space(gap);
-                    let tr = ui.allocate(tl.size);
-                    ui.painter().text(tr.min, &tl, pal.faint);
+                    let tr_r = ui.allocate(tl.size);
+                    ui.painter().text(tr_r.min, &tl, pal.faint);
                 }
             });
 
             ui.space(8.0);
 
-            // Action buttons row
             let bw = ((ui.available_width() - 3.0 * 8.0) / 4.0).max(72.0);
             ui.horizontal(|ui| {
-                if deck_button(ui, pal, "Buka", BtnVariant::Secondary, Some(bw), 32.0, None).clicked {
+                if deck_button(ui, pal, tr(lang, "Open", "Buka"), BtnVariant::Secondary, Some(bw), 32.0, None).clicked
+                {
                     app.send_cmd(ClientMessage::ShowSlot { slot_id: slot.slot_id });
                 }
                 if deck_button(ui, pal, "Hide", BtnVariant::Secondary, Some(bw), 32.0, None).clicked {

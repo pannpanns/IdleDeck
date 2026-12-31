@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use idledeck_core::adb::{AdbDevice, AdbEvent, AdbRequest, ConsoleLine};
 use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent};
-use idledeck_core::config::{AppConfig, ConnectionKind, DeviceProfile, ThemeId};
+use idledeck_core::config::{AppConfig, ConnectionKind, DeviceProfile, Language, ThemeId};
 use idledeck_core::updater::{UpdateEvent, UpdateRequest, UpdateStatus};
 use idledeck_proto::{ClientMessage, EngineState, SlotSnapshot, extract_account_input, is_prefixed_alias};
 use rust_glass::prelude::*;
@@ -20,6 +20,14 @@ pub enum Tab {
     Performance,
     AdbScrcpy,
     Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    Theme,
+    Updates,
+    General,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -86,6 +94,7 @@ pub struct DeskApp {
     pub runtime: tokio::runtime::Runtime,
     pub config: AppConfig,
     pub tab: Tab,
+    pub settings_tab: SettingsTab,
     pub phase: ConnectionPhase,
     pub engine: EngineState,
     pub focused_slot: Option<i32>,
@@ -155,6 +164,7 @@ impl DeskApp {
             runtime,
             config,
             tab: Tab::LiveGrid,
+            settings_tab: SettingsTab::Theme,
             phase: ConnectionPhase::Disconnected,
             engine: EngineState::default(),
             focused_slot: None,
@@ -179,7 +189,7 @@ impl DeskApp {
             bundled_scrcpy_ready: bundled_ready,
             show_manual_paths: false,
             scrcpy_running: false,
-            scrcpy_summary: "Tidak berjalan".into(),
+            scrcpy_summary: "Idle".into(),
             switcher_open: false,
             add_device: AddDeviceModalState::default(),
             rename: RenameModalState::default(),
@@ -235,10 +245,19 @@ impl DeskApp {
         }
     }
 
+    pub fn lang(&self) -> Language {
+        self.config.language
+    }
+
+    pub fn tr(&self, en: &'static str, id: &'static str) -> &'static str {
+        crate::i18n::tr(self.config.language, en, id)
+    }
+
     pub fn set_theme(&mut self, theme: ThemeId, ctx: &mut Context) {
         self.config.theme = theme;
         self.save_config(ctx);
-        ctx.toast(Some(Icon::Check), format!("Tema: {}", theme.label()));
+        let prefix = self.tr("Theme", "Tema");
+        ctx.toast(Some(Icon::Check), format!("{prefix}: {}", theme.label()));
     }
 
     pub fn open_full_view(&mut self, slot_id: i32) {
@@ -272,7 +291,7 @@ impl DeskApp {
                 open: true,
                 editing_id: None,
                 kind: ConnectionKind::Tailscale,
-                name: "POCO X3 NFC".into(),
+                name: String::new(),
                 host: String::new(),
                 port_text: "8765".into(),
                 pin: String::new(),
@@ -331,10 +350,6 @@ impl DeskApp {
 
     pub fn is_connected(&self) -> bool {
         matches!(self.phase, ConnectionPhase::Connected { .. })
-    }
-
-    pub fn is_simulator(&self) -> bool {
-        matches!(self.phase, ConnectionPhase::Connected { is_simulator: true, .. })
     }
 
     pub fn selected_adb(&self) -> Option<String> {

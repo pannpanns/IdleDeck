@@ -160,7 +160,7 @@ pub fn hold_stop_button(ui: &mut Ui, pal: Palette, state: &mut HoldState, width:
     }
 
     let frac = state.progress();
-    let label = if r.held && !state.fired { "Tahan 1.2d..." } else { "Stop Semua" };
+    let label = if r.held && !state.fired { "Hold 1.2s..." } else { "Stop All" };
     let st = TextStyle::new(12.0).weight(Weight::Semibold);
     let layout = ui.layout_text(label, &st);
 

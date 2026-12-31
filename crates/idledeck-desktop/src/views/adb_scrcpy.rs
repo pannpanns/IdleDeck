@@ -6,6 +6,7 @@ use rust_glass::context::Cursor;
 use rust_glass::input::Key;
 use rust_glass::prelude::*;
 
+use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
 use crate::widgets::{
@@ -14,23 +15,46 @@ use crate::widgets::{
 };
 
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
+    let lang = app.lang();
     let total_w = ui.available_width().max(380.0);
 
-    // Header
     ui.horizontal(|ui| {
         label_styled(ui, "USB & ADB · scrcpy", 20.0, Weight::Bold, pal.text);
         ui.space((total_w - 490.0).max(12.0));
-        if deck_button(ui, pal, "Scan Ulang ADB", BtnVariant::Primary, None, 34.0, Some(Icon::Refresh)).clicked
+        if deck_button(
+            ui,
+            pal,
+            tr(lang, "Rescan ADB", "Scan Ulang ADB"),
+            BtnVariant::Primary,
+            None,
+            34.0,
+            Some(Icon::Refresh),
+        )
+        .clicked
         {
             app.send_adb(AdbRequest::ScanDevices);
         }
-        if deck_button(ui, pal, "Restart ADB Server", BtnVariant::Secondary, None, 34.0, None).clicked {
+        if deck_button(
+            ui,
+            pal,
+            tr(lang, "Restart ADB Server", "Restart ADB Server"),
+            BtnVariant::Secondary,
+            None,
+            34.0,
+            None,
+        )
+        .clicked
+        {
             app.send_adb(AdbRequest::RestartServer);
         }
     });
     label_styled(
         ui,
-        "Mirroring layar HP lewat USB / Wireless ADB dengan scrcpy & ADB bawaan + Terminal interaktif",
+        tr(
+            lang,
+            "Screen mirroring over USB / Wireless ADB with bundled scrcpy & interactive ADB terminal",
+            "Mirroring layar HP lewat USB / Wireless ADB dengan scrcpy & ADB bawaan + Terminal interaktif",
+        ),
         12.5,
         Weight::Regular,
         pal.muted,
@@ -55,16 +79,21 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
 }
 
 fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
+    let lang = app.lang();
     let devices = app.adb_devices.clone();
     let selected_serial = app.selected_adb();
 
-    // 1. Detected ADB devices card (auto-refreshed every 3s & immediately after adb connect)
+    // 1. Detected ADB devices
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
         ui.horizontal(|ui| {
-            label_styled(ui, "Perangkat ADB Terdeteksi", 14.5, Weight::Bold, pal.text);
+            label_styled(ui, tr(lang, "Detected ADB Devices", "Perangkat ADB Terdeteksi"), 14.5, Weight::Bold, pal.text);
             ui.space(8.0);
-            let cnt = format!("{} perangkat · auto-detect", devices.len());
+            let cnt = format!(
+                "{} {} · auto-detect",
+                devices.len(),
+                tr(lang, "device(s)", "perangkat")
+            );
             label_styled(
                 ui,
                 &cnt,
@@ -82,7 +111,11 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
             ui.in_rect("adb_empty", empty.shrink(12.0), |ui| {
                 label_wrapped(
                     ui,
-                    "Belum ada perangkat ADB terdeteksi. Colok kabel USB atau jalankan 'adb connect <IP>' di Terminal kanan — perangkat akan muncul otomatis.",
+                    tr(
+                        lang,
+                        "No ADB devices detected yet. Plug in a USB cable or run 'adb connect <IP>' in the terminal — devices appear automatically.",
+                        "Belum ada perangkat ADB terdeteksi. Colok kabel USB atau jalankan 'adb connect <IP>' di Terminal — perangkat muncul otomatis.",
+                    ),
                     12.0,
                     Weight::Regular,
                     pal.muted,
@@ -118,7 +151,7 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
                 let t_l = ui.layout_text(title, &t_st);
                 ui.painter().text(vec2(row.rect.min.x + 26.0, row.rect.min.y + 11.0), &t_l, pal.text);
 
-                let transport = if dev.is_wireless { "Wireless ADB" } else { "Kabel USB" };
+                let transport = if dev.is_wireless { "Wireless ADB" } else { "USB" };
                 let sub = format!("{} · {} · {}", dev.serial, transport, dev.state);
                 let s_st = TextStyle::new(11.0).mono();
                 let s_l = ui.layout_text(&sub, &s_st);
@@ -136,8 +169,16 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
 
         ui.add_enabled(has_ready, |ui| {
             ui.horizontal(|ui| {
-                if deck_button(ui, pal, "Buka scrcpy", BtnVariant::Primary, None, 34.0, Some(Icon::Desktop))
-                    .clicked
+                if deck_button(
+                    ui,
+                    pal,
+                    tr(lang, "Open scrcpy", "Buka scrcpy"),
+                    BtnVariant::Primary,
+                    None,
+                    34.0,
+                    Some(Icon::Desktop),
+                )
+                .clicked
                 {
                     app.send_adb(AdbRequest::LaunchScrcpy {
                         serial: sel_serial.clone(),
@@ -155,8 +196,16 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
             ui.space(6.0);
             ui.horizontal(|ui| {
                 if sel_wireless {
-                    if deck_button(ui, pal, "Putuskan Wireless", BtnVariant::DangerSoft, None, 32.0, None)
-                        .clicked
+                    if deck_button(
+                        ui,
+                        pal,
+                        tr(lang, "Disconnect Wireless", "Putuskan Wireless"),
+                        BtnVariant::DangerSoft,
+                        None,
+                        32.0,
+                        None,
+                    )
+                    .clicked
                     {
                         app.send_adb(AdbRequest::DisconnectWireless {
                             serial: sel_serial.clone(),
@@ -165,7 +214,7 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
                 } else if deck_button(
                     ui,
                     pal,
-                    "Aktifkan Wireless :5555",
+                    tr(lang, "Enable Wireless :5555", "Aktifkan Wireless :5555"),
                     BtnVariant::Secondary,
                     None,
                     32.0,
@@ -196,11 +245,11 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
 
     ui.space(12.0);
 
-    // 2. scrcpy settings (auto-sizing card + bundled scrcpy/ADB indicator!)
+    // 2. scrcpy settings
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
         ui.horizontal(|ui| {
-            label_styled(ui, "Pengaturan scrcpy", 14.5, Weight::Bold, pal.text);
+            label_styled(ui, tr(lang, "scrcpy Settings", "Pengaturan scrcpy"), 14.5, Weight::Bold, pal.text);
             ui.space(8.0);
             if app.scrcpy_running
                 && deck_button(ui, pal, "Stop scrcpy", BtnVariant::DangerSoft, None, 28.0, None).clicked
@@ -210,7 +259,7 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         });
         label_styled(
             ui,
-            &format!("Status scrcpy: {}", app.scrcpy_summary),
+            &format!("Status: {}", app.scrcpy_summary),
             11.5,
             Weight::Medium,
             if app.scrcpy_running { pal.success } else { pal.muted },
@@ -220,9 +269,17 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         let b_col = if app.bundled_scrcpy_ready { pal.success } else { pal.faint };
         paint_dot(&mut ui.painter(), vec2(bundle_row.min.x + 5.0, bundle_row.center().y), 3.5, b_col);
         let b_txt = if app.bundled_scrcpy_ready {
-            "scrcpy & ADB sudah terbundle — siap pakai tanpa isi path"
+            tr(
+                lang,
+                "Bundled scrcpy & ADB ready — no path setup needed",
+                "scrcpy & ADB bawaan siap pakai — tanpa isi path",
+            )
         } else {
-            "Memakai path ADB/scrcpy dari sistem atau path kustom"
+            tr(
+                lang,
+                "Using system or custom ADB / scrcpy path",
+                "Memakai path ADB / scrcpy dari sistem atau path manual",
+            )
         };
         let b_l = ui.layout_text(b_txt, &TextStyle::new(11.5).weight(Weight::Medium));
         ui.painter().text(
@@ -237,14 +294,12 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
             ScrcpyPreset::Balanced => 1,
             ScrcpyPreset::Sharp => 2,
         };
-        if let Some(i) = segmented_row(
-            ui,
-            pal,
-            &["Hemat 720p", "Seimbang 1080p", "Tajam Native"],
-            p_idx,
-            iw,
-            34.0,
-        ) {
+        let presets = [
+            tr(lang, "Saver 720p", "Hemat 720p"),
+            tr(lang, "Balanced 1080p", "Seimbang 1080p"),
+            tr(lang, "Sharp Native", "Tajam Native"),
+        ];
+        if let Some(i) = segmented_row(ui, pal, &presets, p_idx, iw, 34.0) {
             app.config.scrcpy.preset = match i {
                 0 => ScrcpyPreset::Low,
                 2 => ScrcpyPreset::Sharp,
@@ -255,19 +310,28 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
 
         ui.space(8.0);
         if ui
-            .add(Checkbox::new(&mut app.config.scrcpy.turn_screen_off, "Matikan layar HP saat mirror (-S)"))
+            .add(Checkbox::new(
+                &mut app.config.scrcpy.turn_screen_off,
+                tr(lang, "Turn phone screen off while mirroring (-S)", "Matikan layar HP saat mirror (-S)"),
+            ))
             .changed
         {
             app.save_config(ui.ctx);
         }
         if ui
-            .add(Checkbox::new(&mut app.config.scrcpy.stay_awake, "Cegah HP sleep saat USB tersambung (-w)"))
+            .add(Checkbox::new(
+                &mut app.config.scrcpy.stay_awake,
+                tr(lang, "Keep phone awake while plugged in (-w)", "Cegah HP sleep saat USB tersambung (-w)"),
+            ))
             .changed
         {
             app.save_config(ui.ctx);
         }
         if ui
-            .add(Checkbox::new(&mut app.config.scrcpy.no_audio, "Nonaktifkan audio mirror (--no-audio)"))
+            .add(Checkbox::new(
+                &mut app.config.scrcpy.no_audio,
+                tr(lang, "Disable audio forwarding (--no-audio)", "Nonaktifkan audio mirror (--no-audio)"),
+            ))
             .changed
         {
             app.save_config(ui.ctx);
@@ -275,9 +339,9 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
 
         ui.space(6.0);
         let toggle_lbl = if app.show_manual_paths {
-            "Sembunyikan Path Manual"
+            tr(lang, "Hide Custom Paths", "Sembunyikan Path Manual")
         } else {
-            "Ubah Path Manual (Opsional)"
+            tr(lang, "Custom Binary Paths (Optional)", "Ubah Path Manual (Opsional)")
         };
         if deck_button(ui, pal, toggle_lbl, BtnVariant::Ghost, None, 30.0, None).clicked {
             app.show_manual_paths = !app.show_manual_paths;
@@ -285,41 +349,44 @@ fn draw_left_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
 
         if app.show_manual_paths {
             ui.space(6.0);
-            label_styled(ui, "Path adb.exe", 11.5, Weight::Semibold, pal.secondary);
+            label_styled(ui, "adb.exe path", 11.5, Weight::Semibold, pal.secondary);
             ui.add(
                 TextEdit::new(&mut app.config.scrcpy.adb_path)
-                    .hint("Otomatis dari scrcpy bawaan")
+                    .hint(tr(lang, "Automatic from bundled tools", "Otomatis dari tools bawaan"))
                     .width(iw)
                     .corner(9.0),
             );
             ui.space(4.0);
-            label_styled(ui, "Path scrcpy.exe", 11.5, Weight::Semibold, pal.secondary);
+            label_styled(ui, "scrcpy.exe path", 11.5, Weight::Semibold, pal.secondary);
             ui.add(
                 TextEdit::new(&mut app.config.scrcpy.scrcpy_path)
-                    .hint("Otomatis dari scrcpy bawaan")
+                    .hint(tr(lang, "Automatic from bundled tools", "Otomatis dari tools bawaan"))
                     .width(iw)
                     .corner(9.0),
             );
             ui.space(6.0);
-            if deck_button(ui, pal, "Simpan Path", BtnVariant::Secondary, None, 32.0, Some(Icon::Check)).clicked {
+            if deck_button(ui, pal, tr(lang, "Save Paths", "Simpan Path"), BtnVariant::Secondary, None, 32.0, Some(Icon::Check))
+                .clicked
+            {
                 app.save_config(ui.ctx);
                 app.send_adb(AdbRequest::UpdateBinaries {
                     adb_path: app.config.scrcpy.adb_path.clone(),
                     scrcpy_path: app.config.scrcpy.scrcpy_path.clone(),
                 });
-                ui.ctx.toast(Some(Icon::Check), "Path ADB & scrcpy disimpan");
+                ui.ctx.toast(Some(Icon::Check), tr(lang, "Paths saved", "Path ADB & scrcpy disimpan"));
             }
         }
     });
 }
 
 fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32, term_h: f32) {
+    let lang = app.lang();
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
         let target_serial = app.selected_adb();
 
         ui.horizontal(|ui| {
-            label_styled(ui, "Terminal ADB Interaktif", 14.5, Weight::Bold, pal.text);
+            label_styled(ui, tr(lang, "Interactive ADB Terminal", "Terminal ADB Interaktif"), 14.5, Weight::Bold, pal.text);
             ui.space(8.0);
             let tgt = target_serial
                 .as_deref()
@@ -327,7 +394,8 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
                 .unwrap_or_else(|| "global".into());
             label_styled(ui, &tgt, 11.5, Weight::Medium, pal.muted);
             ui.space((iw - 340.0).max(8.0));
-            if deck_button(ui, pal, "Salin", BtnVariant::Ghost, None, 28.0, Some(Icon::Copy)).clicked {
+            if deck_button(ui, pal, tr(lang, "Copy", "Salin"), BtnVariant::Ghost, None, 28.0, Some(Icon::Copy)).clicked
+            {
                 let dump: String = app
                     .adb_console
                     .iter()
@@ -335,10 +403,10 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
                     .collect::<Vec<_>>()
                     .join("\n");
                 if dump.is_empty() {
-                    ui.ctx.toast(Some(Icon::Info), "Output terminal masih kosong");
+                    ui.ctx.toast(Some(Icon::Info), tr(lang, "Terminal output is empty", "Output terminal masih kosong"));
                 } else {
                     ui.ctx.copy_text(dump);
-                    ui.ctx.toast(Some(Icon::Check), "Output terminal disalin");
+                    ui.ctx.toast(Some(Icon::Check), tr(lang, "Terminal output copied", "Output terminal disalin"));
                 }
             }
             if deck_button(ui, pal, "Clear", BtnVariant::Ghost, None, 28.0, None).clicked {
@@ -361,14 +429,16 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
                 if let Some(s) = app.selected_adb() {
                     app.send_adb(AdbRequest::StartShizuku { serial: s });
                 } else {
-                    ui.ctx.toast(Some(Icon::Warning), "Pilih perangkat ADB terlebih dahulu");
+                    ui.ctx.toast(
+                        Some(Icon::Warning),
+                        tr(lang, "Select an ADB device first", "Pilih perangkat ADB terlebih dahulu"),
+                    );
                 }
             }
-            if deck_button(ui, pal, "Cek Suhu", BtnVariant::Secondary, None, 28.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Battery Info", "Cek Baterai"), BtnVariant::Secondary, None, 28.0, None)
+                .clicked
+            {
                 run_quick(app, "shell dumpsys battery", true);
-            }
-            if deck_button(ui, pal, "Stop Roblox", BtnVariant::DangerSoft, None, 28.0, None).clicked {
-                run_quick(app, "shell am force-stop com.roblox.client", true);
             }
         });
 
@@ -383,7 +453,11 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
                 if lines.is_empty() {
                     label_wrapped(
                         ui,
-                        "Siap menjalankan perintah ADB. Ketik perintah lalu tekan Enter (contoh: adb connect 192.168.0.85, devices -l, shell dumpsys battery).",
+                        tr(
+                            lang,
+                            "Ready for ADB commands. Type a command and press Enter (e.g. adb connect 192.168.1.50, devices -l, shell dumpsys battery).",
+                            "Siap menjalankan perintah ADB. Ketik perintah lalu tekan Enter (mis. adb connect 192.168.1.50, devices -l, shell dumpsys battery).",
+                        ),
                         11.5,
                         Weight::Regular,
                         pal.faint,
@@ -408,20 +482,23 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
 
         ui.space(8.0);
         let input_w = (iw - 110.0).max(160.0);
-        // Detect Enter BEFORE TextEdit consumes Key::Enter and drops focus!
         let enter_pressed = app.adb_input_focused && ui.ctx.input.key(Key::Enter);
         let mut submit = enter_pressed;
         let mut te_id = None;
         ui.horizontal(|ui| {
             let te = ui.add(
                 TextEdit::new(&mut app.adb_cmd_input)
-                    .hint("Ketik perintah adb lalu Enter (mis. adb connect 192.168.0.85)")
+                    .hint(tr(
+                        lang,
+                        "Type an adb command and press Enter (e.g. adb connect 192.168.1.50)",
+                        "Ketik perintah adb lalu tekan Enter (mis. adb connect 192.168.1.50)",
+                    ))
                     .width(input_w)
                     .corner(9.0),
             );
             te_id = Some(te.id);
             app.adb_input_focused = te.focused;
-            if deck_button(ui, pal, "Jalankan", BtnVariant::Primary, Some(98.0), 36.0, Some(Icon::Play))
+            if deck_button(ui, pal, tr(lang, "Run", "Jalankan"), BtnVariant::Primary, Some(98.0), 36.0, Some(Icon::Play))
                 .clicked
             {
                 submit = true;
@@ -436,7 +513,6 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
                     raw_command: cmd,
                 });
             }
-            // Keep terminal input focused after pressing Enter for rapid multi-command entry
             if enter_pressed
                 && let Some(id) = te_id
             {
