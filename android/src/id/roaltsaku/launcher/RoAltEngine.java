@@ -14,6 +14,7 @@ import android.view.MotionEvent;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.util.concurrent.ConcurrentHashMap;
 import android.os.Binder;
 import android.os.Handler;
@@ -1601,6 +1602,10 @@ public class RoAltEngine extends Binder {
     }
 
     private void sendSlotInput(int slotId, String action) throws IOException {
+        if (slotId == Protocol.PHONE_SCREEN_SLOT_ID) {
+            sendMainDisplayInput(action);
+            return;
+        }
         SlotInfo slot = slotById.get(slotId);
         if (slot == null || slot.taskId < 0 || slot.displayId < 0 || slot.pid <= 0) {
             throw new IOException("Aplikasi belum berjalan pada slot ini.");
@@ -1650,6 +1655,58 @@ public class RoAltEngine extends Binder {
         else if ("left".equals(action)) cmd("/system/bin/input", "-d", d, "keyevent", "--longpress", "29");
         else if ("right".equals(action)) cmd("/system/bin/input", "-d", d, "keyevent", "--longpress", "32");
         else cmd("/system/bin/input", "-d", d, "tap", "270", "480");
+    }
+
+    private void sendMainDisplayInput(String action) throws IOException {
+        if (action == null || action.isEmpty()) return;
+        if ("home".equals(action)) {
+            cmd("/system/bin/input", "keyevent", "3");
+        } else if ("back".equals(action)) {
+            cmd("/system/bin/input", "keyevent", "4");
+        } else if ("recents".equals(action)) {
+            cmd("/system/bin/input", "keyevent", "187");
+        } else if ("wake".equals(action)) {
+            cmd("/system/bin/input", "keyevent", "224");
+        } else if ("power".equals(action)) {
+            cmd("/system/bin/input", "keyevent", "26");
+        } else if ("vol_up".equals(action)) {
+            cmd("/system/bin/input", "keyevent", "24");
+        } else if ("vol_down".equals(action)) {
+            cmd("/system/bin/input", "keyevent", "25");
+        } else if ("notif".equals(action)) {
+            cmd("/system/bin/cmd", "statusbar", "expand-notifications");
+        } else if ("open_play".equals(action)) {
+            cmd("/system/bin/am", "start", "-a", "android.intent.action.VIEW",
+                    "-d", "market://details?id=" + ROBLOX_PKG);
+        } else if ("open_idledeck".equals(action)) {
+            cmd("/system/bin/am", "start", "-n", "id.roaltsaku.launcher/.MainActivity");
+        } else if ("open_tailscale".equals(action)) {
+            cmd("/system/bin/monkey", "-p", "com.tailscale.ipn", "-c", "android.intent.category.LAUNCHER", "1");
+        } else if ("open_shizuku".equals(action)) {
+            cmd("/system/bin/monkey", "-p", "moe.shizuku.privileged.api", "-c", "android.intent.category.LAUNCHER", "1");
+        } else if ("open_settings".equals(action)) {
+            cmd("/system/bin/am", "start", "-a", "android.settings.SETTINGS");
+        } else if (action.startsWith("key:")) {
+            String code = action.substring(4).trim();
+            if (code.matches("\\d{1,3}")) {
+                cmd("/system/bin/input", "keyevent", code);
+            }
+        } else if (action.startsWith("typeenter:")) {
+            String safe = action.substring(10).replaceAll("[^A-Za-z0-9_@.\\-!? ]", "").trim();
+            if (!safe.isEmpty()) {
+                cmd("/system/bin/input", "text", safe.replace(" ", "%s"));
+                try { Thread.sleep(240); } catch (InterruptedException ignored) {}
+                cmd("/system/bin/input", "keyevent", "66");
+            }
+        } else if (action.startsWith("text:")) {
+            String safe = action.substring(5).replaceAll("[^A-Za-z0-9_@.\\-!? ]", "").trim();
+            if (!safe.isEmpty()) cmd("/system/bin/input", "text", safe.replace(" ", "%s"));
+        } else if ("enter".equals(action)) {
+            cmd("/system/bin/input", "keyevent", "66");
+        } else if ("clear".equals(action)) {
+            cmd("/system/bin/input", "keyevent", "123");
+            cmd("/system/bin/input", "keyevent", "--longpress", "67");
+        }
     }
 
     private synchronized void setAutoDock(boolean enabled) {
@@ -2621,7 +2678,107 @@ public class RoAltEngine extends Binder {
         return root.toString();
     }
 
+    private static int readLeInt(byte[] b, int off) {
+        return (b[off] & 0xFF)
+                | ((b[off + 1] & 0xFF) << 8)
+                | ((b[off + 2] & 0xFF) << 16)
+                | ((b[off + 3] & 0xFF) << 24);
+    }
+
+    private byte[] encodeBitmapScaledJpeg(Bitmap bmp, int maxDimLimit, int quality, int[] outDims) {
+        Bitmap scaled = bmp;
+        try {
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            int maxDim = Math.max(w, h);
+            if (maxDimLimit > 0 && maxDim > maxDimLimit) {
+                float ratio = (float) maxDimLimit / (float) maxDim;
+                int nw = Math.max(1, Math.round(w * ratio));
+                int nh = Math.max(1, Math.round(h * ratio));
+                scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true);
+                w = nw;
+                h = nh;
+            }
+            if (outDims != null && outDims.length >= 2) {
+                outDims[0] = w;
+                outDims[1] = h;
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream(49152);
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out);
+            return out.toByteArray();
+        } finally {
+            if (scaled != bmp) scaled.recycle();
+            bmp.recycle();
+        }
+    }
+
+    private byte[] captureMainDisplayJpeg(int maxDimLimit, int quality, int[] outDims) {
+        int q = Math.max(45, Math.min(92, quality <= 0 ? 78 : quality));
+        int capMax = maxDimLimit <= 0 ? 960 : Math.min(1280, Math.max(480, maxDimLimit));
+
+        // Fast path: raw RGBA screencap (avoids PNG encode + decode overhead -> ~2-3x faster)
+        Process proc = null;
+        try {
+            ProcessBuilder pb = new ProcessBuilder("/system/bin/screencap");
+            pb.environment().remove("CLASSPATH");
+            proc = pb.start();
+            ByteArrayOutputStream rawOut = new ByteArrayOutputStream(1024 * 1024);
+            try (InputStream is = proc.getInputStream()) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = is.read(buf)) != -1) rawOut.write(buf, 0, n);
+            }
+            if (proc.waitFor() == 0 && rawOut.size() >= 16) {
+                byte[] raw = rawOut.toByteArray();
+                int w = readLeInt(raw, 0);
+                int h = readLeInt(raw, 4);
+                int fmt = readLeInt(raw, 8);
+                if (fmt == 1 && w > 0 && h > 0 && w <= 4096 && h <= 4096) {
+                    long pixelBytes = (long) w * (long) h * 4L;
+                    int hdr = (raw.length == 16 + pixelBytes) ? 16
+                            : (raw.length == 12 + pixelBytes) ? 12 : -1;
+                    if (hdr > 0) {
+                        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(raw, hdr, (int) pixelBytes));
+                        return encodeBitmapScaledJpeg(bmp, capMax, q, outDims);
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            Log.w(TAG, "Raw screencap failed, falling back to PNG", ex);
+        } finally {
+            if (proc != null) proc.destroy();
+        }
+
+        // Fallback: screencap -p
+        Process pngProc = null;
+        try {
+            ProcessBuilder pb = new ProcessBuilder("/system/bin/screencap", "-p");
+            pb.environment().remove("CLASSPATH");
+            pngProc = pb.start();
+            ByteArrayOutputStream raw = new ByteArrayOutputStream(262144);
+            try (InputStream is = pngProc.getInputStream()) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = is.read(buf)) != -1) raw.write(buf, 0, n);
+            }
+            if (pngProc.waitFor() != 0 || raw.size() < 128) return null;
+            byte[] png = raw.toByteArray();
+            Bitmap bmp = BitmapFactory.decodeByteArray(png, 0, png.length);
+            if (bmp == null) return null;
+            return encodeBitmapScaledJpeg(bmp, capMax, q, outDims);
+        } catch (Exception ex) {
+            Log.w(TAG, "PNG screencap fallback failed", ex);
+            return null;
+        } finally {
+            if (pngProc != null) pngProc.destroy();
+        }
+    }
+
     private byte[] captureDisplayJpeg(int slotId, int maxWidth, int quality, int[] outDims) {
+        if (slotId == Protocol.PHONE_SCREEN_SLOT_ID) {
+            return captureMainDisplayJpeg(maxWidth, quality, outDims);
+        }
         Preview p = previews.get(slotId);
         if (p == null || p.display <= 0) return null;
         int q = Math.max(40, Math.min(96, quality <= 0 ? 78 : quality));
@@ -2670,12 +2827,26 @@ public class RoAltEngine extends Binder {
     }
 
     private boolean injectNormalizedTouch(int slotId, int displayId, int actionCode, float u, float v) {
-        Preview target = previews.get(slotId);
-        if (target == null || target.display <= 0) return false;
-        int disp = (displayId > 0 && target.display == displayId) ? displayId : target.display;
+        int disp;
         android.graphics.Point size = new android.graphics.Point();
-        target.screen.getRealSize(size);
-        if (!target.screen.isValid() || size.x <= 0 || size.y <= 0) return false;
+        if (slotId == Protocol.PHONE_SCREEN_SLOT_ID) {
+            disp = android.view.Display.DEFAULT_DISPLAY;
+            try {
+                DisplayManager dm = shellContext().getSystemService(DisplayManager.class);
+                android.view.Display d0 = dm != null ? dm.getDisplay(android.view.Display.DEFAULT_DISPLAY) : null;
+                if (d0 == null || !d0.isValid()) return false;
+                d0.getRealSize(size);
+            } catch (Exception ex) {
+                return false;
+            }
+        } else {
+            Preview target = previews.get(slotId);
+            if (target == null || target.display <= 0) return false;
+            disp = (displayId > 0 && target.display == displayId) ? displayId : target.display;
+            target.screen.getRealSize(size);
+            if (!target.screen.isValid()) return false;
+        }
+        if (size.x <= 0 || size.y <= 0) return false;
         float cu = Float.isFinite(u) ? Math.max(0f, Math.min(1f, u)) : 0.5f;
         float cv = Float.isFinite(v) ? Math.max(0f, Math.min(1f, v)) : 0.5f;
         float x = cu * size.x;
@@ -2722,22 +2893,43 @@ public class RoAltEngine extends Binder {
     }
 
     private boolean injectNormalizedSwipe(int slotId, int displayId, float u1, float v1, float u2, float v2, int durationMs) {
-        Preview target = previews.get(slotId);
-        if (target == null || target.display <= 0) return false;
-        int disp = (displayId > 0 && target.display == displayId) ? displayId : target.display;
+        int disp;
         android.graphics.Point size = new android.graphics.Point();
-        target.screen.getRealSize(size);
-        if (!target.screen.isValid() || size.x <= 0 || size.y <= 0) return false;
+        if (slotId == Protocol.PHONE_SCREEN_SLOT_ID) {
+            disp = android.view.Display.DEFAULT_DISPLAY;
+            try {
+                DisplayManager dm = shellContext().getSystemService(DisplayManager.class);
+                android.view.Display d0 = dm != null ? dm.getDisplay(android.view.Display.DEFAULT_DISPLAY) : null;
+                if (d0 == null || !d0.isValid()) return false;
+                d0.getRealSize(size);
+            } catch (Exception ex) {
+                return false;
+            }
+        } else {
+            Preview target = previews.get(slotId);
+            if (target == null || target.display <= 0) return false;
+            disp = (displayId > 0 && target.display == displayId) ? displayId : target.display;
+            target.screen.getRealSize(size);
+            if (!target.screen.isValid()) return false;
+        }
+        if (size.x <= 0 || size.y <= 0) return false;
         int x1 = Math.round(Math.max(0f, Math.min(1f, u1)) * size.x);
         int y1 = Math.round(Math.max(0f, Math.min(1f, v1)) * size.y);
         int x2 = Math.round(Math.max(0f, Math.min(1f, u2)) * size.x);
         int y2 = Math.round(Math.max(0f, Math.min(1f, v2)) * size.y);
         int dur = Math.max(40, Math.min(1500, durationMs <= 0 ? 180 : durationMs));
         try {
-            cmd("/system/bin/input", "-d", String.valueOf(disp), "swipe",
-                    String.valueOf(x1), String.valueOf(y1),
-                    String.valueOf(x2), String.valueOf(y2),
-                    String.valueOf(dur));
+            if (disp == android.view.Display.DEFAULT_DISPLAY) {
+                cmd("/system/bin/input", "swipe",
+                        String.valueOf(x1), String.valueOf(y1),
+                        String.valueOf(x2), String.valueOf(y2),
+                        String.valueOf(dur));
+            } else {
+                cmd("/system/bin/input", "-d", String.valueOf(disp), "swipe",
+                        String.valueOf(x1), String.valueOf(y1),
+                        String.valueOf(x2), String.valueOf(y2),
+                        String.valueOf(dur));
+            }
             return true;
         } catch (Exception ex) {
             Log.w(TAG, "injectNormalizedSwipe failed", ex);

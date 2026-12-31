@@ -162,6 +162,35 @@ public final class RemoteServer {
                     continue;
                 }
 
+                // Live Phone Screen (Display 0) works anytime, even with 0 Roblox slots open
+                if (focusedSlot != null && focusedSlot == Protocol.PHONE_SCREEN_SLOT_ID) {
+                    long startMs = System.currentTimeMillis();
+                    int targetWidth = Math.min(1280, Math.max(640, maxWidth));
+                    int targetQuality = Math.min(90, Math.max(58, quality));
+                    int fps = Math.max(1, Math.min(12, focusFps));
+                    long frameIntervalMs = 1000L / fps;
+                    int[] dims = new int[2];
+                    byte[] jpeg = RemoteBridge.captureSlotFrameJpeg(
+                            Protocol.PHONE_SCREEN_SLOT_ID, targetWidth, targetQuality, dims);
+                    if (jpeg != null && jpeg.length > 0 && dims[0] > 0 && dims[1] > 0) {
+                        JSONObject frameMsg = new JSONObject();
+                        frameMsg.put("type", "frame");
+                        frameMsg.put("slot_id", Protocol.PHONE_SCREEN_SLOT_ID);
+                        frameMsg.put("width", dims[0]);
+                        frameMsg.put("height", dims[1]);
+                        frameMsg.put("jpeg_b64", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+                        String text = frameMsg.toString();
+                        for (ClientSession c : authed) {
+                            if (c.focusedSlot != null && c.focusedSlot == Protocol.PHONE_SCREEN_SLOT_ID) {
+                                c.sendText(text);
+                            }
+                        }
+                    }
+                    long elapsed = System.currentTimeMillis() - startMs;
+                    Thread.sleep(Math.max(30L, frameIntervalMs - elapsed));
+                    continue;
+                }
+
                 JSONObject raw = RemoteBridge.getLastRawState();
                 if (raw == null) {
                     Thread.sleep(300L);

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 8765;
+/// Special slot_id reserved for full Android main screen (Display 0) live control.
+pub const PHONE_SCREEN_SLOT_ID: i32 = -100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

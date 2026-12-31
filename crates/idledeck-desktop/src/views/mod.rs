@@ -1,10 +1,11 @@
-//! All 6 IdleDeck Desktop views plus the shared Glass Sidebar / collapsed Rail.
+//! All 7 IdleDeck Desktop views plus the shared Glass Sidebar / collapsed Rail.
 
 pub mod adb_scrcpy;
 pub mod automation;
 pub mod full_view;
 pub mod live_grid;
 pub mod performance;
+pub mod phone_screen;
 pub mod settings;
 pub mod slots;
 
@@ -54,6 +55,7 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
     let items = [
         (Tab::LiveGrid, Icon::Grid, tr(lang, "Live Grid", "Live Grid")),
+        (Tab::PhoneScreen, Icon::Smartphone, tr(lang, "Phone Screen", "Layar HP")),
         (Tab::Slots, Icon::User, tr(lang, "Slots & Accounts", "Slot & Akun")),
         (Tab::Automation, Icon::Repeat, tr(lang, "Automation", "Otomasi")),
         (Tab::Performance, Icon::Sliders, tr(lang, "Performance", "Performa")),
@@ -84,8 +86,7 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             ui.ctx.cursor = Cursor::Pointer;
         }
         if r.pressed || r.clicked {
-            app.tab = tab;
-            app.close_full_view();
+            app.select_tab(tab);
             ui.ctx.request_relayout();
         }
         let hov = ui.ctx.animate_bool(r.id.with("hov"), r.hovered && !active, Tuning::new(0.16, 1.0));
@@ -208,9 +209,10 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     ui.painter().fill(div, 0.0, pal.border);
     ui.space(10.0);
 
-    // 6 Navigation Items with smooth sliding spring active indicator
+    // 7 Navigation Items with smooth sliding spring active indicator
     let nav_items = [
         (Tab::LiveGrid, Icon::Grid, tr(lang, "Live Grid", "Live Grid")),
+        (Tab::PhoneScreen, Icon::Smartphone, tr(lang, "Phone Screen", "Layar HP")),
         (Tab::Slots, Icon::User, tr(lang, "Slots & Accounts", "Slot & Akun")),
         (Tab::Automation, Icon::Repeat, tr(lang, "Automation", "Otomasi")),
         (Tab::Performance, Icon::Sliders, tr(lang, "Performance", "Performa")),
@@ -240,8 +242,7 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             ui.ctx.cursor = Cursor::Pointer;
         }
         if r.pressed || r.clicked {
-            app.tab = tab;
-            app.close_full_view();
+            app.select_tab(tab);
             ui.ctx.request_relayout();
         }
         let hov = ui.ctx.animate_bool(r.id.with("hov"), r.hovered && !active, Tuning::new(0.16, 1.0));
@@ -304,9 +305,8 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             ui.ctx.cursor = Cursor::Pointer;
         }
         if ur.clicked {
-            app.tab = Tab::Settings;
             app.settings_tab = SettingsTab::Updates;
-            app.close_full_view();
+            app.select_tab(Tab::Settings);
         }
         let lay = ui.layout_text(&lbl, &TextStyle::new(11.5).weight(Weight::Semibold));
         let mut p = ui.painter();

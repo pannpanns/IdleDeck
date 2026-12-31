@@ -156,11 +156,12 @@ impl DeskApp {
     fn current_view_key(&self) -> u32 {
         let tab_num = match self.tab {
             Tab::LiveGrid => 1,
-            Tab::Slots => 2,
-            Tab::Automation => 3,
-            Tab::Performance => 4,
-            Tab::AdbScrcpy => 5,
-            Tab::Settings => 6,
+            Tab::PhoneScreen => 2,
+            Tab::Slots => 3,
+            Tab::Automation => 4,
+            Tab::Performance => 5,
+            Tab::AdbScrcpy => 6,
+            Tab::Settings => 7,
         };
         if let Some(slot_id) = self.focused_slot {
             1000 + (slot_id.unsigned_abs() & 0xFFFF)
@@ -253,21 +254,22 @@ impl App for DeskApp {
                 let target_tab = if ctx.input.take_key(Key::Char('1')) {
                     Some(Tab::LiveGrid)
                 } else if ctx.input.take_key(Key::Char('2')) {
-                    Some(Tab::Slots)
+                    Some(Tab::PhoneScreen)
                 } else if ctx.input.take_key(Key::Char('3')) {
-                    Some(Tab::Automation)
+                    Some(Tab::Slots)
                 } else if ctx.input.take_key(Key::Char('4')) {
-                    Some(Tab::Performance)
+                    Some(Tab::Automation)
                 } else if ctx.input.take_key(Key::Char('5')) {
-                    Some(Tab::AdbScrcpy)
+                    Some(Tab::Performance)
                 } else if ctx.input.take_key(Key::Char('6')) {
+                    Some(Tab::AdbScrcpy)
+                } else if ctx.input.take_key(Key::Char('7')) {
                     Some(Tab::Settings)
                 } else {
                     None
                 };
                 if let Some(t) = target_tab {
-                    self.tab = t;
-                    self.close_full_view();
+                    self.select_tab(t);
                 }
             }
         }
@@ -306,14 +308,18 @@ impl App for DeskApp {
         };
 
         let focused = self.focused_slot;
+        let is_phone_screen = focused.is_none() && self.tab == Tab::PhoneScreen;
         region(ctx, "idledeck_main", main_rect, |ui| {
             ui.opacity = if self.config.reduce_motion { 1.0 } else { vt.max(0.05) };
             if let Some(slot_id) = focused {
                 views::full_view::draw(self, ui, pal, slot_id);
+            } else if is_phone_screen {
+                views::phone_screen::draw(self, ui, pal);
             } else {
                 ScrollArea::new().id("main_content_scroll").show(ui, |ui| {
                     ui.padded(vec2(6.0, 6.0), |ui| match self.tab {
                         Tab::LiveGrid => views::live_grid::draw(self, ui, pal),
+                        Tab::PhoneScreen => {}
                         Tab::Slots => views::slots::draw(self, ui, pal),
                         Tab::Automation => views::automation::draw(ui, self, pal),
                         Tab::Performance => views::performance::draw(ui, self, pal),

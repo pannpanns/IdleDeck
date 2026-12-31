@@ -15,6 +15,7 @@ use crate::widgets::HoldState;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     LiveGrid,
+    PhoneScreen,
     Slots,
     Automation,
     Performance,
@@ -230,13 +231,30 @@ impl DeskApp {
 
     pub fn push_stream_settings(&self) {
         let (grid_fps, focus_fps, max_width, quality) = self.config.stream_preset.stream_params();
+        let effective_focus = if self.focused_slot.is_some() {
+            self.focused_slot
+        } else if self.tab == Tab::PhoneScreen {
+            Some(idledeck_proto::PHONE_SCREEN_SLOT_ID)
+        } else {
+            None
+        };
         self.send_action(ControllerAction::SetStreamFocus {
-            focused_slot: self.focused_slot,
+            focused_slot: effective_focus,
             grid_fps,
             focus_fps,
             max_width,
             quality,
         });
+    }
+
+    pub fn select_tab(&mut self, tab: Tab) {
+        let changed = self.tab != tab || self.focused_slot.is_some();
+        self.tab = tab;
+        self.focused_slot = None;
+        self.last_touch_coords = None;
+        if changed {
+            self.push_stream_settings();
+        }
     }
 
     pub fn save_config(&self, ctx: &mut Context) {
