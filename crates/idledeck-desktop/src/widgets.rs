@@ -1,5 +1,6 @@
 //! Reusable IdleDeck UI widgets built cleanly on rust-glass primitives.
 
+use rust_glass::Painter;
 use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
 

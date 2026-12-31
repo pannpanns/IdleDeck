@@ -22,6 +22,7 @@ pub fn draw_all(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
 fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
     let mut open = app.switcher_open;
+    let mut close_now = false;
     let mut edit_target: Option<DeviceProfile> = None;
     let mut open_new = false;
 
@@ -70,7 +71,7 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
                     app.config.active_device_id = Some(dev.id.clone());
                     app.save_config(ui.ctx);
                     app.send_action(ControllerAction::ConnectDevice(dev.clone()));
-                    open = false;
+                    close_now = true;
                 }
 
                 let t1 = ui.layout_text(&dev.name, &TextStyle::new(13.0).weight(Weight::Semibold));
@@ -119,23 +120,26 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             }
             if deck_button(ui, pal, "Mode Simulator", BtnVariant::Secondary, None, 36.0, None).clicked {
                 app.send_action(ControllerAction::EnableSimulator);
-                open = false;
+                close_now = true;
             }
             if app.is_connected()
                 && deck_button(ui, pal, "Putuskan", BtnVariant::DangerSoft, None, 36.0, None).clicked
             {
                 app.send_action(ControllerAction::Disconnect);
-                open = false;
+                close_now = true;
             }
         });
         ui.space(6.0);
         ui.horizontal_right(|ui| {
             if deck_button(ui, pal, "Tutup", BtnVariant::Ghost, Some(84.0), 32.0, None).clicked {
-                open = false;
+                close_now = true;
             }
         });
     });
 
+    if close_now {
+        open = false;
+    }
     app.switcher_open = open;
     if let Some(dev) = edit_target {
         app.open_add_device_modal(Some(&dev));
@@ -146,6 +150,7 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
 fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
     let mut open = app.add_device.open;
+    let mut close_now = false;
     let mut do_test = false;
     let mut do_save = false;
 
@@ -265,7 +270,7 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             let gap = (ui.available_width() - 252.0).max(8.0);
             ui.space(gap);
             if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(78.0), 36.0, None).clicked {
-                open = false;
+                close_now = true;
             }
             if deck_button(ui, pal, "Simpan & Hubungkan", BtnVariant::Primary, Some(164.0), 36.0, None).clicked
             {
@@ -273,6 +278,10 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             }
         });
     });
+
+    if close_now {
+        open = false;
+    }
 
     if do_test || do_save {
         let host = app.add_device.host.trim().to_string();
@@ -323,6 +332,7 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
 fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
     let mut open = app.rename.open;
+    let mut close_now = false;
     let mut do_reset = false;
     let mut do_save = false;
 
@@ -384,13 +394,17 @@ fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             let gap = (ui.available_width() - 180.0).max(8.0);
             ui.space(gap);
             if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(76.0), 36.0, None).clicked {
-                open = false;
+                close_now = true;
             }
             if deck_button(ui, pal, "Simpan", BtnVariant::Primary, Some(92.0), 36.0, None).clicked {
                 do_save = true;
             }
         });
     });
+
+    if close_now {
+        open = false;
+    }
 
     if do_reset {
         app.send_cmd(ClientMessage::SetAlias {
@@ -418,6 +432,7 @@ fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
 fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
     let mut open = app.guard_modal.open;
+    let mut close_now = false;
     let mut submit_enabled: Option<bool> = None;
 
     modal(ctx, Id::new("modal_guard"), &mut open, 500.0, |ui| {
@@ -470,13 +485,17 @@ fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             let gap = (ui.available_width() - 242.0).max(8.0);
             ui.space(gap);
             if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(74.0), 36.0, None).clicked {
-                open = false;
+                close_now = true;
             }
             if deck_button(ui, pal, "Simpan & Aktifkan", BtnVariant::Primary, Some(156.0), 36.0, None).clicked {
                 submit_enabled = Some(true);
             }
         });
     });
+
+    if close_now {
+        open = false;
+    }
 
     if let Some(en) = submit_enabled {
         app.send_cmd(ClientMessage::SetGuard {
@@ -500,6 +519,7 @@ fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
 fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
     let mut open = app.session_modal.open;
+    let mut close_now = false;
     let mut do_save = false;
 
     modal(ctx, Id::new("modal_session"), &mut open, 510.0, |ui| {
@@ -569,13 +589,17 @@ fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.space(14.0);
         ui.horizontal_right(|ui| {
             if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(80.0), 36.0, None).clicked {
-                open = false;
+                close_now = true;
             }
             if deck_button(ui, pal, "Simpan Opsi", BtnVariant::Primary, Some(122.0), 36.0, None).clicked {
                 do_save = true;
             }
         });
     });
+
+    if close_now {
+        open = false;
+    }
 
     if do_save {
         let waits = [30u32, 45, 60, 120, 300];
@@ -606,6 +630,7 @@ fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
 fn draw_install_apk(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
     let mut open = app.install_apk.open;
+    let mut close_now = false;
     let mut do_install = false;
 
     modal(ctx, Id::new("modal_install_apk"), &mut open, 480.0, |ui| {
@@ -647,7 +672,7 @@ fn draw_install_apk(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.space(14.0);
         ui.horizontal_right(|ui| {
             if deck_button(ui, pal, "Batal", BtnVariant::Ghost, Some(80.0), 36.0, None).clicked {
-                open = false;
+                close_now = true;
             }
             if deck_button(ui, pal, "Install Sekarang", BtnVariant::Primary, Some(144.0), 36.0, Some(Icon::Download))
                 .clicked
@@ -656,6 +681,10 @@ fn draw_install_apk(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             }
         });
     });
+
+    if close_now {
+        open = false;
+    }
 
     if do_install {
         let path = app.install_apk.apk_path.trim().to_string();
