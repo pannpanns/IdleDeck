@@ -93,14 +93,14 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
     }
 
     if resp.hovered && ui.ctx.input.scroll.y.abs() > 2.0 {
-        let dy = if ui.ctx.input.scroll.y > 0.0 { 0.18 } else { -0.18 };
+        let dy: f32 = if ui.ctx.input.scroll.y > 0.0 { 0.18 } else { -0.18 };
         app.send_cmd(ClientMessage::Swipe {
             slot_id,
             display_id: slot.display_id,
             u1: 0.5,
             v1: 0.5,
             u2: 0.5,
-            v2: (0.5 + dy).clamp(0.1, 0.9),
+            v2: (0.5_f32 + dy).clamp(0.1, 0.9),
             duration_ms: 140,
         });
     }

@@ -389,14 +389,14 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
             }
         }
         if stage_resp.hovered && ui.ctx.input.scroll.y.abs() > 2.0 {
-            let dy = if ui.ctx.input.scroll.y > 0.0 { 0.16 } else { -0.16 };
+            let dy: f32 = if ui.ctx.input.scroll.y > 0.0 { 0.16 } else { -0.16 };
             app.send_cmd(ClientMessage::Swipe {
                 slot_id: slot.slot_id,
                 display_id: slot.display_id,
                 u1: 0.5,
                 v1: 0.5,
                 u2: 0.5,
-                v2: (0.5 + dy).clamp(0.1, 0.9),
+                v2: (0.5_f32 + dy).clamp(0.1, 0.9),
                 duration_ms: 140,
             });
         }
