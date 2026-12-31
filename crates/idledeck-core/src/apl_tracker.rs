@@ -354,15 +354,26 @@ impl AplInventoryStore {
         let Some(def) = find_item_def(item_id) else {
             return;
         };
-        let acc = self.ensure_account(slot_id, account_name);
-        let entry = acc.items.entry(item_id.to_string()).or_insert(0);
+        let resolved_name = {
+            let acc = self.ensure_account(slot_id, account_name);
+            let entry = acc.items.entry(item_id.to_string()).or_insert(0);
+            if delta >= 0 {
+                *entry = entry.saturating_add(delta as u32);
+            } else {
+                let sub = (-delta) as u32;
+                *entry = entry.saturating_sub(sub);
+                if *entry == 0 {
+                    acc.items.remove(item_id);
+                }
+            }
+            acc.account_name.clone()
+        };
         if delta >= 0 {
-            *entry = entry.saturating_add(delta as u32);
             self.drop_log.insert(
                 0,
                 DropLogEntry {
                     timestamp_hms: now_hms(),
-                    account_name: acc.account_name.clone(),
+                    account_name: resolved_name,
                     item_id: def.id.to_string(),
                     item_name: def.name.to_string(),
                     rarity: def.rarity.label().to_string(),
@@ -371,12 +382,6 @@ impl AplInventoryStore {
             );
             if self.drop_log.len() > 120 {
                 self.drop_log.truncate(120);
-            }
-        } else {
-            let sub = (-delta) as u32;
-            *entry = entry.saturating_sub(sub);
-            if *entry == 0 {
-                acc.items.remove(item_id);
             }
         }
         self.save();
