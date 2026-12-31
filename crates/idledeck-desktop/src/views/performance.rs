@@ -33,11 +33,12 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     if total_w >= 860.0 {
         two_columns_top(
             ui,
+            app,
             total_w,
             0.56,
             16.0,
-            |ui, lw| draw_left_column(ui, app, pal, lw),
-            |ui, rw| draw_log_column(ui, app, pal, rw, 500.0),
+            |ui, app, lw| draw_left_column(ui, app, pal, lw),
+            |ui, app, rw| draw_log_column(ui, app, pal, rw, 500.0),
         );
     } else {
         draw_left_column(ui, app, pal, total_w);

@@ -194,7 +194,8 @@ impl App for SetupApp {
         let pal = Palette::of(ThemeId::ModernBlackGlass);
         pal.apply_to_context(ThemeId::ModernBlackGlass, ctx, true, false);
         ctx.clear_color = pal.bg;
-        ctx.background().fill(ctx.screen, 0.0, pal.bg);
+        let screen = ctx.screen;
+        ctx.background().fill(screen, 0.0, pal.bg);
 
         if self.task_rx.is_none() && ctx.input.take_key(Key::Escape) {
             ctx.host_commands.push(HostCommand::Close);

@@ -263,13 +263,14 @@ pub fn matte_card(ui: &mut Ui, pal: Palette, width: f32, radius: f32, f: impl Fn
 }
 
 /// Top-aligned 2-column layout (unlike `Ui::horizontal`, both columns always start at the exact same top Y).
-pub fn two_columns_top(
+pub fn two_columns_top<T>(
     ui: &mut Ui,
+    state: &mut T,
     total_w: f32,
     left_frac: f32,
     gap: f32,
-    left_fn: impl FnOnce(&mut Ui, f32),
-    right_fn: impl FnOnce(&mut Ui, f32),
+    left_fn: impl FnOnce(&mut Ui, &mut T, f32),
+    right_fn: impl FnOnce(&mut Ui, &mut T, f32),
 ) {
     let id = ui.next_id();
     let left_w = ((total_w - gap) * left_frac).floor().max(240.0);
@@ -279,12 +280,12 @@ pub fn two_columns_top(
     let (_, used_l) = ui.in_rect_sized(
         id.with("col_l"),
         Rect::from_min_size(start, vec2(left_w, 1.0e5)),
-        |ui| left_fn(ui, left_w),
+        |ui| left_fn(ui, state, left_w),
     );
     let (_, used_r) = ui.in_rect_sized(
         id.with("col_r"),
         Rect::from_min_size(start + vec2(left_w + gap, 0.0), vec2(right_w, 1.0e5)),
-        |ui| right_fn(ui, right_w),
+        |ui| right_fn(ui, state, right_w),
     );
     ui.allocate(vec2(total_w, used_l.y.max(used_r.y)));
 }
