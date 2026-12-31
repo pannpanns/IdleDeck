@@ -22,7 +22,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     let total_w = ui.available_width().max(380.0);
 
     label_styled(ui, tr(lang, "Performance", "Performa"), 20.0, Weight::Bold, pal.text);
-    label_styled(
+    label_wrapped(
         ui,
         tr(
             lang,

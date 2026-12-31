@@ -18,37 +18,71 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     let lang = app.lang();
     let total_w = ui.available_width().max(380.0);
 
-    ui.horizontal(|ui| {
+    if total_w >= 640.0 {
+        ui.horizontal(|ui| {
+            label_styled(ui, "USB & ADB · scrcpy", 20.0, Weight::Bold, pal.text);
+            let spacer = (ui.available_width() - 290.0).max(12.0);
+            ui.space(spacer);
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Rescan ADB", "Scan Ulang ADB"),
+                BtnVariant::Primary,
+                None,
+                34.0,
+                Some(Icon::Refresh),
+            )
+            .clicked
+            {
+                app.send_adb(AdbRequest::ScanDevices);
+            }
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Restart ADB Server", "Restart ADB Server"),
+                BtnVariant::Secondary,
+                None,
+                34.0,
+                None,
+            )
+            .clicked
+            {
+                app.send_adb(AdbRequest::RestartServer);
+            }
+        });
+    } else {
         label_styled(ui, "USB & ADB · scrcpy", 20.0, Weight::Bold, pal.text);
-        ui.space((total_w - 490.0).max(12.0));
-        if deck_button(
-            ui,
-            pal,
-            tr(lang, "Rescan ADB", "Scan Ulang ADB"),
-            BtnVariant::Primary,
-            None,
-            34.0,
-            Some(Icon::Refresh),
-        )
-        .clicked
-        {
-            app.send_adb(AdbRequest::ScanDevices);
-        }
-        if deck_button(
-            ui,
-            pal,
-            tr(lang, "Restart ADB Server", "Restart ADB Server"),
-            BtnVariant::Secondary,
-            None,
-            34.0,
-            None,
-        )
-        .clicked
-        {
-            app.send_adb(AdbRequest::RestartServer);
-        }
-    });
-    label_styled(
+        ui.space(6.0);
+        ui.horizontal(|ui| {
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Rescan ADB", "Scan Ulang ADB"),
+                BtnVariant::Primary,
+                None,
+                32.0,
+                Some(Icon::Refresh),
+            )
+            .clicked
+            {
+                app.send_adb(AdbRequest::ScanDevices);
+            }
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Restart ADB Server", "Restart ADB Server"),
+                BtnVariant::Secondary,
+                None,
+                32.0,
+                None,
+            )
+            .clicked
+            {
+                app.send_adb(AdbRequest::RestartServer);
+            }
+        });
+    }
+    label_wrapped(
         ui,
         tr(
             lang,

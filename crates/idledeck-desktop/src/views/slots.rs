@@ -6,7 +6,7 @@ use rust_glass::prelude::*;
 use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
-use crate::widgets::{BtnVariant, deck_button, label_styled, paint_dot};
+use crate::widgets::{BtnVariant, deck_button, label_styled, label_wrapped, matte_card, paint_dot, truncate_text};
 
 pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     let lang = app.lang();
@@ -39,12 +39,12 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         )
         .into()
     };
-    label_styled(ui, &sub, 12.5, Weight::Regular, pal.muted);
-    ui.space(14.0);
+    label_wrapped(ui, &sub, 12.5, Weight::Regular, pal.muted);
+    ui.space(12.0);
 
     let slots = app.engine.slots.clone();
     if slots.is_empty() {
-        let empty = ui.allocate(vec2(w, 120.0));
+        let empty = ui.allocate(vec2(w, 110.0));
         ui.painter().fill(empty, Corner::Radius(14.0), pal.card);
         ui.painter().stroke(empty, Corner::Radius(14.0), 1.0, pal.border);
         let msg = ui.layout_text(
@@ -56,14 +56,15 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     }
 
     for (idx, slot) in slots.iter().enumerate() {
-        let card = ui.allocate(vec2(w, 114.0));
-        ui.painter().fill(card, Corner::Radius(14.0), pal.card);
-        ui.painter().stroke(card, Corner::Radius(14.0), 1.0, pal.border);
-
-        let id = ui.make_id(("slot_card", slot.slot_id));
-        ui.in_rect(id, card.shrink2(vec2(16.0, 12.0)), |ui| {
+        matte_card(ui, pal, w, 14.0, |ui| {
+            let iw = ui.available_width();
             ui.horizontal(|ui| {
-                label_styled(ui, slot.display_title(), 14.5, Weight::Bold, pal.text);
+                let ram_txt = if slot.live { format!("{} MiB", slot.ram_mib()) } else { "—".into() };
+                let ram_lay = ui.layout_text(&ram_txt, &TextStyle::new(13.5).weight(Weight::Bold));
+                let title_st = TextStyle::new(14.5).weight(Weight::Bold);
+                let max_title_w = (iw - 54.0 - 74.0 - ram_lay.size.x - 36.0).max(80.0);
+                let title_c = truncate_text(ui, slot.display_title(), &title_st, max_title_w);
+                label_styled(ui, &title_c, 14.5, Weight::Bold, pal.text);
                 ui.space(4.0);
                 let tag = ui.allocate(vec2(54.0, 22.0));
                 ui.painter().fill(tag, Corner::Radius(6.0), pal.raised);
@@ -75,12 +76,10 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                     app.open_rename_modal(slot);
                 }
 
-                let ram_txt = if slot.live { format!("{} MiB", slot.ram_mib()) } else { "—".into() };
-                let ram_lay = ui.layout_text(&ram_txt, &TextStyle::new(13.5).weight(Weight::Bold));
                 let gap = (ui.available_width() - ram_lay.size.x - 4.0).max(8.0);
                 ui.space(gap);
                 let rr = ui.allocate(ram_lay.size);
-                ui.painter().text(rr.min, &ram_lay, pal.text);
+                ui.painter().text(vec2(rr.min.x.round(), rr.min.y.round()), &ram_lay, pal.text);
             });
 
             ui.space(4.0);
@@ -93,20 +92,27 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 } else {
                     &slot.status_text
                 };
-                label_styled(ui, st_txt, 11.5, Weight::Medium, pal.muted);
+                let trim_lay = if !slot.last_trim_text.is_empty() {
+                    Some(ui.layout_text(&slot.last_trim_text, &TextStyle::new(11.0)))
+                } else {
+                    None
+                };
+                let trim_w = trim_lay.as_ref().map(|l| l.size.x + 12.0).unwrap_or(0.0);
+                let st_style = TextStyle::new(11.5).weight(Weight::Medium);
+                let st_c = truncate_text(ui, st_txt, &st_style, (iw - trim_w - 24.0).max(60.0));
+                label_styled(ui, &st_c, 11.5, Weight::Medium, pal.muted);
 
-                if !slot.last_trim_text.is_empty() {
-                    let tl = ui.layout_text(&slot.last_trim_text, &TextStyle::new(11.0));
+                if let Some(tl) = trim_lay {
                     let gap = (ui.available_width() - tl.size.x - 4.0).max(8.0);
                     ui.space(gap);
                     let tr_r = ui.allocate(tl.size);
-                    ui.painter().text(tr_r.min, &tl, pal.faint);
+                    ui.painter().text(vec2(tr_r.min.x.round(), tr_r.min.y.round()), &tl, pal.faint);
                 }
             });
 
             ui.space(8.0);
 
-            let bw = ((ui.available_width() - 3.0 * 8.0) / 4.0).max(72.0);
+            let bw = ((iw - 3.0 * 8.0) / 4.0).max(64.0);
             ui.horizontal(|ui| {
                 if deck_button(ui, pal, tr(lang, "Open", "Buka"), BtnVariant::Secondary, Some(bw), 32.0, None).clicked
                 {

@@ -8,7 +8,7 @@ use rust_glass::prelude::*;
 use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
-use crate::widgets::{BtnVariant, deck_button, label_styled, matte_card, paint_dot};
+use crate::widgets::{BtnVariant, deck_button, label_styled, label_wrapped, matte_card, paint_dot, truncate_text};
 
 pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     let lang = app.lang();
@@ -53,105 +53,182 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         return;
     }
 
-    // Header Row: Device title + live badge + Android hardware nav buttons
-    let hdr = ui.allocate(vec2(w, 40.0));
-    let hdr_id = ui.make_id("phone_screen_hdr");
-    ui.in_rect(hdr_id, hdr, |ui| {
+    // Header Row: Device title + live badge + Android hardware nav buttons (responsive wrap on narrow screens)
+    let has_tex = app.textures.contains_key(&PHONE_SCREEN_SLOT_ID);
+    let meta = if let Some(tex) = app.textures.get(&PHONE_SCREEN_SLOT_ID) {
+        let (_, focus_fps, _, quality) = app.config.effective_stream_params();
+        format!("{}×{} · Q{} · {} FPS", tex.width, tex.height, quality, focus_fps)
+    } else {
+        tr(lang, "Display 0 · Connecting...", "Display 0 · Menghubungkan...").into()
+    };
+
+    if w >= 740.0 {
+        let hdr = ui.allocate(vec2(w, 38.0));
+        let hdr_id = ui.make_id("phone_screen_hdr");
+        ui.in_rect(hdr_id, hdr, |ui| {
+            ui.horizontal(|ui| {
+                label_styled(ui, tr(lang, "Phone Screen", "Layar HP"), 18.0, Weight::Bold, pal.text);
+                ui.space(6.0);
+                let dot_box = ui.allocate(vec2(10.0, 20.0));
+                paint_dot(&mut ui.painter(), dot_box.center(), 3.5, if has_tex { pal.success } else { pal.muted });
+                let m_st = TextStyle::new(11.5).weight(Weight::Medium);
+                let nav_w = 60.0 + 60.0 + 72.0 + 58.0 + 58.0 + 4.0 * 8.0;
+                let max_meta_w = (ui.available_width() - nav_w - 16.0).max(40.0);
+                let m_txt = truncate_text(ui, &meta, &m_st, max_meta_w);
+                label_styled(ui, &m_txt, 11.5, Weight::Medium, pal.muted);
+
+                let spacer = (ui.available_width() - nav_w).max(8.0);
+                ui.space(spacer);
+
+                if deck_button(ui, pal, "Back", BtnVariant::Secondary, Some(60.0), 30.0, None).clicked {
+                    app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "back".into() });
+                }
+                if deck_button(ui, pal, "Home", BtnVariant::Secondary, Some(60.0), 30.0, None).clicked {
+                    app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "home".into() });
+                }
+                if deck_button(ui, pal, tr(lang, "Recents", "Terbaru"), BtnVariant::Secondary, Some(72.0), 30.0, None).clicked {
+                    app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "recents".into() });
+                }
+                if deck_button(ui, pal, "Notif", BtnVariant::Secondary, Some(58.0), 30.0, None).clicked {
+                    app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "notif".into() });
+                }
+                if deck_button(ui, pal, tr(lang, "Wake", "Nyala"), BtnVariant::Secondary, Some(58.0), 30.0, None).clicked {
+                    app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "wake".into() });
+                }
+            });
+        });
+    } else {
         ui.horizontal(|ui| {
-            label_styled(
-                ui,
-                tr(lang, "Phone Screen", "Layar HP"),
-                18.0,
-                Weight::Bold,
-                pal.text,
-            );
+            label_styled(ui, tr(lang, "Phone Screen", "Layar HP"), 18.0, Weight::Bold, pal.text);
             ui.space(6.0);
             let dot_box = ui.allocate(vec2(10.0, 20.0));
-            let has_tex = app.textures.contains_key(&PHONE_SCREEN_SLOT_ID);
             paint_dot(&mut ui.painter(), dot_box.center(), 3.5, if has_tex { pal.success } else { pal.muted });
-            let meta = if let Some(tex) = app.textures.get(&PHONE_SCREEN_SLOT_ID) {
-                let (_, focus_fps, _, quality) = app.config.effective_stream_params();
-                format!("{}×{} · Q{} · {} FPS", tex.width, tex.height, quality, focus_fps)
-            } else {
-                tr(lang, "Display 0 · Connecting stream...", "Display 0 · Memuat stream...").into()
-            };
             label_styled(ui, &meta, 11.5, Weight::Medium, pal.muted);
-
-            let nav_w = 64.0 + 64.0 + 76.0 + 64.0 + 64.0 + 4.0 * 8.0;
-            let spacer = (ui.available_width() - nav_w).max(12.0);
-            ui.space(spacer);
-
-            if deck_button(ui, pal, "Back", BtnVariant::Secondary, Some(64.0), 32.0, None).clicked {
+        });
+        ui.space(4.0);
+        ui.horizontal(|ui| {
+            if deck_button(ui, pal, "Back", BtnVariant::Secondary, Some(60.0), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "back".into() });
             }
-            if deck_button(ui, pal, "Home", BtnVariant::Secondary, Some(64.0), 32.0, None).clicked {
+            if deck_button(ui, pal, "Home", BtnVariant::Secondary, Some(60.0), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "home".into() });
             }
-            if deck_button(ui, pal, tr(lang, "Recents", "Terbaru"), BtnVariant::Secondary, Some(76.0), 32.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Recents", "Terbaru"), BtnVariant::Secondary, Some(72.0), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "recents".into() });
             }
-            if deck_button(ui, pal, "Notif", BtnVariant::Secondary, Some(64.0), 32.0, None).clicked {
+            if deck_button(ui, pal, "Notif", BtnVariant::Secondary, Some(58.0), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "notif".into() });
             }
-            if deck_button(ui, pal, tr(lang, "Wake", "Nyala"), BtnVariant::Secondary, Some(64.0), 32.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Wake", "Nyala"), BtnVariant::Secondary, Some(58.0), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "wake".into() });
             }
         });
-    });
+    }
+
+    ui.space(4.0);
+
+    // Clean top Notes strip (replaces the old floating Click/Drag pill over the screen!)
+    let note_txt = match app.last_touch_coords {
+        Some((x, y)) => format!(
+            "{}  ·  Tap ({x}, {y})",
+            tr(
+                lang,
+                "Notes: Tap or drag directly on screen · Right-click = Back · Scroll = Swipe",
+                "Catatan: Tap/geser langsung di layar · Klik kanan = Back · Scroll = Geser",
+            )
+        ),
+        None => tr(
+            lang,
+            "Notes: Tap or drag directly on screen · Right-click = Back · Scroll = Swipe · Use shortcuts below for quick maintenance",
+            "Catatan: Tap/geser langsung di layar · Klik kanan = Back · Scroll = Geser · Gunakan pintasan di bawah untuk akses cepat",
+        )
+        .into(),
+    };
+    label_wrapped(ui, &note_txt, 11.5, Weight::Regular, pal.muted);
 
     ui.space(6.0);
 
-    // Quick Maintenance Shortcuts Row (update Roblox, return to IdleDeck, open Tailscale / Settings)
-    let tools = ui.allocate(vec2(w, 34.0));
-    let tools_id = ui.make_id("phone_screen_tools");
-    ui.in_rect(tools_id, tools, |ui| {
+    // Quick Maintenance Shortcuts Row (wraps cleanly on narrow windows so nothing clips!)
+    let draw_shortcuts = |app: &mut DeskApp, ui: &mut Ui, pal: Palette| {
+        if deck_button(
+            ui,
+            pal,
+            tr(lang, "Update Roblox (Play Store)", "Update Roblox (Play Store)"),
+            BtnVariant::Primary,
+            Some(182.0),
+            30.0,
+            Some(Icon::Download),
+        )
+        .clicked
+        {
+            app.send_cmd(ClientMessage::SendInput {
+                slot_id: PHONE_SCREEN_SLOT_ID,
+                command: "open_play".into(),
+            });
+        }
+        if deck_button(ui, pal, "IdleDeck", BtnVariant::Secondary, Some(78.0), 30.0, None).clicked {
+            app.send_cmd(ClientMessage::SendInput {
+                slot_id: PHONE_SCREEN_SLOT_ID,
+                command: "open_idledeck".into(),
+            });
+        }
+        if deck_button(ui, pal, "Tailscale", BtnVariant::Secondary, Some(78.0), 30.0, None).clicked {
+            app.send_cmd(ClientMessage::SendInput {
+                slot_id: PHONE_SCREEN_SLOT_ID,
+                command: "open_tailscale".into(),
+            });
+        }
+        if deck_button(ui, pal, "Shizuku", BtnVariant::Secondary, Some(74.0), 30.0, None).clicked {
+            app.send_cmd(ClientMessage::SendInput {
+                slot_id: PHONE_SCREEN_SLOT_ID,
+                command: "open_shizuku".into(),
+            });
+        }
+        if deck_button(ui, pal, tr(lang, "Phone Settings", "Setelan HP"), BtnVariant::Secondary, Some(104.0), 30.0, None).clicked {
+            app.send_cmd(ClientMessage::SendInput {
+                slot_id: PHONE_SCREEN_SLOT_ID,
+                command: "open_settings".into(),
+            });
+        }
+    };
+    if w >= 560.0 {
+        ui.horizontal(|ui| draw_shortcuts(app, ui, pal));
+    } else {
         ui.horizontal(|ui| {
             if deck_button(
                 ui,
                 pal,
-                tr(lang, "Update Roblox (Play Store)", "Update Roblox (Play Store)"),
+                tr(lang, "Update Roblox", "Update Roblox"),
                 BtnVariant::Primary,
-                Some(188.0),
+                Some(134.0),
                 30.0,
                 Some(Icon::Download),
             )
             .clicked
             {
-                app.send_cmd(ClientMessage::SendInput {
-                    slot_id: PHONE_SCREEN_SLOT_ID,
-                    command: "open_play".into(),
-                });
+                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_play".into() });
             }
-            if deck_button(ui, pal, "IdleDeck", BtnVariant::Secondary, Some(82.0), 30.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput {
-                    slot_id: PHONE_SCREEN_SLOT_ID,
-                    command: "open_idledeck".into(),
-                });
+            if deck_button(ui, pal, "IdleDeck", BtnVariant::Secondary, Some(76.0), 30.0, None).clicked {
+                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_idledeck".into() });
             }
-            if deck_button(ui, pal, "Tailscale", BtnVariant::Secondary, Some(82.0), 30.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput {
-                    slot_id: PHONE_SCREEN_SLOT_ID,
-                    command: "open_tailscale".into(),
-                });
-            }
-            if deck_button(ui, pal, "Shizuku", BtnVariant::Secondary, Some(78.0), 30.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput {
-                    slot_id: PHONE_SCREEN_SLOT_ID,
-                    command: "open_shizuku".into(),
-                });
-            }
-            if deck_button(ui, pal, tr(lang, "Phone Settings", "Setelan HP"), BtnVariant::Secondary, Some(108.0), 30.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput {
-                    slot_id: PHONE_SCREEN_SLOT_ID,
-                    command: "open_settings".into(),
-                });
+            if deck_button(ui, pal, "Tailscale", BtnVariant::Secondary, Some(76.0), 30.0, None).clicked {
+                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_tailscale".into() });
             }
         });
-    });
+        ui.space(4.0);
+        ui.horizontal(|ui| {
+            if deck_button(ui, pal, "Shizuku", BtnVariant::Secondary, Some(74.0), 30.0, None).clicked {
+                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_shizuku".into() });
+            }
+            if deck_button(ui, pal, tr(lang, "Phone Settings", "Setelan HP"), BtnVariant::Secondary, Some(108.0), 30.0, None).clicked {
+                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_settings".into() });
+            }
+        });
+    }
 
-    ui.space(8.0);
+    ui.space(6.0);
 
-    // Dynamic-Aspect Interactive Phone Display Canvas (fits Portrait AND Landscape smoothly)
+    // Dynamic-Aspect Interactive Phone Display Canvas (top-aligned neatly with zero wasted vertical gap)
     let kb_h = 54.0;
     let avail_h = (ui.available_height() - kb_h - 14.0).max(200.0);
     let (frame_w, frame_h) = app
@@ -167,7 +244,10 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     };
 
     let row_r = ui.allocate(vec2(w, avail_h));
-    let stage_r = Rect::from_center_size(row_r.center(), vec2(stage_w, stage_h));
+    let stage_r = Rect::from_min_size(
+        vec2(row_r.min.x + ((w - stage_w) * 0.5).max(0.0), row_r.min.y + ((avail_h - stage_h) * 0.35).max(0.0)),
+        vec2(stage_w, stage_h),
+    );
     let stage_id = ui.make_id("phone_screen_canvas");
     let resp = ui.interact(stage_id, stage_r, Sense::Drag);
 
@@ -243,26 +323,6 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             ui.painter().text_centered(stage_r, &msg, pal.muted, 1.0);
         }
         ui.painter().stroke(stage_r, Corner::Radius(12.0), 1.0, pal.border_strong);
-
-        let hint_txt = match app.last_touch_coords {
-            Some((x, y)) => format!(
-                "Tap ({x}, {y}) · {}",
-                tr(lang, "Right-click = Back · Scroll = Swipe", "Klik kanan = Back · Scroll = Geser")
-            ),
-            None => tr(
-                lang,
-                "Click / Drag · Right-click = Back · Scroll = Swipe",
-                "Klik / Geser · Klik kanan = Back · Scroll = Geser",
-            )
-            .into(),
-        };
-        let hl = ui.layout_text(&hint_txt, &TextStyle::new(11.0).weight(Weight::Medium));
-        let pill_w = hl.size.x + 20.0;
-        let pill = Rect::from_min_size(vec2(stage_r.max.x - pill_w - 12.0, stage_r.min.y + 12.0), vec2(pill_w, 26.0));
-        let mut p2 = ui.painter();
-        p2.fill(pill, Corner::Radius(7.0), pal.bg.fade(0.82));
-        p2.stroke(pill, Corner::Radius(7.0), 1.0, pal.border_strong);
-        p2.text_centered(pill, &hl, pal.secondary, 1.0);
     }
 
     ui.space(10.0);

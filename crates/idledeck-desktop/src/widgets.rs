@@ -31,6 +31,36 @@ fn crisp_weight(weight: Weight) -> Weight {
     }
 }
 
+/// Truncates single-line text with an ellipsis (`…`) so its rendered width never exceeds `max_w`.
+pub fn truncate_text(ui: &mut Ui, text: &str, style: &TextStyle, max_w: f32) -> String {
+    let max_w = max_w.max(12.0);
+    if ui.layout_text(text, style).size.x <= max_w {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 0usize;
+    let mut hi = chars.len();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let mut cand: String = chars[..mid].iter().collect();
+        cand.push('…');
+        if ui.layout_text(&cand, style).size.x <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo == 0 {
+        return "…".into();
+    }
+    let mut out: String = chars[..lo].iter().collect();
+    while out.ends_with(' ') || out.ends_with('·') || out.ends_with('(') {
+        out.pop();
+    }
+    out.push('…');
+    out
+}
+
 /// Paints single-line text at top-left snapped to integer pixels for crisp HD rendering.
 pub fn label_styled(ui: &mut Ui, text: &str, size: f32, weight: Weight, color: Color) -> Rect {
     let st = TextStyle::new(size).weight(crisp_weight(weight));
@@ -71,8 +101,12 @@ pub fn deck_button(
     icon: Option<Icon>,
 ) -> Response {
     let st = TextStyle::new(12.5).weight(Weight::Semibold);
-    let layout = ui.layout_text(label, &st);
     let icon_w = if icon.is_some() { 18.0 } else { 0.0 };
+    let shown = match width {
+        Some(fixed_w) if !label.is_empty() => truncate_text(ui, label, &st, (fixed_w - icon_w - 14.0).max(16.0)),
+        _ => label.to_string(),
+    };
+    let layout = ui.layout_text(&shown, &st);
     let w = width.unwrap_or_else(|| (layout.size.x + icon_w + 24.0).max(64.0));
     let r = ui.allocate_response(vec2(w, height), Sense::Click);
     ui.focusable(r.id);
@@ -231,7 +265,8 @@ pub fn segmented_row(
         let active = i == selected;
         let hov = ui.ctx.animate_bool(id.with("hov"), resp.hovered && !active, Tuning::new(0.16, 1.0));
         let st = TextStyle::new(12.0).weight(if active { Weight::Bold } else { Weight::Medium });
-        let layout = ui.layout_text(lbl, &st);
+        let shown = truncate_text(ui, lbl, &st, (item_w - 8.0).max(16.0));
+        let layout = ui.layout_text(&shown, &st);
         let mut p = ui.painter();
         if hov > 0.01 && !active {
             p.fill(r, Corner::Radius(7.0), pal.raised.fade(0.65 * hov));

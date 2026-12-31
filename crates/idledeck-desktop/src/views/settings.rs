@@ -10,7 +10,7 @@ use crate::state::{DeskApp, SettingsTab};
 use crate::theme::Palette;
 use crate::widgets::{
     BtnVariant, animate_seeded, deck_button, label_styled, label_wrapped, matte_card, paint_dot,
-    segmented_row,
+    segmented_row, truncate_text,
 };
 
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
@@ -18,7 +18,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     let content_w = ui.available_width().clamp(380.0, 880.0);
 
     label_styled(ui, tr(lang, "Settings", "Pengaturan"), 20.0, Weight::Bold, pal.text);
-    label_styled(
+    label_wrapped(
         ui,
         tr(
             lang,
@@ -141,7 +141,9 @@ fn draw_theme_section(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) 
                     );
 
                     let lbl_st = TextStyle::new(11.5).weight(Weight::Semibold);
-                    let lbl_l = ui.layout_text(tid.label(), &lbl_st);
+                    let max_lbl_w = if active { (inner.width() - 48.0).max(40.0) } else { inner.width().max(40.0) };
+                    let lbl_c = truncate_text(ui, tid.label(), &lbl_st, max_lbl_w);
+                    let lbl_l = ui.layout_text(&lbl_c, &lbl_st);
                     ui.painter().text(
                         vec2(inner.min.x, inner.max.y - lbl_l.size.y - 1.0),
                         &lbl_l,

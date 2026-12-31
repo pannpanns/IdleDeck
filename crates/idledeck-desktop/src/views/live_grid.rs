@@ -12,7 +12,7 @@ use crate::state::{DeskApp, Tab};
 use crate::theme::Palette;
 use crate::widgets::{
     BtnVariant, deck_button, grid_columns, hold_stop_button, label_styled, label_wrapped, matte_card, paint_dot,
-    segmented_row, two_columns_top,
+    segmented_row, truncate_text, two_columns_top,
 };
 
 /// Computes the largest centered rectangle inside `bounds` preserving `src_w : src_h` aspect ratio.
@@ -297,81 +297,137 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     let active = app.engine.active_count();
     let avail_w = ui.available_width();
 
-    let bar = ui.allocate(vec2(avail_w, 40.0));
-    let id = ui.make_id("grid_toolbar");
-    ui.in_rect(id, bar, |ui| {
-        ui.horizontal(|ui| {
-            label_styled(ui, "Live Grid", 20.0, Weight::Bold, pal.text);
-            ui.space(4.0);
-            let summary = format!("·  {active} / {total} {}", tr(lang, "active", "aktif"));
-            label_styled(ui, &summary, 13.0, Weight::Medium, pal.muted);
+    let sz_idx = match app.config.tile_size {
+        TileSize::Small => 0,
+        TileSize::Medium => 1,
+        TileSize::Large => 2,
+    };
+    let pulih_var = if app.engine.guard_active { BtnVariant::Success } else { BtnVariant::Secondary };
+    let pulih_ic = if app.engine.guard_active { Some(Icon::Check) } else { None };
+    let rec_var = if app.engine.auto_reconnect { BtnVariant::Success } else { BtnVariant::Secondary };
+    let rec_ic = if app.engine.auto_reconnect { Some(Icon::Check) } else { None };
+    let ctl_var = if app.config.direct_grid_control { BtnVariant::Success } else { BtnVariant::Secondary };
+    let ctl_ic = if app.config.direct_grid_control { Some(Icon::Check) } else { Some(Icon::Lock) };
+    let ctl_lbl = if app.config.direct_grid_control {
+        tr(lang, "Control: ON", "Kontrol: ON")
+    } else {
+        tr(lang, "View Only", "Pantau Saja")
+    };
+    let fit_lbl = if app.engine.batch_fitting {
+        tr(lang, "Cancel", "Batal")
+    } else {
+        "Fit All"
+    };
 
-            let right_w = 100.0 + 82.0 + 104.0 + 114.0 + 104.0 + 78.0 + 78.0 + 6.0 * 8.0;
-            let spacer = (ui.available_width() - right_w).max(10.0);
-            ui.space(spacer);
+    if avail_w >= 1040.0 {
+        let bar = ui.allocate(vec2(avail_w, 40.0));
+        let id = ui.make_id("grid_toolbar");
+        ui.in_rect(id, bar, |ui| {
+            ui.horizontal(|ui| {
+                label_styled(ui, "Live Grid", 20.0, Weight::Bold, pal.text);
+                ui.space(4.0);
+                let summary = format!("·  {active} / {total} {}", tr(lang, "active", "aktif"));
+                label_styled(ui, &summary, 13.0, Weight::Medium, pal.muted);
 
-            if hold_stop_button(ui, pal, &mut app.hold_stop, 100.0, 34.0) {
-                app.send_cmd(ClientMessage::StopAll);
-            }
+                let right_w = 100.0 + 82.0 + 104.0 + 114.0 + 104.0 + 78.0 + 78.0 + 6.0 * 8.0;
+                let spacer = (ui.available_width() - right_w).max(10.0);
+                ui.space(spacer);
 
-            let pulih_var = if app.engine.guard_active { BtnVariant::Success } else { BtnVariant::Secondary };
-            let pulih_ic = if app.engine.guard_active { Some(Icon::Check) } else { None };
-            if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(82.0), 34.0, pulih_ic).clicked {
-                app.open_guard_modal();
-            }
-
-            let rec_var = if app.engine.auto_reconnect { BtnVariant::Success } else { BtnVariant::Secondary };
-            let rec_ic = if app.engine.auto_reconnect { Some(Icon::Check) } else { None };
-            if deck_button(ui, pal, "Reconnect", rec_var, Some(104.0), 34.0, rec_ic).clicked {
-                let next = !app.engine.auto_reconnect;
-                app.send_cmd(ClientMessage::SetAutoReconnect { enabled: next });
-            }
-
-            let ctl_var = if app.config.direct_grid_control { BtnVariant::Success } else { BtnVariant::Secondary };
-            let ctl_ic = if app.config.direct_grid_control { Some(Icon::Check) } else { Some(Icon::Lock) };
-            let ctl_lbl = if app.config.direct_grid_control {
-                tr(lang, "Control: ON", "Kontrol: ON")
-            } else {
-                tr(lang, "View Only", "Pantau Saja")
-            };
-            if deck_button(ui, pal, ctl_lbl, ctl_var, Some(114.0), 34.0, ctl_ic).clicked {
-                app.config.direct_grid_control = !app.config.direct_grid_control;
-                app.save_config(ui.ctx);
-            }
-
-            let sz_idx = match app.config.tile_size {
-                TileSize::Small => 0,
-                TileSize::Medium => 1,
-                TileSize::Large => 2,
-            };
-            if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, 104.0, 34.0) {
-                app.config.tile_size = match picked {
-                    0 => TileSize::Small,
-                    2 => TileSize::Large,
-                    _ => TileSize::Medium,
-                };
-                app.config.large_tiles = app.config.tile_size == TileSize::Large;
-                app.save_config(ui.ctx);
-            }
-
-            if deck_button(ui, pal, "Join All", BtnVariant::Secondary, Some(78.0), 34.0, None).clicked {
-                app.send_cmd(ClientMessage::JoinAll);
-            }
-
-            let fit_lbl = if app.engine.batch_fitting {
-                tr(lang, "Cancel", "Batal")
-            } else {
-                "Fit All"
-            };
-            if deck_button(ui, pal, fit_lbl, BtnVariant::Primary, Some(78.0), 34.0, None).clicked {
-                if app.engine.batch_fitting {
-                    app.send_cmd(ClientMessage::CancelFitAll);
-                } else {
-                    app.send_cmd(ClientMessage::FitAll);
+                if hold_stop_button(ui, pal, &mut app.hold_stop, 100.0, 34.0) {
+                    app.send_cmd(ClientMessage::StopAll);
                 }
-            }
+                if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(82.0), 34.0, pulih_ic).clicked {
+                    app.open_guard_modal();
+                }
+                if deck_button(ui, pal, "Reconnect", rec_var, Some(104.0), 34.0, rec_ic).clicked {
+                    let next = !app.engine.auto_reconnect;
+                    app.send_cmd(ClientMessage::SetAutoReconnect { enabled: next });
+                }
+                if deck_button(ui, pal, ctl_lbl, ctl_var, Some(114.0), 34.0, ctl_ic).clicked {
+                    app.config.direct_grid_control = !app.config.direct_grid_control;
+                    app.save_config(ui.ctx);
+                }
+                if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, 104.0, 34.0) {
+                    app.config.tile_size = match picked {
+                        0 => TileSize::Small,
+                        2 => TileSize::Large,
+                        _ => TileSize::Medium,
+                    };
+                    app.config.large_tiles = app.config.tile_size == TileSize::Large;
+                    app.save_config(ui.ctx);
+                }
+                if deck_button(ui, pal, "Join All", BtnVariant::Secondary, Some(78.0), 34.0, None).clicked {
+                    app.send_cmd(ClientMessage::JoinAll);
+                }
+                if deck_button(ui, pal, fit_lbl, BtnVariant::Primary, Some(78.0), 34.0, None).clicked {
+                    if app.engine.batch_fitting {
+                        app.send_cmd(ClientMessage::CancelFitAll);
+                    } else {
+                        app.send_cmd(ClientMessage::FitAll);
+                    }
+                }
+            });
         });
-    });
+    } else {
+        // Responsive 2-row toolbar on narrow / half-screen windows so NO button ever clips off-screen
+        let row1 = ui.allocate(vec2(avail_w, 36.0));
+        let id1 = ui.make_id("grid_toolbar_r1");
+        ui.in_rect(id1, row1, |ui| {
+            ui.horizontal(|ui| {
+                label_styled(ui, "Live Grid", 19.0, Weight::Bold, pal.text);
+                ui.space(4.0);
+                let summary = format!("· {active}/{total}");
+                label_styled(ui, &summary, 12.5, Weight::Medium, pal.muted);
+
+                let r1_btns = 92.0 + 74.0 + 74.0 + 2.0 * 8.0;
+                let spacer = (ui.available_width() - r1_btns).max(8.0);
+                ui.space(spacer);
+
+                if hold_stop_button(ui, pal, &mut app.hold_stop, 92.0, 32.0) {
+                    app.send_cmd(ClientMessage::StopAll);
+                }
+                if deck_button(ui, pal, "Join All", BtnVariant::Secondary, Some(74.0), 32.0, None).clicked {
+                    app.send_cmd(ClientMessage::JoinAll);
+                }
+                if deck_button(ui, pal, fit_lbl, BtnVariant::Primary, Some(74.0), 32.0, None).clicked {
+                    if app.engine.batch_fitting {
+                        app.send_cmd(ClientMessage::CancelFitAll);
+                    } else {
+                        app.send_cmd(ClientMessage::FitAll);
+                    }
+                }
+            });
+        });
+        ui.space(6.0);
+        let row2 = ui.allocate(vec2(avail_w, 34.0));
+        let id2 = ui.make_id("grid_toolbar_r2");
+        ui.in_rect(id2, row2, |ui| {
+            ui.horizontal(|ui| {
+                if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(80.0), 32.0, pulih_ic).clicked {
+                    app.open_guard_modal();
+                }
+                if deck_button(ui, pal, "Reconnect", rec_var, Some(100.0), 32.0, rec_ic).clicked {
+                    let next = !app.engine.auto_reconnect;
+                    app.send_cmd(ClientMessage::SetAutoReconnect { enabled: next });
+                }
+                if deck_button(ui, pal, ctl_lbl, ctl_var, Some(112.0), 32.0, ctl_ic).clicked {
+                    app.config.direct_grid_control = !app.config.direct_grid_control;
+                    app.save_config(ui.ctx);
+                }
+                let spacer = (ui.available_width() - 98.0).max(8.0);
+                ui.space(spacer);
+                if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, 96.0, 32.0) {
+                    app.config.tile_size = match picked {
+                        0 => TileSize::Small,
+                        2 => TileSize::Large,
+                        _ => TileSize::Medium,
+                    };
+                    app.config.large_tiles = app.config.tile_size == TileSize::Large;
+                    app.save_config(ui.ctx);
+                }
+            });
+        });
+    }
 }
 
 fn draw_tiles(app: &mut DeskApp, ui: &mut Ui, pal: Palette, avail_w: f32) {
@@ -565,20 +621,32 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
     };
 
     {
-        let nl = ui.layout_text(slot.display_title(), &TextStyle::new(13.0).weight(Weight::Bold));
-        let sl = ui.layout_text(&status_line, &TextStyle::new(11.0).weight(Weight::Medium));
+        let n_st = TextStyle::new(13.0).weight(Weight::Bold);
+        let s_st = TextStyle::new(11.0).weight(Weight::Medium);
+        let title_clipped = truncate_text(ui, slot.display_title(), &n_st, (title_w - 8.0).max(28.0));
+        let status_clipped = truncate_text(ui, &status_line, &s_st, (title_w - 22.0).max(28.0));
+        let nl = ui.layout_text(&title_clipped, &n_st);
+        let sl = ui.layout_text(&status_clipped, &s_st);
         let mut p = ui.painter();
         if title_resp.hovered {
             p.fill(title_r, Corner::Radius(8.0), pal.raised.fade(0.6));
         }
-        p.text(title_r.min + vec2(4.0, 3.0), &nl, pal.text);
+        p.text(
+            vec2((title_r.min.x + 4.0).round(), (title_r.min.y + 3.0).round()),
+            &nl,
+            pal.text,
+        );
         paint_dot(
             &mut p,
             title_r.min + vec2(8.0, 29.0),
             3.0,
             if slot.live { pal.success } else { pal.faint },
         );
-        p.text(title_r.min + vec2(17.0, 23.0), &sl, if slot.live { pal.muted } else { pal.faint });
+        p.text(
+            vec2((title_r.min.x + 17.0).round(), (title_r.min.y + 23.0).round()),
+            &sl,
+            if slot.live { pal.muted } else { pal.faint },
+        );
     }
 
     let btns_r = Rect::from_min_size(vec2(card_r.max.x - btn_group_w - 8.0, foot_y + 4.0), vec2(btn_group_w, 34.0));
@@ -758,8 +826,11 @@ fn draw_compact_gems_loot_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col
                 ui.painter().fill(r, Corner::Radius(9.0), pal.input);
                 ui.painter().stroke(r, Corner::Radius(9.0), 1.0, pal.border);
 
-                let nl = ui.layout_text(&short, &TextStyle::new(11.5).weight(Weight::Bold));
-                let gl = ui.layout_text(&g_txt, &TextStyle::new(11.5).weight(Weight::Bold));
+                let n_st = TextStyle::new(11.5).weight(Weight::Bold);
+                let g_st = TextStyle::new(11.5).weight(Weight::Bold);
+                let gl = ui.layout_text(&g_txt, &g_st);
+                let short_clipped = truncate_text(ui, &short, &n_st, (r.width() - gl.size.x - 26.0).max(32.0));
+                let nl = ui.layout_text(&short_clipped, &n_st);
                 {
                     let mut p = ui.painter();
                     p.text(vec2((r.min.x + 9.0).round(), (r.min.y + 6.0).round()), &nl, pal.text);

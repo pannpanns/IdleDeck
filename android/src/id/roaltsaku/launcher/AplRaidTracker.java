@@ -142,6 +142,18 @@ final class AplRaidTracker {
         KRAMPUS_VICTORY
     }
 
+    static final class ModalDetection {
+        final RaidModalType type;
+        final int bannerTopY;
+        final int bannerBottomY;
+
+        ModalDetection(RaidModalType type, int bannerTopY, int bannerBottomY) {
+            this.type = type;
+            this.bannerTopY = bannerTopY;
+            this.bannerBottomY = bannerBottomY;
+        }
+    }
+
     static final class ItemBoxInfo {
         boolean found;
         int leftX;
@@ -274,147 +286,190 @@ final class AplRaidTracker {
     }
 
     boolean isRaidClearedPopup(Bitmap bmp) {
-        return detectRaidModalType(bmp) != RaidModalType.NONE;
+        return detectRaidModal(bmp).type != RaidModalType.NONE;
     }
 
     /**
-     * Strict 3-way victory modal detector (ZERO false positives on YOUR TEAM FELL!, Boss Drop Info, or Idle):
-     *   1. Must have yellow banner header at y=13%..21%.
-     *   2. HARD REJECT defeat / non-victory modals:
+     * Dynamically finds the exact vertical [topY, bottomY] band of the yellow modal header banner
+     * anywhere in y = 8%..23% (handles Owl Empress at 11.1%..16.7%, Arsenal Horror at 12.5%..17.8%,
+     * Krampus at 15.3%..20.8%, and Your Team Fell at 16.9%..22.2%). Returns null if no banner exists.
+     */
+    private int[] findYellowBanner(Bitmap bmp) {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        int x0 = Math.round(w * 0.34f);
+        int x1 = Math.round(w * 0.66f);
+        int rw = x1 - x0 + 1;
+        int minRowHits = Math.max(12, Math.round(rw * 0.22f));
+        int yStart = Math.round(h * 0.08f);
+        int yEnd = Math.round(h * 0.23f);
+
+        int bestStart = -1, bestEnd = -1;
+        int curStart = -1, curEnd = -1;
+        for (int y = yStart; y <= yEnd; y++) {
+            int cnt = 0;
+            for (int x = x0; x <= x1; x += 2) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r > 175 && g > 145 && b < 105) cnt += 2;
+            }
+            if (cnt >= minRowHits) {
+                if (curStart < 0) {
+                    curStart = y;
+                    curEnd = y;
+                } else if (y <= curEnd + 2) {
+                    curEnd = y;
+                } else {
+                    if (curEnd - curStart > bestEnd - bestStart) {
+                        bestStart = curStart;
+                        bestEnd = curEnd;
+                    }
+                    curStart = y;
+                    curEnd = y;
+                }
+            }
+        }
+        if (curStart >= 0 && (curEnd - curStart > bestEnd - bestStart)) {
+            bestStart = curStart;
+            bestEnd = curEnd;
+        }
+        if (bestStart < 0 || (bestEnd - bestStart) < Math.max(6, Math.round(h * 0.028f))) {
+            return null;
+        }
+        return new int[]{bestStart, bestEnd};
+    }
+
+    /**
+     * Banner-anchored 3-way victory modal detector empirically verified across ALL 7 real screens
+     * (Owl Empress, Arsenal Horror, Bandage Wraps, Krampus Blizzard, YOUR TEAM FELL!, Idle Combat):
+     *   1. Dynamically locates yellow banner [bannerTopY..bannerBottomY] anywhere in y=8%..23%.
+     *   2. HARD REJECT defeat / non-victory modals relative to bannerBottomY:
      *        - Green REVIVE button (YOUR TEAM FELL!)
      *        - Yellow TRY AGAIN button (YOUR TEAM FELL!)
      *        - Red 'X' close button at top-right (YOUR TEAM FELL!, Boss Info, Shop)
-     *        - Header text matching YOURTEAMFELL / DEFEAT / FAILED / RAIDBOSS
-     *   3. KRAMPUS_VICTORY: bottom-left BLUE 'LEAVE' button + bottom-right RED 'STOP AUTO' button.
-     *   4. STANDARD_GEAR_VICTORY: bottom-left RED 'STOP AUTO' button + ('RAID CLEARED' header OR cyan reward gem).
+     *        - Header text matching YOURTEAMFELL / RAIDFAILED / DEFEAT
+     *   3. KRAMPUS_VICTORY: bottom-left BLUE 'LEAVE' + bottom-right RED 'STOP AUTO'.
+     *   4. STANDARD_GEAR_VICTORY: bottom-left RED 'STOP AUTO' + (cyan reward gem OR 'RAID CLEARED' header).
      */
-    private RaidModalType detectRaidModalType(Bitmap bmp) {
-        if (bmp == null) return RaidModalType.NONE;
+    private ModalDetection detectRaidModal(Bitmap bmp) {
+        if (bmp == null) return new ModalDetection(RaidModalType.NONE, 0, 0);
         int w = bmp.getWidth(), h = bmp.getHeight();
-        if (w < 200 || h < 120) return RaidModalType.NONE;
+        if (w < 200 || h < 120) return new ModalDetection(RaidModalType.NONE, 0, 0);
 
-        // 1. Yellow banner header check
-        int yelHits = 0, yelTot = 0;
-        for (int y = (int) (h * 0.13f); y <= (int) (h * 0.21f); y += 2) {
-            for (int x = (int) (w * 0.36f); x <= (int) (w * 0.64f); x += 4) {
-                int c = bmp.getPixel(x, y);
-                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                if (r > 180 && g > 150 && b < 100) yelHits++;
-                yelTot++;
-            }
-        }
-        if (yelTot == 0 || (yelHits * 100 / yelTot) < 14) return RaidModalType.NONE;
+        int[] banner = findYellowBanner(bmp);
+        if (banner == null) return new ModalDetection(RaidModalType.NONE, 0, 0);
+        int y0 = banner[0], y1 = banner[1];
 
-        // 2a. Reject YOUR TEAM FELL! (bright green REVIVE button in center y=51%..63%)
+        // 2a. Reject YOUR TEAM FELL! (bright green REVIVE button at y1 + 30%..46%)
         int greenHits = 0, greenTot = 0;
-        for (int y = (int) (h * 0.51f); y <= (int) (h * 0.63f); y += 2) {
-            for (int x = (int) (w * 0.33f); x <= (int) (w * 0.67f); x += 4) {
+        for (int y = Math.min(h - 1, y1 + Math.round(h * 0.30f)); y <= Math.min(h - 1, y1 + Math.round(h * 0.46f)); y += 2) {
+            for (int x = Math.round(w * 0.33f); x <= Math.round(w * 0.67f); x += 4) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
                 if (g > 135 && g > r + 22 && g > b + 35) greenHits++;
                 greenTot++;
             }
         }
-        if (greenTot > 0 && (greenHits * 100 / greenTot) >= 7) return RaidModalType.NONE;
+        if (greenTot > 0 && (greenHits * 100 / greenTot) >= 7) {
+            return new ModalDetection(RaidModalType.NONE, y0, y1);
+        }
 
-        // 2b. Reject YOUR TEAM FELL! (yellow TRY AGAIN button bottom-left y=65%..78%, x=33%..49%)
+        // 2b. Reject YOUR TEAM FELL! (yellow TRY AGAIN button bottom-left at y1 + 44%..62%)
         int yelTryHits = 0, yelTryTot = 0;
-        for (int y = (int) (h * 0.65f); y <= (int) (h * 0.78f); y += 2) {
-            for (int x = (int) (w * 0.33f); x <= (int) (w * 0.49f); x += 4) {
+        for (int y = Math.min(h - 1, y1 + Math.round(h * 0.44f)); y <= Math.min(h - 1, y1 + Math.round(h * 0.62f)); y += 2) {
+            for (int x = Math.round(w * 0.33f); x <= Math.round(w * 0.49f); x += 4) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
                 if (r > 175 && g > 145 && b < 95) yelTryHits++;
                 yelTryTot++;
             }
         }
-        if (yelTryTot > 0 && (yelTryHits * 100 / yelTryTot) >= 10) return RaidModalType.NONE;
+        if (yelTryTot > 0 && (yelTryHits * 100 / yelTryTot) >= 10) {
+            return new ModalDetection(RaidModalType.NONE, y0, y1);
+        }
 
         // 2c. Reject modals with a top-right red 'X' close button (YOUR TEAM FELL!, Boss Info, Shop)
         int redCloseHits = 0, redCloseTot = 0;
-        for (int y = (int) (h * 0.14f); y <= (int) (h * 0.24f); y += 2) {
-            for (int x = (int) (w * 0.65f); x <= (int) (w * 0.73f); x += 2) {
+        for (int y = Math.max(0, y0); y <= Math.min(h - 1, y1 + Math.round(h * 0.06f)); y += 2) {
+            for (int x = Math.round(w * 0.64f); x <= Math.round(w * 0.74f); x += 2) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
                 if (r > 165 && g < 85 && b < 90) redCloseHits++;
                 redCloseTot++;
             }
         }
-        if (redCloseTot > 0 && (redCloseHits * 100 / redCloseTot) >= 14) return RaidModalType.NONE;
+        if (redCloseTot > 0 && (redCloseHits * 100 / redCloseTot) >= 14) {
+            return new ModalDetection(RaidModalType.NONE, y0, y1);
+        }
 
-        // 2d. Reject defeat header text explicitly via white-on-yellow OCR
-        String hdr = readWhiteOnYellowHeader(bmp);
+        // 2d. Reject defeat header text explicitly via banner-anchored white-on-yellow OCR
+        String hdr = readWhiteOnYellowHeader(bmp, y0, y1);
         if (!hdr.isEmpty()) {
             if (similarity(hdr, "YOURTEAMFELL") >= 0.45f
                     || similarity(hdr, "RAIDFAILED") >= 0.50f
                     || similarity(hdr, "DEFEAT") >= 0.55f) {
-                return RaidModalType.NONE;
+                return new ModalDetection(RaidModalType.NONE, y0, y1);
             }
         }
         boolean headerConfirmedCleared = !hdr.isEmpty() && similarity(hdr, "RAIDCLEARED") >= 0.48f;
 
-        // 3. Check Krampus 4-card Victory Layout: Left BLUE 'LEAVE' + Right RED 'STOP AUTO'
-        int leftBlueHits = 0, leftBlueTot = 0;
-        for (int y = (int) (h * 0.67f); y <= (int) (h * 0.79f); y += 2) {
-            for (int x = (int) (w * 0.33f); x <= (int) (w * 0.49f); x += 4) {
+        // 3. Check bottom buttons relative to bannerBottomY (y1 + 46%..64%)
+        int btnY0 = Math.min(h - 2, y1 + Math.round(h * 0.46f));
+        int btnY1 = Math.min(h - 1, y1 + Math.round(h * 0.64f));
+        int leftBlueHits = 0, leftRedHits = 0, leftTot = 0;
+        int rightRedHits = 0, rightTot = 0;
+        for (int y = btnY0; y <= btnY1; y += 2) {
+            for (int x = Math.round(w * 0.33f); x <= Math.round(w * 0.50f); x += 4) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
                 if (r < 115 && g > 115 && b > 175) leftBlueHits++;
-                leftBlueTot++;
+                if (r > 155 && g < 90 && b < 95) leftRedHits++;
+                leftTot++;
             }
-        }
-        int rightRedHits = 0, rightRedTot = 0;
-        for (int y = (int) (h * 0.67f); y <= (int) (h * 0.79f); y += 2) {
-            for (int x = (int) (w * 0.50f); x <= (int) (w * 0.67f); x += 4) {
+            for (int x = Math.round(w * 0.50f); x <= Math.round(w * 0.67f); x += 4) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
                 if (r > 155 && g < 90 && b < 95) rightRedHits++;
-                rightRedTot++;
+                rightTot++;
             }
         }
-        if (leftBlueTot > 0 && rightRedTot > 0
-                && (leftBlueHits * 100 / leftBlueTot) >= 16
-                && (rightRedHits * 100 / rightRedTot) >= 12) {
-            return RaidModalType.KRAMPUS_VICTORY;
+        if (leftTot > 0 && rightTot > 0
+                && (leftBlueHits * 100 / leftTot) >= 14
+                && (rightRedHits * 100 / rightTot) >= 10) {
+            return new ModalDetection(RaidModalType.KRAMPUS_VICTORY, y0, y1);
         }
 
-        // 4. Check Standard Gear Raid Victory Layout: Left RED 'STOP AUTO' + (headerConfirmedCleared OR cyan reward gem)
-        int leftRedHits = 0, leftRedTot = 0;
-        for (int y = (int) (h * 0.68f); y <= (int) (h * 0.79f); y += 2) {
-            for (int x = (int) (w * 0.33f); x <= (int) (w * 0.51f); x += 4) {
-                int c = bmp.getPixel(x, y);
-                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                if (r > 155 && g < 90 && b < 95) leftRedHits++;
-                leftRedTot++;
+        // 4. Standard Gear Raid Victory: Left RED 'STOP AUTO' + (headerConfirmedCleared OR cyan reward gem)
+        if (leftTot > 0 && (leftRedHits * 100 / leftTot) >= 8) {
+            if (headerConfirmedCleared) {
+                return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
             }
-        }
-        if (leftRedTot > 0 && (leftRedHits * 100 / leftRedTot) >= 9) {
-            if (headerConfirmedCleared) return RaidModalType.STANDARD_GEAR_VICTORY;
-            // Fallback only if floating text slightly blurred header: require cyan reward gem inside modal
             int cyanHits = 0;
-            for (int y = (int) (h * 0.52f); y <= (int) (h * 0.66f); y += 2) {
-                for (int x = (int) (w * 0.27f); x <= (int) (w * 0.52f); x += 2) {
+            for (int y = Math.min(h - 2, y1 + Math.round(h * 0.32f)); y <= Math.min(h - 1, y1 + Math.round(h * 0.52f)); y += 2) {
+                for (int x = Math.round(w * 0.26f); x <= Math.round(w * 0.52f); x += 2) {
                     int c = bmp.getPixel(x, y);
                     int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
                     if (r < 115 && g > 140 && b > 195) cyanHits++;
                 }
             }
-            if (cyanHits >= 6) return RaidModalType.STANDARD_GEAR_VICTORY;
+            if (cyanHits >= 5) {
+                return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
+            }
         }
-        return RaidModalType.NONE;
+        return new ModalDetection(RaidModalType.NONE, y0, y1);
     }
 
-    /** Reads white PressStart2P text on the yellow banner header using min(R,G,B) (separates white from yellow cleanly). */
-    private String readWhiteOnYellowHeader(Bitmap bmp) {
+    /** Reads white PressStart2P text inside the located yellow banner [y0..y1] using min(R,G,B). */
+    private String readWhiteOnYellowHeader(Bitmap bmp, int y0, int y1) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int x0 = Math.round(w * 0.33f), x1 = Math.round(w * 0.67f);
-        int y0 = Math.round(h * 0.13f), y1 = Math.round(h * 0.21f);
-        int rw = x1 - x0 + 1, rh = y1 - y0 + 1;
+        int cy0 = Math.max(0, y0 - 1), cy1 = Math.min(h - 1, y1 + 1);
+        int rw = x1 - x0 + 1, rh = cy1 - cy0 + 1;
         if (rw < 16 || rh < 6) return "";
         float[] arr = new float[rw * rh];
         float maxV = 0f;
         for (int y = 0; y < rh; y++) {
             for (int x = 0; x < rw; x++) {
-                int c = bmp.getPixel(x0 + x, y0 + y);
+                int c = bmp.getPixel(x0 + x, cy0 + y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
                 float v = Math.min(r, Math.min(g, b)) / 255f;
                 arr[y * rw + x] = v;
@@ -483,7 +538,8 @@ final class AplRaidTracker {
      */
     String analyzeNativeFrame(int slotId, String accountName, Bitmap bmp, boolean explicitScan) {
         if (bmp == null) return null;
-        RaidModalType modalType = detectRaidModalType(bmp);
+        ModalDetection modal = detectRaidModal(bmp);
+        RaidModalType modalType = modal.type;
         boolean raidPopup = (modalType != RaidModalType.NONE);
         long nowMs = SystemClock.elapsedRealtime();
         String ts = nowHms();
@@ -550,12 +606,12 @@ final class AplRaidTracker {
                 long earned;
                 HybridMatch match;
                 if (modalType == RaidModalType.KRAMPUS_VICTORY) {
-                    earned = Math.max(0L, readKrampusCard1Gems(bmp));
-                    match = parseKrampusReward(bmp);
+                    earned = Math.max(0L, readKrampusCard1Gems(bmp, modal.bannerBottomY));
+                    match = parseKrampusReward(bmp, modal.bannerBottomY);
                 } else {
-                    long baseRaidGems = readRaidClearedGems(bmp);
-                    ItemBoxInfo boxInfo = locateRaidItemBox(bmp);
-                    String bossKey = readRaidBossKey(bmp);
+                    long baseRaidGems = readRaidClearedGems(bmp, modal.bannerBottomY);
+                    ItemBoxInfo boxInfo = locateRaidItemBox(bmp, modal.bannerBottomY);
+                    String bossKey = readRaidBossKey(bmp, modal.bannerBottomY);
                     match = classifyRaidItemHybrid(bmp, bossKey, boxInfo);
                     long salvageBonus = boxInfo.found ? readAutoSalvageGems(bmp, boxInfo) : 0L;
                     earned = Math.max(0L, baseRaidGems) + Math.max(0L, salvageBonus);
@@ -974,12 +1030,12 @@ final class AplRaidTracker {
         return readPixelDigits(bmp, x0, y0, x1, y1, false, 0.55f);
     }
 
-    /** Reads exact "+2,244 GEMS" right next to the cyan Blue Gem icon inside RAID CLEARED! */
-    long readRaidClearedGems(Bitmap bmp) {
+    /** Reads exact "+2,244 GEMS" right next to the cyan Blue Gem icon anchored below bannerBottomY. */
+    long readRaidClearedGems(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        int yMin = Math.round(h * 0.52f);
-        int yMax = Math.round(h * 0.68f);
-        int xMin = Math.round(w * 0.27f);
+        int yMin = Math.min(h - 4, bannerBottomY + Math.round(h * 0.34f));
+        int yMax = Math.min(h - 1, bannerBottomY + Math.round(h * 0.52f));
+        int xMin = Math.round(w * 0.26f);
         int xMax = Math.round(w * 0.53f);
         int bx1 = -1, by0 = h, by1 = -1, cnt = 0;
         for (int y = yMin; y < yMax; y++) {
@@ -1013,15 +1069,15 @@ final class AplRaidTracker {
     }
 
     /**
-     * Reads "+2,400 GEMS" (or +200/+600/+1,500) from Card 1 of the Krampus 4-card RAID CLEARED! screen.
-     * Blue Gem icon sits at x=27%..41%, y=44%..53%; white "+2,400 GEMS" text sits directly below at y=55.5%..62.5%.
+     * Reads "+2,400 GEMS" (or +200/+600/+1,500) from Card 1 of the Krampus 4-card RAID CLEARED! screen,
+     * anchored cleanly relative to bannerBottomY (text band sits at bannerBottomY + 34%..43%).
      */
-    private long readKrampusCard1Gems(Bitmap bmp) {
+    private long readKrampusCard1Gems(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int x0 = Math.round(w * 0.255f);
         int x1 = Math.round(w * 0.395f);
-        int y0 = Math.round(h * 0.555f);
-        int y1 = Math.round(h * 0.625f);
+        int y0 = Math.min(h - 4, bannerBottomY + Math.round(h * 0.34f));
+        int y1 = Math.min(h - 1, bannerBottomY + Math.round(h * 0.43f));
         long v = readPixelDigits(bmp, x0, y0, x1, y1, true, 0.45f);
         if (v >= 50 && v <= 50000) return v;
         return -1L;
@@ -1029,14 +1085,15 @@ final class AplRaidTracker {
 
     /**
      * Parses rewards on the Krampus 4-card RAID CLEARED! screen WITHOUT ever hallucinating gear drops:
-     *   - Card 4 (x=61%..75%): if cyan Frost Shard icon is present at y=44%..56%, reads "+N SHARDS" below (y=55.5%..62.5%)
-     *     and returns Frost Shards (+N). If no shards dropped, returns null (Gems-only clear!).
-     *   - Never matches Arsenal Horror / Siege Golem / Owl Empress gear on Krampus.
+     *   - Card 4 (x=61%..75%): if cyan Frost Shard icon is present at bannerBottomY + 23%..35%,
+     *     reads "+N SHARDS" below (bannerBottomY + 34%..43%) and returns Frost Shards (+N).
      */
-    private HybridMatch parseKrampusReward(Bitmap bmp) {
+    private HybridMatch parseKrampusReward(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int cyanHits = 0;
-        for (int y = Math.round(h * 0.44f); y <= Math.round(h * 0.56f); y++) {
+        int iconY0 = Math.min(h - 4, bannerBottomY + Math.round(h * 0.23f));
+        int iconY1 = Math.min(h - 1, bannerBottomY + Math.round(h * 0.35f));
+        for (int y = iconY0; y <= iconY1; y++) {
             for (int x = Math.round(w * 0.62f); x <= Math.round(w * 0.74f); x++) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
@@ -1049,9 +1106,9 @@ final class AplRaidTracker {
         long shards = readPixelDigits(
                 bmp,
                 Math.round(w * 0.61f),
-                Math.round(h * 0.555f),
+                Math.min(h - 4, bannerBottomY + Math.round(h * 0.34f)),
                 Math.round(w * 0.755f),
-                Math.round(h * 0.625f),
+                Math.min(h - 1, bannerBottomY + Math.round(h * 0.43f)),
                 true,
                 0.45f);
         int qty = (shards >= 1 && shards <= 25) ? (int) shards : 1;
@@ -1061,27 +1118,29 @@ final class AplRaidTracker {
     }
 
     /**
-     * Locates the exact square centered dropped Item Box inside standard RAID CLEARED!
+     * Locates the exact square centered dropped Item Box inside standard RAID CLEARED! anchored to bannerBottomY.
      * Sets info.found = true ONLY when BOTH top & bottom horizontal border bars AND left & right vertical
      * border edges are genuinely detected — preventing hallucinated drops when no gear piece dropped!
      */
-    private ItemBoxInfo locateRaidItemBox(Bitmap bmp) {
+    private ItemBoxInfo locateRaidItemBox(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         ItemBoxInfo info = new ItemBoxInfo();
         info.found = false;
         info.leftX = Math.round(w * 0.455f);
         info.rightX = Math.round(w * 0.541f);
-        info.topY = Math.round(h * 0.301f);
-        info.bottomY = Math.round(h * 0.453f);
+        info.topY = Math.min(h - 20, bannerBottomY + Math.round(h * 0.135f));
+        info.bottomY = Math.min(h - 4, info.topY + Math.round(h * 0.152f));
         info.borderRarity = "";
 
         int xScan0 = Math.round(w * 0.42f);
         int xScan1 = Math.round(w * 0.58f);
         int minBarPx = Math.max(24, Math.round(w * 0.055f));
 
-        // 1. Find top horizontal border bar in y = 26%..35%
+        // 1. Find top horizontal border bar in bannerBottomY + 9%..19%
         int foundTop = -1;
-        for (int y = Math.round(h * 0.26f); y <= Math.round(h * 0.35f); y++) {
+        int yTopMin = Math.min(h - 10, bannerBottomY + Math.round(h * 0.09f));
+        int yTopMax = Math.min(h - 6, bannerBottomY + Math.round(h * 0.19f));
+        for (int y = yTopMin; y <= yTopMax; y++) {
             int cnt = 0;
             for (int x = xScan0; x <= xScan1; x++) {
                 if (isBorderPixel(bmp.getPixel(x, y))) cnt++;
@@ -1096,9 +1155,9 @@ final class AplRaidTracker {
         }
         info.topY = foundTop;
 
-        // 2. Find bottom horizontal border bar strictly within square height (11%..17.5% below topY, <= 46.8% h)
+        // 2. Find bottom horizontal border bar strictly within square height (11%..17.5% below topY)
         int yBotMin = Math.min(h - 2, foundTop + Math.round(h * 0.11f));
-        int yBotMax = Math.min(Math.round(h * 0.468f), foundTop + Math.round(h * 0.175f));
+        int yBotMax = Math.min(h - 2, foundTop + Math.round(h * 0.175f));
         int bestBot = -1, bestBotCnt = minBarPx - 1;
         for (int y = yBotMin; y <= yBotMax; y++) {
             int cnt = 0;
@@ -1279,15 +1338,15 @@ final class AplRaidTracker {
         }
     }
 
-    /** Reads Boss subtitle line at y=20%..24.5%, x=32%..68% inside RAID CLEARED! */
-    private String readRaidBossKey(Bitmap bmp) {
+    /** Reads Boss subtitle line anchored right below bannerBottomY (bannerBottomY + 2%..8.5%). */
+    private String readRaidBossKey(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         String raw = readPixelLettersMaxChannel(
                 bmp,
-                Math.round(w * 0.32f),
-                Math.round(h * 0.20f),
-                Math.round(w * 0.68f),
-                Math.round(h * 0.245f));
+                Math.round(w * 0.30f),
+                Math.min(h - 4, bannerBottomY + Math.round(h * 0.02f)),
+                Math.round(w * 0.70f),
+                Math.min(h - 1, bannerBottomY + Math.round(h * 0.085f)));
         String norm = normalizeAlpha(raw);
         if (norm.length() < 4) return "";
 

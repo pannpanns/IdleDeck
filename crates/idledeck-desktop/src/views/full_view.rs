@@ -8,7 +8,7 @@ use rust_glass::prelude::*;
 use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
-use crate::widgets::{BtnVariant, deck_button, label_styled, paint_dot};
+use crate::widgets::{BtnVariant, deck_button, label_styled, label_wrapped, paint_dot, truncate_text};
 
 pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
     let lang = app.lang();
@@ -19,52 +19,91 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
 
     let w = ui.available_width();
 
-    // Header Control Bar
-    let hdr = ui.allocate(vec2(w, 42.0));
-    let hdr_id = ui.make_id("full_view_hdr");
-    ui.in_rect(hdr_id, hdr, |ui| {
+    // Header Control Bar (responsive wrap on narrow screens + clean top note instead of overlay pill!)
+    let (_, focus_fps, max_w, quality) = app.config.effective_stream_params();
+    let meta = format!(
+        "Display #{} · {}p Q{} · {} FPS · {} MiB",
+        slot.display_id,
+        (max_w as u32 * 9) / 16,
+        quality,
+        focus_fps,
+        slot.ram_mib()
+    );
+    let draw_fv_btns = |app: &mut DeskApp, ui: &mut Ui, pal: Palette| {
+        if deck_button(ui, pal, tr(lang, "Friends", "Teman"), BtnVariant::Secondary, Some(68.0), 32.0, None).clicked {
+            app.send_cmd(ClientMessage::SendInput { slot_id, command: "tap:160,7".into() });
+        }
+        if deck_button(ui, pal, "Game", BtnVariant::Secondary, Some(62.0), 32.0, None).clicked {
+            app.send_cmd(ClientMessage::SendInput { slot_id, command: "home".into() });
+        }
+        if deck_button(ui, pal, "Back", BtnVariant::Secondary, Some(62.0), 32.0, None).clicked {
+            app.send_cmd(ClientMessage::SendInput { slot_id, command: "key:4".into() });
+        }
+        if deck_button(ui, pal, "<", BtnVariant::Secondary, Some(34.0), 32.0, None).clicked {
+            step_focused_slot(app, -1);
+        }
+        if deck_button(ui, pal, ">", BtnVariant::Secondary, Some(34.0), 32.0, None).clicked {
+            step_focused_slot(app, 1);
+        }
+        if deck_button(ui, pal, tr(lang, "Close · Esc", "Tutup · Esc"), BtnVariant::Primary, Some(98.0), 32.0, None).clicked {
+            app.close_full_view();
+        }
+    };
+
+    if w >= 860.0 {
+        let hdr = ui.allocate(vec2(w, 38.0));
+        let hdr_id = ui.make_id("full_view_hdr");
+        ui.in_rect(hdr_id, hdr, |ui| {
+            ui.horizontal(|ui| {
+                let ctrl_w = 68.0 + 62.0 + 62.0 + 34.0 + 34.0 + 98.0 + 5.0 * 8.0;
+                let t_st = TextStyle::new(17.5).weight(Weight::Bold);
+                let title_c = truncate_text(ui, slot.display_title(), &t_st, ((w - ctrl_w) * 0.48).max(80.0));
+                label_styled(ui, &title_c, 17.5, Weight::Bold, pal.text);
+                ui.space(6.0);
+                let dot_box = ui.allocate(vec2(10.0, 20.0));
+                paint_dot(&mut ui.painter(), dot_box.center(), 3.5, if slot.live { pal.success } else { pal.faint });
+                let m_st = TextStyle::new(11.5).weight(Weight::Medium);
+                let rem_w = (ui.available_width() - ctrl_w - 16.0).max(40.0);
+                let meta_c = truncate_text(ui, &meta, &m_st, rem_w);
+                label_styled(ui, &meta_c, 11.5, Weight::Medium, pal.muted);
+
+                let spacer = (ui.available_width() - ctrl_w).max(8.0);
+                ui.space(spacer);
+                draw_fv_btns(app, ui, pal);
+            });
+        });
+    } else {
         ui.horizontal(|ui| {
-            label_styled(ui, slot.display_title(), 18.0, Weight::Bold, pal.text);
+            let t_st = TextStyle::new(17.0).weight(Weight::Bold);
+            let title_c = truncate_text(ui, slot.display_title(), &t_st, (w * 0.52).max(100.0));
+            label_styled(ui, &title_c, 17.0, Weight::Bold, pal.text);
             ui.space(6.0);
             let dot_box = ui.allocate(vec2(10.0, 20.0));
             paint_dot(&mut ui.painter(), dot_box.center(), 3.5, if slot.live { pal.success } else { pal.faint });
-            let (_, focus_fps, max_w, quality) = app.config.effective_stream_params();
-            let meta = format!(
-                "Display #{} · {}p Q{} · {} FPS · {} MiB",
-                slot.display_id,
-                (max_w as u32 * 9) / 16,
-                quality,
-                focus_fps,
-                slot.ram_mib()
-            );
-            label_styled(ui, &meta, 11.5, Weight::Medium, pal.muted);
-
-            let ctrl_w = 72.0 + 68.0 + 68.0 + 38.0 + 38.0 + 104.0 + 5.0 * 8.0;
-            let spacer = (ui.available_width() - ctrl_w).max(12.0);
-            ui.space(spacer);
-
-            if deck_button(ui, pal, tr(lang, "Friends", "Teman"), BtnVariant::Secondary, Some(72.0), 34.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput { slot_id, command: "tap:160,7".into() });
-            }
-            if deck_button(ui, pal, "Game", BtnVariant::Secondary, Some(68.0), 34.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput { slot_id, command: "home".into() });
-            }
-            if deck_button(ui, pal, "Back", BtnVariant::Secondary, Some(68.0), 34.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput { slot_id, command: "key:4".into() });
-            }
-            if deck_button(ui, pal, "<", BtnVariant::Secondary, Some(38.0), 34.0, None).clicked {
-                step_focused_slot(app, -1);
-            }
-            if deck_button(ui, pal, ">", BtnVariant::Secondary, Some(38.0), 34.0, None).clicked {
-                step_focused_slot(app, 1);
-            }
-            if deck_button(ui, pal, tr(lang, "Close · Esc", "Tutup · Esc"), BtnVariant::Primary, Some(104.0), 34.0, None).clicked {
-                app.close_full_view();
-            }
+            let m_st = TextStyle::new(11.5).weight(Weight::Medium);
+            let meta_c = truncate_text(ui, &meta, &m_st, (ui.available_width() - 12.0).max(40.0));
+            label_styled(ui, &meta_c, 11.5, Weight::Medium, pal.muted);
         });
-    });
+        ui.space(4.0);
+        ui.horizontal(|ui| draw_fv_btns(app, ui, pal));
+    }
 
-    ui.space(10.0);
+    ui.space(4.0);
+    let fv_note = match app.last_touch_coords {
+        Some((x, y)) => format!(
+            "{}  ·  Touch ({x}, {y})",
+            tr(lang, "Notes: Right-click = Back · Scroll = Zoom · WASD / Space", "Catatan: Klik kanan = Back · Scroll = Zoom · WASD / Space")
+        ),
+        None => tr(
+            lang,
+            "Notes: Click/drag directly to control · Right-click = Back · Scroll = Zoom · WASD / Space",
+            "Catatan: Klik/geser langsung untuk kontrol · Klik kanan = Back · Scroll = Zoom · WASD / Space",
+        )
+        .into(),
+    };
+    label_wrapped(ui, &fv_note, 11.0, Weight::Regular, pal.muted);
+
+    ui.space(6.0);
 
     // 16:9 Interactive Touch Canvas (reserves 66pt for bottom keyboard input bar)
     let kb_h = 54.0;
@@ -149,26 +188,6 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             ui.painter().text_centered(stage_r, &msg, pal.muted, 1.0);
         }
         ui.painter().stroke(stage_r, Corner::Radius(12.0), 1.0, pal.border_strong);
-
-        let hint_txt = match app.last_touch_coords {
-            Some((x, y)) => format!(
-                "Touch ({x}, {y}) · {}",
-                tr(lang, "Right-click = Back · Scroll = Zoom", "Klik kanan = Back · Scroll = Zoom")
-            ),
-            None => tr(
-                lang,
-                "Direct control active · Drag · Right-click = Back · WASD / Space",
-                "Kontrol langsung aktif · Klik/Geser · Klik kanan = Back · WASD / Space",
-            )
-            .into(),
-        };
-        let hl = ui.layout_text(&hint_txt, &TextStyle::new(11.0).weight(Weight::Medium));
-        let pill_w = hl.size.x + 20.0;
-        let pill = Rect::from_min_size(vec2(stage_r.max.x - pill_w - 12.0, stage_r.min.y + 12.0), vec2(pill_w, 26.0));
-        let mut p2 = ui.painter();
-        p2.fill(pill, Corner::Radius(7.0), pal.bg.fade(0.82));
-        p2.stroke(pill, Corner::Radius(7.0), 1.0, pal.border_strong);
-        p2.text_centered(pill, &hl, pal.secondary, 1.0);
     }
 
     ui.space(10.0);

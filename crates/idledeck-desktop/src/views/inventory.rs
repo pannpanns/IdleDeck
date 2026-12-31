@@ -12,7 +12,8 @@ use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
 use crate::widgets::{
-    BtnVariant, deck_button, label_styled, label_wrapped, matte_card, paint_dot, segmented_row, two_columns_top,
+    BtnVariant, deck_button, label_styled, label_wrapped, matte_card, paint_dot, segmented_row, truncate_text,
+    two_columns_top,
 };
 
 /// Strips clone-app prefixes like `"Multiverse Utama (kenzieklx5)"` -> `"kenzieklx5"` so Inventory & Gems stays clean.
@@ -63,20 +64,25 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
             );
             ui.space(8.0);
             let sync_txt = if app.apl_phone_synced {
-                tr(lang, "·  Phone 24/7 Sync Active", "·  Sync HP 24/7 Aktif")
+                tr(lang, "· Phone 24/7 Sync", "· Sync HP 24/7")
             } else {
-                "·  Anime Pixel Legends"
+                "· Anime Pixel Legends"
             };
-            label_styled(
-                ui,
-                sync_txt,
-                12.5,
-                Weight::Medium,
-                if app.apl_phone_synced { pal.success } else { pal.muted },
-            );
+            let btns_w = 114.0 + 114.0 + 8.0;
+            let s_st = TextStyle::new(12.0).weight(Weight::Medium);
+            let max_sync_w = (ui.available_width() - btns_w - 16.0).max(0.0);
+            if max_sync_w >= 80.0 {
+                let sync_clipped = truncate_text(ui, sync_txt, &s_st, max_sync_w);
+                label_styled(
+                    ui,
+                    &sync_clipped,
+                    12.0,
+                    Weight::Medium,
+                    if app.apl_phone_synced { pal.success } else { pal.muted },
+                );
+            }
 
-            let btns_w = 118.0 + 118.0 + 8.0;
-            let spacer = (ui.available_width() - btns_w).max(10.0);
+            let spacer = (ui.available_width() - btns_w).max(8.0);
             ui.space(spacer);
 
             if deck_button(
@@ -84,7 +90,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
                 pal,
                 tr(lang, "Scan All", "Scan Semua"),
                 BtnVariant::Primary,
-                Some(118.0),
+                Some(114.0),
                 34.0,
                 Some(Icon::Refresh),
             )
@@ -117,7 +123,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
                 pal,
                 tr(lang, "Reset Session", "Reset Sesi"),
                 BtnVariant::Secondary,
-                Some(118.0),
+                Some(114.0),
                 34.0,
                 None,
             )
@@ -303,33 +309,47 @@ fn draw_summary_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, total_w: f32) {
     ];
 
     let gap = 10.0;
-    let cw = ((total_w - gap * 3.0) / 4.0).max(130.0);
-    let row = ui.allocate(vec2(total_w, 82.0));
-    for (i, (lbl, val, sub, accent_col, icon_key)) in tiles.iter().enumerate() {
-        let r = Rect::from_min_size(vec2(row.min.x + i as f32 * (cw + gap), row.min.y), vec2(cw, 82.0));
-        let l1 = ui.layout_text(lbl, &TextStyle::new(9.5).weight(Weight::Bold));
-        let l2 = ui.layout_text(val, &TextStyle::new(19.0).weight(Weight::Bold));
-        let l3 = ui.layout_text(sub, &TextStyle::new(10.5).weight(Weight::Medium));
-        let mut p = ui.painter();
-        p.fill(r, Corner::Radius(12.0), pal.card);
-        p.stroke(r, Corner::Radius(12.0), 1.0, pal.border);
-        if let Some(k) = icon_key
-            && let Some(&img_id) = app.apl_icons.get(k)
-        {
-            p.image(
-                Rect::from_min_size(r.min + vec2(12.0, 10.0), vec2(15.0, 15.0)),
-                Corner::Radius(3.0),
-                img_id,
-                rect(0.0, 0.0, 1.0, 1.0),
-                Color::WHITE,
-            );
-            p.text(r.min + vec2(32.0, 11.0), &l1, pal.muted);
-        } else {
-            paint_dot(&mut p, r.min + vec2(14.0, 16.5), 3.0, *accent_col);
-            p.text(r.min + vec2(23.0, 11.0), &l1, pal.muted);
+    let cols: usize = if total_w >= 860.0 { 4 } else { 2 };
+    let cw = ((total_w - gap * (cols as f32 - 1.0)) / cols as f32).max(140.0);
+    let tile_h = 82.0;
+
+    for row_tiles in tiles.chunks(cols) {
+        let row = ui.allocate(vec2(total_w, tile_h));
+        for (i, (lbl, val, sub, accent_col, icon_key)) in row_tiles.iter().enumerate() {
+            let r = Rect::from_min_size(vec2(row.min.x + i as f32 * (cw + gap), row.min.y), vec2(cw, tile_h));
+            let s1 = TextStyle::new(9.5).weight(Weight::Bold);
+            let s2 = TextStyle::new(18.5).weight(Weight::Bold);
+            let s3 = TextStyle::new(10.5).weight(Weight::Medium);
+            let lbl_c = truncate_text(ui, lbl, &s1, (cw - 38.0).max(40.0));
+            let val_c = truncate_text(ui, val, &s2, (cw - 26.0).max(40.0));
+            let sub_c = truncate_text(ui, sub, &s3, (cw - 26.0).max(40.0));
+            let l1 = ui.layout_text(&lbl_c, &s1);
+            let l2 = ui.layout_text(&val_c, &s2);
+            let l3 = ui.layout_text(&sub_c, &s3);
+            let mut p = ui.painter();
+            p.fill(r, Corner::Radius(12.0), pal.card);
+            p.stroke(r, Corner::Radius(12.0), 1.0, pal.border);
+            if let Some(k) = icon_key
+                && let Some(&img_id) = app.apl_icons.get(k)
+            {
+                p.image(
+                    Rect::from_min_size(r.min + vec2(12.0, 10.0), vec2(15.0, 15.0)),
+                    Corner::Radius(3.0),
+                    img_id,
+                    rect(0.0, 0.0, 1.0, 1.0),
+                    Color::WHITE,
+                );
+                p.text(vec2((r.min.x + 32.0).round(), (r.min.y + 11.0).round()), &l1, pal.muted);
+            } else {
+                paint_dot(&mut p, r.min + vec2(14.0, 16.5), 3.0, *accent_col);
+                p.text(vec2((r.min.x + 23.0).round(), (r.min.y + 11.0).round()), &l1, pal.muted);
+            }
+            p.text(vec2((r.min.x + 14.0).round(), (r.min.y + 30.0).round()), &l2, pal.text);
+            p.text(vec2((r.min.x + 14.0).round(), (r.min.y + 58.0).round()), &l3, pal.faint);
         }
-        p.text(r.min + vec2(14.0, 30.0), &l2, pal.text);
-        p.text(r.min + vec2(14.0, 58.0), &l3, pal.faint);
+        if cols == 2 {
+            ui.space(gap);
+        }
     }
 }
 
@@ -380,16 +400,18 @@ fn draw_all_accounts_list(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f
                     3.5,
                     if is_live { pal.success } else { pal.faint },
                 );
-                let title_l = ui.layout_text(&short_name, &TextStyle::new(14.5).weight(Weight::Bold));
+                let t_st = TextStyle::new(14.5).weight(Weight::Bold);
+                let title_c = truncate_text(ui, &short_name, &t_st, (left_r.width() - 20.0).max(40.0));
+                let title_l = ui.layout_text(&title_c, &t_st);
                 ui.painter().text(
-                    vec2(left_r.min.x + 16.0, left_r.center().y - title_l.size.y * 0.5),
+                    vec2((left_r.min.x + 16.0).round(), (left_r.center().y - title_l.size.y * 0.5).round()),
                     &title_l,
                     pal.text,
                 );
-                if !acc.last_scan_hms.is_empty() && left_r.width() > title_l.size.x + 76.0 {
+                if !acc.last_scan_hms.is_empty() && left_r.width() > title_l.size.x + 86.0 {
                     let ts_l = ui.layout_text(&format!("· {}", acc.last_scan_hms), &TextStyle::new(11.0));
                     ui.painter().text(
-                        vec2(left_r.min.x + 24.0 + title_l.size.x, left_r.center().y - ts_l.size.y * 0.5),
+                        vec2((left_r.min.x + 24.0 + title_l.size.x).round(), (left_r.center().y - ts_l.size.y * 0.5).round()),
                         &ts_l,
                         pal.faint,
                     );
@@ -1071,6 +1093,15 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
                         );
                         cx += gl.size.x + 10.0;
 
+                        // Right-aligned timestamp (+ short account name in All Accounts mode)
+                        let meta_txt = if filter_slot.is_none() {
+                            format!("{acc_short} · {ts}")
+                        } else {
+                            ts.clone()
+                        };
+                        let ml = ui.layout_text(&meta_txt, &TextStyle::new(10.0).mono());
+                        let meta_x = (r.max.x - ml.size.x - 8.0).max(cx + 8.0);
+
                         if !item_id.is_empty() {
                             if let Some(&img_id) = app.apl_icons.get(item_id.as_str()) {
                                 ui.painter().image(
@@ -1089,19 +1120,15 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
                                 "Epic" => Color::hex(0xC084FC),
                                 _ => pal.secondary,
                             };
-                            let il = ui.layout_text(item_name, &TextStyle::new(11.0).weight(Weight::Semibold));
-                            ui.painter().text(vec2(cx, r.center().y - il.size.y * 0.5), &il, item_col);
+                            let i_st = TextStyle::new(11.0).weight(Weight::Semibold);
+                            let avail_item_w = (meta_x - cx - 8.0).max(24.0);
+                            let item_c = truncate_text(ui, item_name, &i_st, avail_item_w);
+                            let il = ui.layout_text(&item_c, &i_st);
+                            ui.painter().text(vec2(cx.round(), (r.center().y - il.size.y * 0.5).round()), &il, item_col);
                         }
 
-                        // Right-aligned timestamp (+ short account name in All Accounts mode)
-                        let meta_txt = if filter_slot.is_none() {
-                            format!("{acc_short} · {ts}")
-                        } else {
-                            ts.clone()
-                        };
-                        let ml = ui.layout_text(&meta_txt, &TextStyle::new(10.0).mono());
                         ui.painter().text(
-                            vec2((r.max.x - ml.size.x - 8.0).max(cx + 6.0), r.center().y - ml.size.y * 0.5),
+                            vec2(meta_x.round(), (r.center().y - ml.size.y * 0.5).round()),
                             &ml,
                             pal.faint,
                         );
