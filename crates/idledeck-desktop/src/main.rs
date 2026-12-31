@@ -12,6 +12,7 @@ mod theme;
 mod views;
 mod widgets;
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -38,6 +39,7 @@ impl DeskApp {
                 ctrl_events.push(ev);
             }
         }
+        let mut latest_state: Option<Box<idledeck_proto::EngineState>> = None;
         for ev in ctrl_events {
             match ev {
                 ControllerEvent::PhaseChanged(phase) => {
@@ -45,6 +47,9 @@ impl DeskApp {
                     if matches!(phase, ConnectionPhase::Disconnected) {
                         for (_, tex) in self.textures.drain() {
                             ctx.remove_image(tex.image_id);
+                        }
+                        if let Ok(mut guard) = self.frame_mailbox.lock() {
+                            guard.clear();
                         }
                         self.focused_slot = None;
                         self.synced_engine_once = false;
@@ -56,34 +61,7 @@ impl DeskApp {
                     }
                 }
                 ControllerEvent::StateUpdated(state) => {
-                    if !self.synced_engine_once {
-                        self.webhook_url_draft = state.webhook_url.clone();
-                        self.fps_input_draft = state.fps_cap.to_string();
-                        self.trim_input_draft = state.trim_seconds.to_string();
-                        self.synced_engine_once = true;
-                    }
-                    if let Some(synced) = &state.apl_tracker {
-                        self.apl_store.sync_from_phone(synced);
-                        self.apl_phone_synced = true;
-                    }
-                    self.engine = *state;
-                }
-                ControllerEvent::FrameReceived(frame) => {
-                    if frame.slot_id != PHONE_SCREEN_SLOT_ID {
-                        self.latest_frames_rgba
-                            .insert(frame.slot_id, (frame.width, frame.height, frame.rgba.clone()));
-                    }
-                    let image_id = ctx.add_image(frame.width, frame.height, frame.rgba);
-                    if let Some(old) = self.textures.insert(
-                        frame.slot_id,
-                        FrameSlotTexture {
-                            image_id,
-                            width: frame.width,
-                            height: frame.height,
-                        },
-                    ) {
-                        ctx.remove_image(old.image_id);
-                    }
+                    latest_state = Some(state);
                 }
                 ControllerEvent::Toast { message, is_error } => {
                     let ic = if is_error { Icon::Warning } else { Icon::Check };
@@ -92,6 +70,62 @@ impl DeskApp {
                 ControllerEvent::TestResult { ok, summary, detail } => {
                     self.add_device.test_status = Some((ok, summary, detail));
                 }
+            }
+        }
+
+        if let Some(state) = latest_state {
+            if !self.synced_engine_once {
+                self.webhook_url_draft = state.webhook_url.clone();
+                self.fps_input_draft = state.fps_cap.to_string();
+                self.trim_input_draft = state.trim_seconds.to_string();
+                self.synced_engine_once = true;
+            }
+            if let Some(synced) = &state.apl_tracker {
+                let changed = self.apl_store.sync_from_phone(synced);
+                self.apl_phone_synced = true;
+                if changed {
+                    let snap = self.apl_store.clone();
+                    self.runtime.spawn_blocking(move || snap.save());
+                }
+            }
+            self.engine = *state;
+        }
+
+        // Drain coalesced latest frames (at most 1 newest frame per visible slot per UI tick)
+        // Skipping GPU texture+mipmap uploads for non-video tabs prevents VRAM churn & Windows Not Responding!
+        self.frame_wake.store(false, Ordering::Release);
+        let pending_frames = self
+            .frame_mailbox
+            .lock()
+            .map(|mut guard| std::mem::take(&mut *guard))
+            .unwrap_or_default();
+        for (slot_id, frame) in pending_frames {
+            let visible = if let Some(foc) = self.focused_slot {
+                slot_id == foc
+            } else {
+                match self.tab {
+                    Tab::LiveGrid => slot_id != PHONE_SCREEN_SLOT_ID,
+                    Tab::PhoneScreen => slot_id == PHONE_SCREEN_SLOT_ID,
+                    _ => false,
+                }
+            };
+            if !self.apl_phone_synced && slot_id != PHONE_SCREEN_SLOT_ID {
+                self.latest_frames_rgba
+                    .insert(slot_id, (frame.width, frame.height, frame.rgba.clone()));
+            }
+            if !visible {
+                continue;
+            }
+            let image_id = ctx.add_image(frame.width, frame.height, frame.rgba);
+            if let Some(old) = self.textures.insert(
+                slot_id,
+                FrameSlotTexture {
+                    image_id,
+                    width: frame.width,
+                    height: frame.height,
+                },
+            ) {
+                ctx.remove_image(old.image_id);
             }
         }
 
@@ -248,8 +282,8 @@ impl DeskApp {
 
 impl App for DeskApp {
     fn setup(&mut self, ctx: &mut Context) {
-        // Full quality rendering keeps glass and typography crisp and HD
-        ctx.quality = Quality::Full;
+        // Auto quality keeps full HD rendering when GPU is fast (<14ms/frame) and prevents GPU stalls / Not Responding
+        ctx.quality = Quality::Auto;
         self.last_view_key = self.current_view_key();
         self.view_anim = Spring::new(0.0);
         self.startup_anim = Spring::new(0.0);
@@ -267,7 +301,12 @@ impl App for DeskApp {
         let (apl_wh_tx, apl_wh_rx) = mpsc::unbounded_channel();
 
         let _guard = self.runtime.enter();
-        let ctrl_tx = spawn_controller(ctrl_ev_tx, Arc::clone(&wake_fn));
+        let ctrl_tx = spawn_controller(
+            ctrl_ev_tx,
+            Arc::clone(&self.frame_mailbox),
+            Arc::clone(&self.frame_wake),
+            Arc::clone(&wake_fn),
+        );
         let adb_tx = AdbWorker::spawn(
             self.config.scrcpy.adb_path.clone(),
             self.config.scrcpy.scrcpy_path.clone(),

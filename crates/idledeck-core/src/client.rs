@@ -1,7 +1,9 @@
 //! Async background controller bridging IdleDeck Desktop UI with a live
 //! IdleDeck Android WebSocket server over Tailscale or local Wi-Fi.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -11,6 +13,10 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::config::DeviceProfile;
+
+/// Latest-frame-per-slot mailbox shared with the UI thread so video frames NEVER
+/// pile up in unbounded channels or freeze Desktop when minimized/occluded.
+pub type FrameMailbox = Arc<Mutex<HashMap<i32, DecodedFrame>>>;
 
 #[derive(Clone, Debug)]
 pub struct DecodedFrame {
@@ -32,7 +38,6 @@ pub enum ConnectionPhase {
 pub enum ControllerEvent {
     PhaseChanged(ConnectionPhase),
     StateUpdated(Box<EngineState>),
-    FrameReceived(DecodedFrame),
     Toast { message: String, is_error: bool },
     TestResult { ok: bool, summary: String, detail: String },
 }
@@ -54,6 +59,8 @@ pub enum ControllerAction {
 
 pub fn spawn_controller(
     ev_tx: mpsc::UnboundedSender<ControllerEvent>,
+    frame_mailbox: FrameMailbox,
+    frame_wake: Arc<AtomicBool>,
     wake: Arc<dyn Fn() + Send + Sync>,
 ) -> mpsc::UnboundedSender<ControllerAction> {
     let (act_tx, mut act_rx) = mpsc::unbounded_channel::<ControllerAction>();
@@ -95,8 +102,10 @@ pub fn spawn_controller(
                     let (out_tx, out_rx) = mpsc::unbounded_channel();
                     ws_outbound = Some(out_tx);
                     let ev_clone = ev_tx.clone();
+                    let mb_clone = Arc::clone(&frame_mailbox);
+                    let fw_clone = Arc::clone(&frame_wake);
                     let w_clone = Arc::clone(&wake);
-                    ws_task = Some(tokio::spawn(run_ws_loop(profile, out_rx, ev_clone, w_clone)));
+                    ws_task = Some(tokio::spawn(run_ws_loop(profile, out_rx, ev_clone, mb_clone, fw_clone, w_clone)));
                 }
                 ControllerAction::SetStreamFocus {
                     focused_slot,
@@ -204,6 +213,8 @@ async fn run_ws_loop(
     profile: DeviceProfile,
     mut out_rx: mpsc::UnboundedReceiver<ClientMessage>,
     ev_tx: mpsc::UnboundedSender<ControllerEvent>,
+    frame_mailbox: FrameMailbox,
+    frame_wake: Arc<AtomicBool>,
     wake: Arc<dyn Fn() + Send + Sync>,
 ) {
     let send_ev = |ev: ControllerEvent| {
@@ -331,12 +342,20 @@ async fn run_ws_loop(
                                         {
                                             let rgba_img = img.to_rgba8();
                                             let (w, h) = rgba_img.dimensions();
-                                            send_ev(ControllerEvent::FrameReceived(DecodedFrame {
-                                                slot_id,
-                                                width: w,
-                                                height: h,
-                                                rgba: rgba_img.into_raw(),
-                                            }));
+                                            if let Ok(mut guard) = frame_mailbox.lock() {
+                                                guard.insert(
+                                                    slot_id,
+                                                    DecodedFrame {
+                                                        slot_id,
+                                                        width: w,
+                                                        height: h,
+                                                        rgba: rgba_img.into_raw(),
+                                                    },
+                                                );
+                                            }
+                                            if !frame_wake.swap(true, Ordering::AcqRel) {
+                                                (wake)();
+                                            }
                                         }
                                     }
                                     ServerMessage::Toast { message, is_error } => {

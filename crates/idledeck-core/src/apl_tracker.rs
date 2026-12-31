@@ -423,7 +423,8 @@ impl AplInventoryStore {
     }
 
     /// Syncs 24/7 phone-side Anime Pixel Legends Gems, per-raid earnings, and item drops into Desktop state.
-    pub fn sync_from_phone(&mut self, synced: &AplSyncedState) {
+    /// Returns `true` when state changed so the caller can persist asynchronously off the UI thread.
+    pub fn sync_from_phone(&mut self, synced: &AplSyncedState) -> bool {
         let mut changed = false;
         for sa in &synced.accounts {
             let acc = self.ensure_account(sa.slot_id, &sa.account_name);
@@ -471,9 +472,7 @@ impl AplInventoryStore {
             self.drop_log = next_log;
             changed = true;
         }
-        if changed {
-            self.save();
-        }
+        changed
     }
 
     pub fn total_blue_gems(&self) -> u64 {

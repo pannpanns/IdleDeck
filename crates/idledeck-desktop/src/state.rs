@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use idledeck_core::adb::{AdbDevice, AdbEvent, AdbRequest, ConsoleLine};
 use idledeck_core::apl_tracker::{AplInventoryStore, AplScanRequest, AplScanResult};
-use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent};
+use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent, FrameMailbox};
 use idledeck_core::config::{AppConfig, ConnectionKind, DeviceProfile, Language, ThemeId};
 use idledeck_core::updater::{UpdateEvent, UpdateRequest, UpdateStatus};
 use idledeck_proto::{ClientMessage, EngineState, SlotSnapshot, extract_account_input, is_prefixed_alias};
@@ -171,6 +171,8 @@ pub struct DeskApp {
     pub apl_rx: Option<mpsc::UnboundedReceiver<AplScanResult>>,
     pub apl_wh_tx: Option<mpsc::UnboundedSender<(bool, String)>>,
     pub apl_wh_rx: Option<mpsc::UnboundedReceiver<(bool, String)>>,
+    pub frame_mailbox: FrameMailbox,
+    pub frame_wake: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub wake_fn: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -247,6 +249,8 @@ impl DeskApp {
             apl_rx: None,
             apl_wh_tx: None,
             apl_wh_rx: None,
+            frame_mailbox: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+            frame_wake: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             wake_fn: None,
         }
     }

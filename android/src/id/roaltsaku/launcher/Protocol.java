@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 public final class Protocol {
     public static final String TOKEN = "id.roaltsaku.launcher.engine.v1";
-    public static final int SERVICE_VERSION = 90;
+    public static final int SERVICE_VERSION = 91;
     public static final int MAX_SLOTS = 5;
     public static final int PHONE_SCREEN_SLOT_ID = -100;
     public static final int TRANSACTION_TOUCH = 3;
