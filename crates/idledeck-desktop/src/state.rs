@@ -118,6 +118,7 @@ pub struct DeskApp {
     pub apl_store: AplInventoryStore,
     pub apl_selected_slot: Option<i32>,
     pub apl_boss_filter: usize,
+    pub apl_rarity_filter: usize,
     pub apl_blue_draft: String,
     pub last_apl_autoscan: Option<Instant>,
 
@@ -199,6 +200,7 @@ impl DeskApp {
             apl_store: AplInventoryStore::load(),
             apl_selected_slot: None,
             apl_boss_filter: 0,
+            apl_rarity_filter: 0,
             apl_blue_draft: String::new(),
             last_apl_autoscan: None,
             last_view_key: 0,

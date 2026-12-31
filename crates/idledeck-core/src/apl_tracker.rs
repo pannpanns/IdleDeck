@@ -424,38 +424,30 @@ impl AplInventoryStore {
     pub fn sync_from_phone(&mut self, synced: &AplSyncedState) {
         for sa in &synced.accounts {
             let acc = self.ensure_account(sa.slot_id, &sa.account_name);
-            if let Some(b) = sa.blue_gems {
-                acc.blue_gems = Some(b);
-            }
-            if let Some(s) = sa.session_start_blue_gems {
-                acc.session_start_blue_gems = Some(s);
-            }
+            acc.blue_gems = sa.blue_gems;
+            acc.session_start_blue_gems = sa.session_start_blue_gems;
             acc.raid_clears = sa.raid_clears;
             acc.total_raid_gems = sa.total_raid_gems;
             acc.last_raid_gems = sa.last_raid_gems;
-            if !sa.last_scan_hms.is_empty() {
-                acc.last_scan_hms = sa.last_scan_hms.clone();
-            }
+            acc.last_scan_hms = sa.last_scan_hms.clone();
             acc.items = sa.items.clone();
             acc.raid_runs = sa.raid_runs.clone();
         }
-        if !synced.drop_log.is_empty() {
-            self.drop_log = synced
-                .drop_log
-                .iter()
-                .map(|d| DropLogEntry {
-                    timestamp_hms: d.timestamp_hms.clone(),
-                    slot_id: d.slot_id,
-                    account_name: d.account_name.clone(),
-                    item_id: d.item_id.clone(),
-                    item_name: d.item_name.clone(),
-                    rarity: d.rarity.clone(),
-                    gems_earned: d.gems_earned,
-                    raid_number: d.raid_number,
-                    source: d.source.clone(),
-                })
-                .collect();
-        }
+        self.drop_log = synced
+            .drop_log
+            .iter()
+            .map(|d| DropLogEntry {
+                timestamp_hms: d.timestamp_hms.clone(),
+                slot_id: d.slot_id,
+                account_name: d.account_name.clone(),
+                item_id: d.item_id.clone(),
+                item_name: d.item_name.clone(),
+                rarity: d.rarity.clone(),
+                gems_earned: d.gems_earned,
+                raid_number: d.raid_number,
+                source: d.source.clone(),
+            })
+            .collect();
         self.save();
     }
 

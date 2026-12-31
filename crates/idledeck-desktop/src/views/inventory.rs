@@ -239,7 +239,17 @@ fn draw_summary_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, total_w: f32) {
     };
     let raid_gems_sub = if raid_clears > 0 {
         let avg = raid_gems / raid_clears as u64;
-        format!("{raid_clears} {} · avg +{}", tr(lang, "raids", "raid"), format_commas(avg))
+        let all_ts: Vec<&str> = app
+            .apl_store
+            .accounts
+            .values()
+            .flat_map(|a| a.raid_runs.iter().map(|r| r.timestamp_hms.as_str()))
+            .collect();
+        if let Some(rate) = estimate_gems_per_hour(raid_gems, &all_ts) {
+            format!("{raid_clears} {} · ~{}/hr", tr(lang, "raids", "raid"), format_compact_gems(rate))
+        } else {
+            format!("{raid_clears} {} · avg +{}", tr(lang, "raids", "raid"), format_commas(avg))
+        }
     } else {
         tr(lang, "Tracks +Gems per raid 24/7 on phone", "Catat +Gems tiap raid 24/7 di HP").into()
     };
@@ -800,19 +810,26 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
             p.text(total_box.min + vec2(50.0, 47.0), &l_sub, pal.muted);
         }
 
-        // Right: Cumulative Raid Gems Earned + Clears
+        // Right: Cumulative Raid Gems Earned + Clears + live Gems/hr rate
         {
             let r_val = if total_raid_gems > 0 {
                 format!("+{}", format_commas(total_raid_gems))
             } else {
                 "0".into()
             };
+            let run_ts: Vec<&str> = raid_runs_view.iter().map(|r| r.2.as_str()).collect();
             let r_sub = if raid_clears > 0 {
-                format!(
-                    "{raid_clears} {} · avg +{}",
-                    tr(lang, "raids", "raid"),
-                    format_commas(total_raid_gems / raid_clears as u64)
-                )
+                let avg = total_raid_gems / raid_clears as u64;
+                if let Some(rate) = estimate_gems_per_hour(total_raid_gems, &run_ts) {
+                    format!(
+                        "{raid_clears} {} · ~{}/hr · avg +{}",
+                        tr(lang, "raids", "raid"),
+                        format_compact_gems(rate),
+                        format_commas(avg)
+                    )
+                } else {
+                    format!("{raid_clears} {} · avg +{}", tr(lang, "raids", "raid"), format_commas(avg))
+                }
             } else {
                 tr(lang, "Waiting for RAID CLEARED!", "Menunggu RAID CLEARED!").into()
             };
@@ -838,8 +855,13 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
 
         ui.space(14.0);
 
-        // 2. VISUAL OBTAINED RAID LOOT GRID (Official Wiki Images + ×1, ×2 Badges!)
-        let obtained = collect_sorted_drops(&items_map);
+        // 2. VISUAL OBTAINED RAID LOOT GRID (with NaathFarm-style Rarity Filters + Official Icons + ×1, ×2 Badges!)
+        let obtained_all = collect_sorted_drops(&items_map);
+        let obtained: Vec<(String, u32)> = obtained_all
+            .iter()
+            .filter(|(id, _)| matches_rarity_filter(id, app.apl_rarity_filter))
+            .cloned()
+            .collect();
         let total_cnt: u32 = obtained.iter().map(|(_, c)| *c).sum();
         ui.horizontal(|ui| {
             label_styled(
@@ -858,6 +880,11 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
                 pal.muted,
             );
         });
+        ui.space(6.0);
+        let rar_tabs = [tr(lang, "All", "Semua"), "Secret", "Mythic+", "Legend+", "Epic"];
+        if let Some(rf) = segmented_row(ui, pal, &rar_tabs, app.apl_rarity_filter, iw, 28.0) {
+            app.apl_rarity_filter = rf;
+        }
         ui.space(8.0);
 
         if obtained.is_empty() {
@@ -1112,6 +1139,59 @@ fn collect_sorted_drops(items: &BTreeMap<String, u32>) -> Vec<(String, u32)> {
         ra.cmp(&rb).then_with(|| b.1.cmp(&a.1)).then_with(|| a.0.cmp(&b.0))
     });
     out
+}
+
+fn matches_rarity_filter(item_id: &str, filter_idx: usize) -> bool {
+    if filter_idx == 0 {
+        return true;
+    }
+    let Some(def) = find_item_def(item_id) else {
+        return false;
+    };
+    match filter_idx {
+        1 => def.rarity == ItemRarity::Secret,
+        2 => matches!(def.rarity, ItemRarity::Secret | ItemRarity::Mythic),
+        3 => matches!(def.rarity, ItemRarity::Secret | ItemRarity::Mythic | ItemRarity::Legendary),
+        4 => def.rarity == ItemRarity::Epic,
+        _ => true,
+    }
+}
+
+fn parse_hms_seconds(hms: &str) -> Option<i64> {
+    let mut parts = hms.split(':');
+    let h: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let s: i64 = parts.next()?.parse().ok()?;
+    Some(h * 3600 + m * 60 + s)
+}
+
+fn estimate_gems_per_hour(total_raid_gems: u64, timestamps: &[&str]) -> Option<u64> {
+    if total_raid_gems == 0 || timestamps.len() < 2 {
+        return None;
+    }
+    let mut secs: Vec<i64> = timestamps.iter().filter_map(|t| parse_hms_seconds(t)).collect();
+    if secs.len() < 2 {
+        return None;
+    }
+    secs.sort_unstable();
+    let mut span = *secs.last()? - secs[0];
+    if span < 0 {
+        span += 86_400;
+    }
+    if span < 20 {
+        return None;
+    }
+    Some(((total_raid_gems as f64) * 3600.0 / (span as f64)).round() as u64)
+}
+
+fn format_compact_gems(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.2}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
 }
 
 fn rarity_rank(r: ItemRarity) -> u8 {

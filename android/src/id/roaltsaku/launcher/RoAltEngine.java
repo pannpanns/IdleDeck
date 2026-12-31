@@ -224,7 +224,7 @@ public class RoAltEngine extends Binder {
                 Bitmap bmp = captureDisplayBitmap(String.valueOf(pv.display));
                 if (bmp != null) {
                     try {
-                        String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp);
+                        String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp, true);
                         if (logLine != null) record(logLine);
                     } finally {
                         bmp.recycle();
@@ -239,7 +239,7 @@ public class RoAltEngine extends Binder {
                     Bitmap bmp = captureDisplayBitmap(String.valueOf(pv.display));
                     if (bmp != null) {
                         try {
-                            String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp);
+                            String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp, true);
                             if (logLine != null) record(logLine);
                         } finally {
                             bmp.recycle();

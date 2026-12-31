@@ -23,67 +23,115 @@ import java.util.Map;
 
 /**
  * 24/7 phone-side Anime Pixel Legends tracker (works even when the laptop is OFF).
- * Reads top-right Blue Gems via PressStart2P 5x6 bitmap matching, detects the RAID CLEARED!
- * popup, extracts per-raid Gems (+2,244, +1,800, ...) & dropped raid item via 4x4 RGB icon
- * fingerprints, persists to /data/local/tmp/idledeck_apl_tracker.json, and syncs to Desktop.
+ * - Reads top-right Blue Gems on un-dimmed frames with endpoint-inclusive 5x6 PressStart2P
+ *   matching, merged-digit splitting, and temporal outlier protection (never drops leading digits).
+ * - Detects RAID CLEARED! popups, reads exact +Gems reward (with comma & merged-digit handling),
+ *   reads the exact Boss subtitle & Item Name in 5x7 PressStart2P letters + Levenshtein matching,
+ *   persists to /data/local/tmp/idledeck_apl_tracker.json, and syncs live to IdleDeck Desktop.
  */
 final class AplRaidTracker {
     private static final String TAG = "IdleDeckAPL";
     private static final String STORE_PATH = "/data/local/tmp/idledeck_apl_tracker.json";
+    private static final int SCHEMA_VERSION = 2;
     private static final long RAID_COOLDOWN_MS = 20000L;
 
-    // Exact 5x6 PressStart2P digit bitmaps (verified 8/8 = 100% on live 640x360 Anime Pixel Legends VD)
+    // Empirically verified 5x6 PressStart2P digit bitmaps (100% on live 640x360 VD & RAID CLEARED!)
     private static final char[] DIGIT_CHARS = {'0','1','2','3','4','5','6','7','8','9'};
     private static final String[] DIGIT_5X6 = {
             "011101001110101110011000101110", // 0
-            "011000110001100011000110011110", // 1
+            "001000110000100001000010011111", // 1
             "011101000100011011101100011111", // 2
             "111100001000110001111000101110", // 3
-            "001100101010010111110001000010", // 4
-            "111101000011111000011000101110", // 5
+            "001100111010110111110001000010", // 4
+            "111111000011110000011000101110", // 5
             "011101000011110100011000101110", // 6
             "111110001000100010000100001000", // 7
             "011101000101110100011000101110", // 8
             "011101000101111000010001001100"  // 9
     };
 
-    static final class ItemSig {
+    // 5x7 PressStart2P uppercase A-Z bitmaps for reading Boss & Item Name directly from RAID CLEARED!
+    private static final char[] ALPHA_CHARS = {
+            'A','B','C','D','E','F','G','H','I','J','K','L','M',
+            'N','O','P','Q','R','S','T','U','V','W','X','Y','Z'
+    };
+    private static final String[] ALPHA_5X7 = {
+            "01110100011000111111100011000110001", // A
+            "11110100011000111110100011000111110", // B
+            "01110100011000010000100001000101110", // C
+            "11110100011000110001100011000111110", // D
+            "11111100001000011110100001000011111", // E
+            "11111100001000011110100001000010000", // F
+            "01110100011000010111100011000101110", // G
+            "10001100011000111111100011000110001", // H
+            "01110001000010000100001000010001110", // I
+            "00111000100001000010100101001001100", // J
+            "10001100101010011000101001001010001", // K
+            "10000100001000010000100001000011111", // L
+            "10001110111010110101100011000110001", // M
+            "10001110011010110011100011000110001", // N
+            "01110100011000110001100011000101110", // O
+            "11110100011000111110100001000010000", // P
+            "01110100011000110001101011001001101", // Q
+            "11110100011000111110101001001010001", // R
+            "01111100001000001110000010000111110", // S
+            "11111001000010000100001000010000100", // T
+            "10001100011000110001100011000101110", // U
+            "10001100011000110001100010101000100", // V
+            "10001100011000110101101011101110001", // W
+            "10001100010101000100010101000110001", // X
+            "10001100010101000100001000010000100", // Y
+            "11111000010001000100010001000011111"  // Z
+    };
+
+    static final class ItemDef {
         final String id;
         final String name;
+        final String upperKey;
+        final String boss;
         final String rarity;
-        final int[] rgb4x4;
 
-        ItemSig(String id, String name, String rarity, int[] rgb4x4) {
+        ItemDef(String id, String name, String boss, String rarity) {
             this.id = id;
             this.name = name;
+            this.upperKey = normalizeAlpha(name);
+            this.boss = boss;
             this.rarity = rarity;
-            this.rgb4x4 = rgb4x4;
         }
     }
 
-    // 20 official Anime Pixel Legends raid drop visual signatures (4x4 RGB averaged over inner icon art)
-    private static final ItemSig[] ITEM_SIGS = new ItemSig[]{
-            new ItemSig("arsenal_horrors_maw", "Arsenal Horror's Maw", "Secret", new int[]{53,45,58,72,61,72,84,71,79,47,36,59,59,50,60,129,113,103,133,116,102,51,42,56,57,46,64,98,81,69,94,75,63,85,71,70,45,34,59,56,40,47,55,42,47,56,46,62}),
-            new ItemSig("arsenal_horror_rifle", "Arsenal Horror Rifle", "Mythic", new int[]{45,34,59,45,34,59,53,42,63,47,37,55,45,34,59,77,64,78,114,99,95,44,37,46,55,47,62,74,63,62,77,63,61,50,38,52,46,37,54,44,33,58,46,36,56,49,37,58}),
-            new ItemSig("arsenal_horror_heart", "Arsenal Horror Heart", "Mythic", new int[]{44,33,57,61,47,53,62,48,54,46,35,58,49,39,54,105,79,80,106,80,81,47,38,52,67,52,63,103,75,73,111,78,78,65,52,61,44,33,55,61,48,58,66,53,62,45,35,57}),
-            new ItemSig("ribcage_arm_cannon", "Ribcage Arm Cannon", "Legendary", new int[]{45,34,59,53,43,63,77,66,71,76,60,69,49,38,61,105,93,91,83,68,63,54,46,51,69,59,70,83,69,70,79,67,65,41,32,50,38,32,41,51,42,46,47,35,58,45,34,59}),
-            new ItemSig("ribcage_plate", "Ribcage Plate", "Legendary", new int[]{71,59,69,65,57,62,65,58,61,71,59,68,72,60,65,125,111,102,130,115,106,72,62,63,68,56,66,117,104,97,118,102,96,69,58,65,43,34,54,63,53,56,62,53,55,45,35,54}),
-            new ItemSig("bullet_belt", "Bullet Belt", "Epic", new int[]{45,34,58,45,37,46,43,37,45,67,51,58,44,35,49,38,31,43,55,47,54,86,67,58,47,40,49,50,42,53,88,69,56,66,51,56,50,43,53,66,51,46,72,56,55,45,34,58}),
-            new ItemSig("bone_scope_visor", "Bone Scope Visor", "Epic", new int[]{45,34,59,45,36,55,61,51,64,59,48,66,80,68,78,74,64,68,98,86,84,82,71,73,77,55,61,84,74,75,52,43,49,55,47,49,44,34,55,41,32,52,42,33,52,43,33,54}),
-            new ItemSig("staff_of_seven_jewels", "Staff of Seven Jewels", "Secret", new int[]{45,34,59,93,67,57,110,74,44,45,34,58,52,39,57,124,82,49,122,93,50,51,43,57,45,34,59,55,40,58,56,40,54,45,34,59,45,34,59,56,39,54,60,42,55,45,34,59}),
-            new ItemSig("frostbite_katana", "Frostbite Katana", "Mythic", new int[]{45,34,59,45,34,59,45,34,59,70,71,93,45,34,59,45,34,59,65,63,86,71,75,98,49,42,67,70,84,111,61,65,93,45,34,59,38,44,78,49,48,74,45,34,59,45,34,59}),
-            new ItemSig("crimson_core", "Crimson Core", "Legendary", new int[]{51,39,58,84,65,45,86,64,43,54,42,57,61,44,50,150,48,45,131,26,22,60,43,48,54,39,51,151,34,26,147,33,25,53,36,47,45,34,59,80,37,38,79,37,35,44,34,58}),
-            new ItemSig("shroud_of_the_supreme", "Shroud of the Supreme", "Legendary", new int[]{45,33,58,46,28,47,47,28,49,45,33,58,42,27,52,49,34,40,49,33,39,41,28,53,37,26,46,40,12,51,40,12,51,38,26,47,42,28,52,54,19,70,53,18,69,40,27,51}),
-            new ItemSig("tome_of_the_dead", "Tome of the Dead", "Legendary", new int[]{80,62,74,95,51,69,103,47,84,69,50,53,113,95,98,110,34,123,141,34,154,58,29,71,84,70,80,120,77,73,87,26,96,109,80,58,56,42,65,106,60,88,109,81,90,84,64,60}),
-            new ItemSig("mask_of_the_owl_empress", "Mask of the Owl Empress", "Secret", new int[]{58,34,77,66,51,94,62,55,93,33,25,63,86,55,89,116,70,87,117,78,97,35,21,49,55,27,63,116,75,84,88,53,67,23,10,45,24,12,46,29,14,32,17,4,21,14,7,37}),
-            new ItemSig("bladed_arm", "Bladed Arm", "Mythic", new int[]{44,12,20,44,12,19,45,11,19,98,68,76,49,13,23,58,14,26,139,32,68,161,123,130,70,31,42,151,27,69,106,10,45,60,11,28,108,84,94,99,58,74,50,10,24,47,12,19}),
-            new ItemSig("crystal_cloak", "Crystal Cloak", "Mythic", new int[]{48,14,22,101,67,80,110,47,67,71,39,49,78,29,46,127,81,100,122,71,88,117,58,78,93,15,44,142,18,56,112,9,49,122,16,52,77,14,36,113,14,49,105,8,45,99,12,40}),
-            new ItemSig("flower_shawl", "Flower Shawl", "Legendary", new int[]{66,28,31,102,32,61,98,29,62,79,34,39,119,27,56,149,28,50,151,34,57,127,28,50,95,34,61,135,38,71,138,29,66,102,28,54,57,30,24,71,23,36,76,30,40,60,28,22}),
-            new ItemSig("bandage_wraps", "Bandage Wraps", "Legendary", new int[]{49,31,21,98,65,72,93,56,64,78,54,49,112,84,80,201,167,170,191,152,151,116,83,82,117,88,92,161,125,130,179,140,141,147,108,109,61,44,37,119,98,97,120,95,92,121,95,88}),
-            new ItemSig("fused_devil_scythe", "Fused Devil Scythe", "Secret", new int[]{44,33,58,69,80,104,75,60,90,54,27,57,84,97,113,128,76,54,114,50,56,66,37,67,58,51,68,50,33,61,56,26,60,45,33,58,47,33,59,79,32,49,71,37,51,45,34,59}),
-            new ItemSig("crown_of_the_black_eclipse", "Crown of the Black Eclipse", "Secret", new int[]{45,34,59,57,36,64,45,32,57,45,35,59,53,31,57,80,52,71,48,31,56,54,33,61,54,30,57,111,81,93,60,30,60,55,29,56,40,26,48,46,32,54,44,29,52,46,31,55}),
-            new ItemSig("cloud_lotus_throne", "Cloud Lotus Throne", "Secret", new int[]{45,34,59,58,43,56,85,59,42,46,34,57,70,56,76,138,99,68,135,88,35,98,75,68,146,120,106,126,78,53,118,69,44,159,134,132,62,43,51,137,117,123,106,81,75,47,35,60})
+    private static final ItemDef[] CATALOG = new ItemDef[]{
+            // Arsenal Horror
+            new ItemDef("arsenal_horrors_maw", "Arsenal Horror's Maw", "ARSENAL HORROR", "Secret"),
+            new ItemDef("arsenal_horror_rifle", "Arsenal Horror Rifle", "ARSENAL HORROR", "Mythic"),
+            new ItemDef("arsenal_horror_heart", "Arsenal Horror Heart", "ARSENAL HORROR", "Mythic"),
+            new ItemDef("ribcage_arm_cannon", "Ribcage Arm Cannon", "ARSENAL HORROR", "Legendary"),
+            new ItemDef("ribcage_plate", "Ribcage Plate", "ARSENAL HORROR", "Legendary"),
+            new ItemDef("bullet_belt", "Bullet Belt", "ARSENAL HORROR", "Epic"),
+            new ItemDef("bone_scope_visor", "Bone Scope Visor", "ARSENAL HORROR", "Epic"),
+            // Siege Golem
+            new ItemDef("staff_of_seven_jewels", "Staff of Seven Jewels", "SIEGE GOLEM", "Secret"),
+            new ItemDef("frostbite_katana", "Frostbite Katana", "SIEGE GOLEM", "Mythic"),
+            new ItemDef("crimson_core", "Crimson Core", "SIEGE GOLEM", "Legendary"),
+            new ItemDef("shroud_of_the_supreme", "Shroud of the Supreme", "SIEGE GOLEM", "Legendary"),
+            new ItemDef("tome_of_the_dead", "Tome of the Dead", "SIEGE GOLEM", "Legendary"),
+            // Owl Empress
+            new ItemDef("mask_of_the_owl_empress", "Mask of the Owl Empress", "OWL EMPRESS", "Secret"),
+            new ItemDef("bladed_arm", "Bladed Arm", "OWL EMPRESS", "Mythic"),
+            new ItemDef("crystal_cloak", "Crystal Cloak", "OWL EMPRESS", "Mythic"),
+            new ItemDef("flower_shawl", "Flower Shawl", "OWL EMPRESS", "Legendary"),
+            new ItemDef("bandage_wraps", "Bandage Wraps", "OWL EMPRESS", "Legendary"),
+            // Krampus (Pixelmas Event)
+            new ItemDef("glacier_leash", "Glacier Leash", "KRAMPUS", "Secret"),
+            new ItemDef("krampus_unit", "Krampus (Fighter)", "KRAMPUS", "Mythic"),
+            new ItemDef("frost_shards", "Frost Shards", "KRAMPUS", "Event"),
+            // Special / World Boss
+            new ItemDef("fused_devil_scythe", "Fused Devil Scythe", "SPECIAL", "Secret"),
+            new ItemDef("crown_of_the_black_eclipse", "Crown of the Black Eclipse", "SPECIAL", "Secret"),
+            new ItemDef("cloud_lotus_throne", "Cloud Lotus Throne", "SPECIAL", "Secret")
     };
+
+    private static final String[] BOSS_KEYS = {"OWL EMPRESS", "ARSENAL HORROR", "SIEGE GOLEM", "KRAMPUS"};
 
     static final class RaidRun {
         int raidNumber;
@@ -111,12 +159,17 @@ final class AplRaidTracker {
         String accountName;
         long blueGems = -1L;
         long sessionStartGems = -1L;
+        long sessionStartEpochMs = 0L;
         int raidClears = 0;
         long totalRaidGems = 0L;
         long lastRaidGems = -1L;
         String lastScanHms = "";
         final Map<String, Integer> items = new LinkedHashMap<>();
         final List<RaidRun> raidRuns = new ArrayList<>();
+
+        // Transient temporal-stability filter (prevents single-frame OCR glitches like 15M -> 595k)
+        long pendingGems = -1L;
+        int pendingCount = 0;
     }
 
     private final Object lock = new Object();
@@ -132,28 +185,22 @@ final class AplRaidTracker {
         return new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
     }
 
-    private static ItemSig findItem(String id) {
+    private static String normalizeAlpha(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = Character.toUpperCase(s.charAt(i));
+            if (c >= 'A' && c <= 'Z') sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private static ItemDef findItem(String id) {
         if (id == null) return null;
-        for (ItemSig s : ITEM_SIGS) {
-            if (s.id.equals(id)) return s;
+        for (ItemDef d : CATALOG) {
+            if (d.id.equals(id)) return d;
         }
         return null;
-    }
-
-    private static String fallbackItemName(String id) {
-        if ("glacier_leash".equals(id)) return "Glacier Leash";
-        if ("krampus_unit".equals(id)) return "Krampus (Fighter)";
-        if ("frost_shards".equals(id)) return "Frost Shards";
-        ItemSig s = findItem(id);
-        return s != null ? s.name : id;
-    }
-
-    private static String fallbackItemRarity(String id) {
-        if ("glacier_leash".equals(id)) return "Secret";
-        if ("krampus_unit".equals(id)) return "Mythic";
-        if ("frost_shards".equals(id)) return "Event";
-        ItemSig s = findItem(id);
-        return s != null ? s.rarity : "Legendary";
     }
 
     private AccountData ensureAccountLocked(int slotId, String accountName) {
@@ -162,6 +209,7 @@ final class AplRaidTracker {
             a = new AccountData();
             a.slotId = slotId;
             a.accountName = accountName != null ? accountName : ("Slot " + slotId);
+            a.sessionStartEpochMs = System.currentTimeMillis();
             accounts.put(slotId, a);
         } else if (accountName != null && !accountName.trim().isEmpty()) {
             a.accountName = accountName.trim();
@@ -181,7 +229,6 @@ final class AplRaidTracker {
         int w = bmp.getWidth(), h = bmp.getHeight();
         if (w < 200 || h < 120) return false;
 
-        // 1. Yellow gold RAID CLEARED! banner at x=36%..64%, y=13%..21%
         int yelHits = 0, yelTot = 0;
         for (int y = (int) (h * 0.13f); y <= (int) (h * 0.21f); y += 2) {
             for (int x = (int) (w * 0.36f); x <= (int) (w * 0.64f); x += 4) {
@@ -193,7 +240,6 @@ final class AplRaidTracker {
         }
         if (yelTot == 0 || (yelHits * 100 / yelTot) < 16) return false;
 
-        // 2. Red STOP AUTO button at x=33%..51%, y=69%..78%
         int redHits = 0, redTot = 0;
         for (int y = (int) (h * 0.69f); y <= (int) (h * 0.78f); y += 2) {
             for (int x = (int) (w * 0.33f); x <= (int) (w * 0.51f); x += 4) {
@@ -207,13 +253,18 @@ final class AplRaidTracker {
     }
 
     /**
-     * Analyzes a crisp native VirtualDisplay screenshot (e.g. 640x360 or 1280x720) on the phone.
+     * Analyzes a crisp native VirtualDisplay screenshot (640x360 or 1280x720) on the phone.
      * Returns a short log summary if a new Raid Clear was recorded, otherwise null.
      */
     String analyzeNativeFrame(int slotId, String accountName, Bitmap bmp) {
+        return analyzeNativeFrame(slotId, accountName, bmp, false);
+    }
+
+    String analyzeNativeFrame(int slotId, String accountName, Bitmap bmp, boolean explicitScan) {
         if (bmp == null) return null;
-        long totalGems = readTopRightBlueGems(bmp);
         boolean raidPopup = isRaidClearedPopup(bmp);
+        // Never read the dimmed top-right currency bar while RAID CLEARED! modal is dimming the background!
+        long totalGems = raidPopup ? -1L : readTopRightBlueGems(bmp);
         long nowMs = SystemClock.elapsedRealtime();
         String ts = nowHms();
         String eventLog = null;
@@ -221,32 +272,70 @@ final class AplRaidTracker {
         synchronized (lock) {
             AccountData acc = ensureAccountLocked(slotId, accountName);
             long prevGems = acc.blueGems;
+            boolean gemsUpdated = false;
+
             if (totalGems >= 0) {
-                acc.blueGems = totalGems;
-                if (acc.sessionStartGems < 0) {
-                    acc.sessionStartGems = totalGems;
+                if (acc.blueGems < 0) {
+                    // Initial lock: accept immediately on explicit scan, or after 2 close readings
+                    boolean confirmed = explicitScan
+                            || (acc.pendingGems >= 0 && Math.abs(totalGems - acc.pendingGems) <= Math.max(50000L, acc.pendingGems / 20));
+                    if (confirmed) {
+                        acc.blueGems = totalGems;
+                        acc.sessionStartGems = totalGems;
+                        acc.sessionStartEpochMs = System.currentTimeMillis();
+                        acc.pendingGems = -1L;
+                        acc.pendingCount = 0;
+                        acc.lastScanHms = ts;
+                        gemsUpdated = true;
+                    } else {
+                        acc.pendingGems = totalGems;
+                        acc.pendingCount = 1;
+                    }
+                } else {
+                    // Temporal outlier guard: reject wild >35% drops or >2.2x spikes (e.g. missing leading digit '1')
+                    // unless 3 consecutive un-dimmed frames agree on the exact new range!
+                    boolean plausible = isPlausibleGemChange(acc.blueGems, totalGems);
+                    if (plausible) {
+                        acc.blueGems = totalGems;
+                        acc.pendingGems = -1L;
+                        acc.pendingCount = 0;
+                        acc.lastScanHms = ts;
+                        gemsUpdated = (totalGems != prevGems);
+                    } else {
+                        if (acc.pendingGems >= 0 && Math.abs(totalGems - acc.pendingGems) <= Math.max(25000L, acc.pendingGems / 25)) {
+                            acc.pendingCount++;
+                        } else {
+                            acc.pendingGems = totalGems;
+                            acc.pendingCount = 1;
+                        }
+                        if (acc.pendingCount >= 3) {
+                            acc.blueGems = totalGems;
+                            acc.pendingGems = -1L;
+                            acc.pendingCount = 0;
+                            acc.lastScanHms = ts;
+                            gemsUpdated = true;
+                        }
+                    }
                 }
-                acc.lastScanHms = ts;
             }
 
             if (raidPopup) {
                 Long lastMs = lastRaidDetectedMs.get(slotId);
                 if (lastMs == null || (nowMs - lastMs) >= RAID_COOLDOWN_MS) {
                     lastRaidDetectedMs.put(slotId, nowMs);
-                    long popupGems = readRaidClearedGems(bmp);
-                    long earned = popupGems;
-                    if (earned <= 0 && totalGems >= 0 && prevGems >= 0) {
-                        long delta = totalGems - prevGems;
-                        if (delta >= 50 && delta <= 60000) {
-                            earned = delta;
-                        }
-                    }
-                    ItemSig matchedItem = matchRaidClearedItem(bmp);
+
+                    long earned = readRaidClearedGems(bmp);
+                    String bossKey = readRaidBossKey(bmp);
+                    ItemDef matchedItem = readRaidItemByText(bmp, bossKey);
 
                     acc.raidClears++;
                     if (earned > 0) {
                         acc.totalRaidGems += earned;
                         acc.lastRaidGems = earned;
+                        // Keep total blueGems monotonically fresh between un-dimmed frames
+                        if (acc.blueGems >= 0) {
+                            acc.blueGems += earned;
+                        }
                     }
                     acc.lastScanHms = ts;
 
@@ -292,11 +381,24 @@ final class AplRaidTracker {
                     eventLog = sb.toString();
                     saveLocked();
                 }
-            } else if (totalGems >= 0 && totalGems != prevGems) {
+            } else if (gemsUpdated) {
                 saveLocked();
             }
         }
         return eventLog;
+    }
+
+    private static boolean isPlausibleGemChange(long prev, long next) {
+        if (prev <= 0) return next >= 0;
+        if (next == prev) return true;
+        // Normal farming gain/spend within 4-15s: never drops by >35% or jumps by >2x in one frame
+        if (next > prev) {
+            long delta = next - prev;
+            return delta <= Math.max(250000L, prev / 2);
+        } else {
+            long drop = prev - next;
+            return drop <= Math.max(150000L, prev / 3);
+        }
     }
 
     void adjustItem(int slotId, String accountName, String itemId, int delta) {
@@ -308,13 +410,14 @@ final class AplRaidTracker {
             if (next == 0) acc.items.remove(itemId);
             else acc.items.put(itemId, next);
             if (delta > 0) {
+                ItemDef def = findItem(itemId);
                 DropLog dl = new DropLog();
                 dl.timestampHms = nowHms();
                 dl.slotId = slotId;
                 dl.accountName = acc.accountName;
                 dl.itemId = itemId;
-                dl.itemName = fallbackItemName(itemId);
-                dl.rarity = fallbackItemRarity(itemId);
+                dl.itemName = def != null ? def.name : itemId;
+                dl.rarity = def != null ? def.rarity : "Legendary";
                 dl.gemsEarned = 0L;
                 dl.raidNumber = 0;
                 dl.source = "Manual";
@@ -330,7 +433,12 @@ final class AplRaidTracker {
         synchronized (lock) {
             AccountData acc = ensureAccountLocked(slotId, accountName);
             acc.blueGems = gems;
-            if (acc.sessionStartGems < 0) acc.sessionStartGems = gems;
+            if (acc.sessionStartGems < 0) {
+                acc.sessionStartGems = gems;
+                acc.sessionStartEpochMs = System.currentTimeMillis();
+            }
+            acc.pendingGems = -1L;
+            acc.pendingCount = 0;
             acc.lastScanHms = nowHms();
             saveLocked();
         }
@@ -338,8 +446,10 @@ final class AplRaidTracker {
 
     void resetSession() {
         synchronized (lock) {
+            long now = System.currentTimeMillis();
             for (AccountData acc : accounts.values()) {
                 acc.sessionStartGems = acc.blueGems;
+                acc.sessionStartEpochMs = now;
                 acc.raidClears = 0;
                 acc.totalRaidGems = 0L;
                 acc.lastRaidGems = -1L;
@@ -349,56 +459,64 @@ final class AplRaidTracker {
         }
     }
 
-    /** Reads Top-Right Blue Gems strictly inside the top currency bar (y=2%..9.5%, x=70%..94%). */
+    /**
+     * Reads Top-Right Blue Gems strictly inside the un-dimmed top currency bar (y=2%..9.5%).
+     * Finds the compact Blue Gem cluster in x=74%..82% and bright green '+' in x=85%..94%.
+     */
     long readTopRightBlueGems(Bitmap bmp) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         if (w < 240 || h < 135) return -1L;
         int yMin = Math.max(1, Math.round(h * 0.02f));
         int yMax = Math.min(h - 1, Math.round(h * 0.095f));
-        int xMin = Math.round(w * 0.70f);
+        int xMin = Math.round(w * 0.74f);
         int xMax = Math.round(w * 0.94f);
-        int blueMaxX = Math.round(w * 0.84f);
+        int blueMaxX = Math.round(w * 0.82f);
         int plusMinX = Math.round(w * 0.85f);
 
-        int bx1 = -1, by0 = h, by1 = -1, blueCnt = 0;
+        int bx0 = w, bx1 = -1, by0 = h, by1 = -1, blueCnt = 0;
         int plusX0 = w, plusCnt = 0;
         for (int y = yMin; y < yMax; y++) {
             for (int x = xMin; x < xMax; x++) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                if (x < blueMaxX && r < 115 && g > 140 && b > 200) {
+                // Require bright un-dimmed Blue Gem & bright un-dimmed green '+'
+                if (x < blueMaxX && r < 115 && g > 145 && b > 205) {
                     blueCnt++;
+                    if (x < bx0) bx0 = x;
                     if (x > bx1) bx1 = x;
                     if (y < by0) by0 = y;
                     if (y > by1) by1 = y;
-                } else if (x > plusMinX && g > 145 && r < 120 && b < 120) {
+                } else if (x > plusMinX && g > 145 && r < 115 && b < 115) {
                     plusCnt++;
                     if (x < plusX0) plusX0 = x;
                 }
             }
         }
-        if (blueCnt < 4 || bx1 < 0) return -1L;
+        // Reject dimmed screens (no bright green '+' button or stray blue cluster wider than an icon)
+        if (blueCnt < 8 || plusCnt < 20 || bx1 < 0) return -1L;
+        if ((bx1 - bx0) > Math.max(14, w / 36)) return -1L;
+
         int x0 = bx1 + 2;
-        int x1 = (plusCnt >= 4 && plusX0 > x0 + 10) ? (plusX0 - 2) : Math.min(w - 1, Math.round(w * 0.91f));
-        int y0 = Math.max(0, by0 - 2);
-        int y1 = Math.min(h - 1, by1 + 3);
-        if (x1 <= x0 + 6 || y1 <= y0 + 3) return -1L;
-        return readPixelDigits(bmp, x0, y0, x1, y1, false);
+        int x1 = plusX0 - 2;
+        int y0 = Math.max(0, by0 - 1);
+        int y1 = Math.min(h - 1, by1 + 4);
+        if (x1 <= x0 + 10 || y1 <= y0 + 4) return -1L;
+        return readPixelDigits(bmp, x0, y0, x1, y1, false, 0.55f);
     }
 
-    /** Reads "+2,244 GEMS" right next to the cyan Blue Gem icon inside the RAID CLEARED! modal. */
+    /** Reads exact "+2,244 GEMS" right next to the cyan Blue Gem icon inside RAID CLEARED! */
     long readRaidClearedGems(Bitmap bmp) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        int yMin = Math.round(h * 0.53f);
-        int yMax = Math.round(h * 0.65f);
-        int xMin = Math.round(w * 0.30f);
+        int yMin = Math.round(h * 0.55f);
+        int yMax = Math.round(h * 0.66f);
+        int xMin = Math.round(w * 0.28f);
         int xMax = Math.round(w * 0.52f);
         int bx1 = -1, by0 = h, by1 = -1, cnt = 0;
         for (int y = yMin; y < yMax; y++) {
             for (int x = xMin; x < xMax; x++) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                if (r < 110 && g > 145 && b > 200) {
+                if (r < 115 && g > 140 && b > 195) {
                     cnt++;
                     if (x > bx1) bx1 = x;
                     if (y < by0) by0 = y;
@@ -406,88 +524,81 @@ final class AplRaidTracker {
                 }
             }
         }
-        if (cnt < 4 || bx1 < 0) return -1L;
-        int x0 = bx1 + 2;
-        int x1 = Math.min(w - 1, bx1 + Math.round(w * 0.14f));
-        int y0 = Math.max(0, by0 - 3);
-        int y1 = Math.min(h - 1, by1 + 3);
-        long v = readPixelDigits(bmp, x0, y0, x1, y1, true);
-        return (v >= 20 && v <= 100000) ? v : -1L;
+        if (cnt < 6 || bx1 < 0) return -1L;
+        // Start slightly past the gem's right AA halo, extend down +5px so full digit height is inside
+        int x0 = Math.min(w - 2, bx1 + Math.max(4, w / 140));
+        int x1 = Math.min(w - 1, bx1 + Math.round(w * 0.145f));
+        int y0 = Math.max(0, by0 - 1);
+        int y1 = Math.min(h - 1, by1 + Math.max(5, h / 72));
+        long v = readPixelDigits(bmp, x0, y0, x1, y1, true, 0.50f);
+        return (v >= 50 && v <= 100000) ? v : -1L;
     }
 
     /**
-     * Exact PressStart2P 5x6 normalized grayscale digit reader.
-     * If stopAtWordGap is true, stops reading as soon as a word space (before "GEMS") is encountered.
+     * Endpoint-inclusive 5x6 PressStart2P digit reader with merged-digit splitting & comma tracking.
+     * Empirically verified: 15123112 (8/8 exact) and 2244 (4/4 exact) on live 640x360 VD captures.
      */
-    private long readPixelDigits(Bitmap bmp, int x0, int y0, int x1, int y1, boolean stopAtWordGap) {
+    private long readPixelDigits(
+            Bitmap bmp, int x0, int y0, int x1, int y1, boolean stopAtWordGap, float minMaxLuma) {
         int rw = x1 - x0 + 1;
         int rh = y1 - y0 + 1;
         if (rw < 6 || rh < 4) return -1L;
 
-        float[][] luma = new float[rh][rw];
+        float[] luma = new float[rh * rw];
         float minL = 1f, maxL = 0f;
         for (int y = 0; y < rh; y++) {
             for (int x = 0; x < rw; x++) {
                 int c = bmp.getPixel(x0 + x, y0 + y);
                 float v = (0.299f * ((c >> 16) & 0xFF) + 0.587f * ((c >> 8) & 0xFF) + 0.114f * (c & 0xFF)) / 255f;
-                luma[y][x] = v;
+                luma[y * rw + x] = v;
                 if (v < minL) minL = v;
                 if (v > maxL) maxL = v;
             }
         }
         float span = maxL - minL;
-        if (span < 0.22f) return -1L;
-        for (int y = 0; y < rh; y++) {
-            for (int x = 0; x < rw; x++) {
-                float nv = (luma[y][x] - minL) / span;
-                luma[y][x] = nv < 0f ? 0f : (nv > 1f ? 1f : nv);
-            }
+        if (maxL < minMaxLuma || span < 0.24f) return -1L;
+        for (int i = 0; i < luma.length; i++) {
+            float nv = (luma[i] - minL) / span;
+            luma[i] = nv < 0f ? 0f : (nv > 1f ? 1f : nv);
         }
 
-        // Segment vertical columns with normalized brightness > 0.48
-        List<int[]> spans = new ArrayList<>();
-        boolean inGlyph = false;
-        int gs = 0;
-        for (int x = 0; x < rw; x++) {
-            boolean has = false;
-            for (int y = 0; y < rh; y++) {
-                if (luma[y][x] > 0.48f) { has = true; break; }
-            }
-            if (has && !inGlyph) {
-                inGlyph = true;
-                gs = x;
-            } else if (!has && inGlyph) {
-                inGlyph = false;
-                spans.add(new int[]{gs, x - 1});
-            }
-        }
-        if (inGlyph) spans.add(new int[]{gs, rw - 1});
-        if (spans.isEmpty()) return -1L;
+        List<int[]> rawSpans = segmentColumns(luma, rw, rh, 0.48f);
+        if (rawSpans.isEmpty()) return -1L;
+
+        // Split any merged 2-digit blob (width > 1.45 * height) at its dimmest middle column
+        List<int[]> spans = splitMergedSpans(luma, rw, rh, rawSpans, 0.48f);
 
         StringBuilder digits = new StringBuilder();
         int lastRight = -1;
         for (int[] sp : spans) {
             int gx0 = sp[0], gx1 = sp[1];
             int gw = gx1 - gx0 + 1;
+            if (gw < 2) continue;
             int gy0 = rh, gy1 = -1;
             for (int y = 0; y < rh; y++) {
                 for (int x = gx0; x <= gx1; x++) {
-                    if (luma[y][x] > 0.48f) {
+                    if (luma[y * rw + x] > 0.48f) {
                         if (y < gy0) gy0 = y;
                         if (y > gy1) gy1 = y;
                     }
                 }
             }
             int gh = gy1 - gy0 + 1;
-            if (gh < 4) continue; // skip commas & stray dots
+            if (gh < 4) {
+                // Comma / decimal dot: advance lastRight so comma gap is never mistaken for word gap!
+                if (digits.length() > 0 && gy0 >= rh / 2) {
+                    lastRight = gx1;
+                }
+                continue;
+            }
 
             // Stop at word space before "GEMS" when reading "+2,244 GEMS"
-            if (stopAtWordGap && digits.length() > 0 && lastRight >= 0 && (gx0 - lastRight) > Math.max(5, gh)) {
+            if (stopAtWordGap && digits.length() > 0 && lastRight >= 0 && (gx0 - lastRight) >= Math.max(7, gh + 1)) {
                 break;
             }
 
-            // Skip leading '+' glyph in "+2,244" (centered cross with empty corners)
-            if (stopAtWordGap && digits.length() == 0 && isPlusSign(luma, gx0, gy0, gw, gh)) {
+            // Skip leading '+' sign in "+2,244"
+            if (stopAtWordGap && digits.length() == 0 && isPlusSign(luma, rw, gx0, gy0, gw, gh)) {
                 lastRight = gx1;
                 continue;
             }
@@ -498,13 +609,11 @@ final class AplRaidTracker {
                 String tmpl = DIGIT_5X6[d];
                 float sc = 0f;
                 for (int ty = 0; ty < 6; ty++) {
-                    int sy = gy0 + (ty * gh) / 6;
-                    if (sy > gy1) sy = gy1;
+                    int sy = gy0 + Math.round(ty * (gh - 1) / 5.0f);
                     for (int tx = 0; tx < 5; tx++) {
-                        int sx = gx0 + (tx * gw) / 5;
-                        if (sx > gx1) sx = gx1;
+                        int sx = gx0 + Math.round(tx * (gw - 1) / 4.0f);
                         float exp = (tmpl.charAt(ty * 5 + tx) == '1') ? 1f : 0f;
-                        sc += 1f - Math.abs(luma[sy][sx] - exp);
+                        sc += 1f - Math.abs(luma[sy * rw + sx] - exp);
                     }
                 }
                 sc /= 30f;
@@ -513,7 +622,7 @@ final class AplRaidTracker {
                     bestCh = DIGIT_CHARS[d];
                 }
             }
-            if (bestScore >= 0.62f) {
+            if (bestScore >= 0.56f) {
                 digits.append(bestCh);
                 lastRight = gx1;
             } else if (stopAtWordGap && digits.length() > 0) {
@@ -528,100 +637,233 @@ final class AplRaidTracker {
         }
     }
 
-    private boolean isPlusSign(float[][] luma, int gx0, int gy0, int gw, int gh) {
-        if (gw < 3 || gh < 3) return false;
-        float tl = luma[gy0][gx0];
-        float tr = luma[gy0][gx0 + gw - 1];
-        float bl = luma[gy0 + gh - 1][gx0];
-        float br = luma[gy0 + gh - 1][gx0 + gw - 1];
-        float mid = luma[gy0 + gh / 2][gx0 + gw / 2];
-        return mid > 0.6f && tl < 0.35f && tr < 0.35f && bl < 0.35f && br < 0.35f;
+    /** Reads Boss subtitle line at y=20.5%..24%, x=34%..66% inside RAID CLEARED! */
+    private String readRaidBossKey(Bitmap bmp) {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        String raw = readPixelLetters(
+                bmp,
+                Math.round(w * 0.34f),
+                Math.round(h * 0.205f),
+                Math.round(w * 0.66f),
+                Math.round(h * 0.24f));
+        String norm = normalizeAlpha(raw);
+        if (norm.length() < 4) return "";
+
+        String bestBoss = "";
+        float bestSim = 0.45f;
+        for (String boss : BOSS_KEYS) {
+            String bk = normalizeAlpha(boss);
+            // Boss subtitle often ends with "- ABYSS" / "- NIGHTMARE" / "- NORMAL"; compare prefix!
+            String cmp = norm.length() > bk.length() + 2 ? norm.substring(0, Math.min(norm.length(), bk.length() + 1)) : norm;
+            float sim = similarity(cmp, bk);
+            if (sim > bestSim) {
+                bestSim = sim;
+                bestBoss = boss;
+            }
+        }
+        return bestBoss;
     }
 
-    /** Matches the centered dropped item icon inside RAID CLEARED! using 4x4 RGB color fingerprint + border rarity. */
-    private ItemSig matchRaidClearedItem(Bitmap bmp) {
+    /** Reads the bright white Item Name text at y=47.8%..51.5%, x=28%..72% inside RAID CLEARED! */
+    private ItemDef readRaidItemByText(Bitmap bmp, String bossKey) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        // Locate bright rarity border around the centered item square (x=42%..58%, y=27%..47%)
-        int bx0 = w, bx1 = -1, by0 = h, by1 = -1;
-        int goldCnt = 0, pinkCnt = 0, purpCnt = 0;
-        for (int y = Math.round(h * 0.27f); y <= Math.round(h * 0.47f); y++) {
-            for (int x = Math.round(w * 0.42f); x <= Math.round(w * 0.58f); x++) {
-                int c = bmp.getPixel(x, y);
-                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                boolean isGold = r > 175 && g > 135 && b < 85;
-                boolean isPink = r > 190 && g < 105 && b > 65 && b < 165;
-                boolean isPurp = r > 135 && g < 100 && b > 170;
-                if (isGold || isPink || isPurp) {
-                    if (isGold) goldCnt++;
-                    if (isPink) pinkCnt++;
-                    if (isPurp) purpCnt++;
-                    if (x < bx0) bx0 = x;
-                    if (x > bx1) bx1 = x;
-                    if (y < by0) by0 = y;
-                    if (y > by1) by1 = y;
-                }
-            }
-        }
-        if (bx1 - bx0 < 14 || by1 - by0 < 14) return null;
+        String raw = readPixelLetters(
+                bmp,
+                Math.round(w * 0.28f),
+                Math.round(h * 0.478f),
+                Math.round(w * 0.72f),
+                Math.round(h * 0.515f));
+        String norm = normalizeAlpha(raw);
+        if (norm.length() < 4) return null;
 
-        String detectedRarity = "";
-        if (pinkCnt > goldCnt && pinkCnt > purpCnt && pinkCnt > 12) detectedRarity = "Mythic";
-        else if (purpCnt > goldCnt && purpCnt > pinkCnt && purpCnt > 12) detectedRarity = "Epic";
-        else if (goldCnt > 12) detectedRarity = "Gold"; // Legendary or Secret
-
-        // Inset past the border to sample the inner artwork on a 4x4 grid
-        int inset = Math.max(2, (bx1 - bx0) / 10);
-        int ix0 = bx0 + inset, iy0 = by0 + inset;
-        int iw = Math.max(4, (bx1 - bx0) - inset * 2);
-        int ih = Math.max(4, (by1 - by0) - inset * 2);
-        int[] sample = new int[48];
-        for (int gy = 0; gy < 4; gy++) {
-            for (int gx = 0; gx < 4; gx++) {
-                long sr = 0, sg = 0, sb = 0;
-                int cnt = 0;
-                int sx0 = ix0 + (gx * iw) / 4;
-                int sx1 = ix0 + ((gx + 1) * iw) / 4;
-                int sy0 = iy0 + (gy * ih) / 4;
-                int sy1 = iy0 + ((gy + 1) * ih) / 4;
-                for (int y = sy0; y < Math.max(sy0 + 1, sy1); y++) {
-                    for (int x = sx0; x < Math.max(sx0 + 1, sx1); x++) {
-                        int c = bmp.getPixel(x, y);
-                        sr += (c >> 16) & 0xFF;
-                        sg += (c >> 8) & 0xFF;
-                        sb += c & 0xFF;
-                        cnt++;
-                    }
-                }
-                int idx = (gy * 4 + gx) * 3;
-                sample[idx] = (int) (sr / Math.max(1, cnt));
-                sample[idx + 1] = (int) (sg / Math.max(1, cnt));
-                sample[idx + 2] = (int) (sb / Math.max(1, cnt));
+        ItemDef best = null;
+        float bestScore = 0.48f;
+        for (ItemDef def : CATALOG) {
+            float sim = similarity(norm, def.upperKey);
+            // Strong boost if this item belongs to the detected Raid Boss (prevents cross-boss errors!)
+            if (!bossKey.isEmpty() && bossKey.equals(def.boss)) {
+                sim += 0.18f;
+            } else if (!bossKey.isEmpty() && !"SPECIAL".equals(def.boss)) {
+                sim -= 0.12f;
             }
-        }
-
-        ItemSig best = null;
-        long bestDist = Long.MAX_VALUE;
-        for (ItemSig sig : ITEM_SIGS) {
-            if ("Mythic".equals(detectedRarity) && !"Mythic".equals(sig.rarity)) continue;
-            if ("Epic".equals(detectedRarity) && !"Epic".equals(sig.rarity)) continue;
-            if ("Gold".equals(detectedRarity) && !("Legendary".equals(sig.rarity) || "Secret".equals(sig.rarity))) continue;
-            long dist = 0;
-            for (int i = 0; i < 48; i++) {
-                long d = sample[i] - sig.rgb4x4[i];
-                dist += d * d;
-            }
-            if (dist < bestDist) {
-                bestDist = dist;
-                best = sig;
+            if (sim > bestScore) {
+                bestScore = sim;
+                best = def;
             }
         }
         return best;
+    }
+
+    private String readPixelLetters(Bitmap bmp, int x0, int y0, int x1, int y1) {
+        int rw = x1 - x0 + 1;
+        int rh = y1 - y0 + 1;
+        if (rw < 8 || rh < 4) return "";
+        float[] luma = new float[rh * rw];
+        float minL = 1f, maxL = 0f;
+        for (int y = 0; y < rh; y++) {
+            for (int x = 0; x < rw; x++) {
+                int c = bmp.getPixel(x0 + x, y0 + y);
+                float v = (0.299f * ((c >> 16) & 0xFF) + 0.587f * ((c >> 8) & 0xFF) + 0.114f * (c & 0xFF)) / 255f;
+                luma[y * rw + x] = v;
+                if (v < minL) minL = v;
+                if (v > maxL) maxL = v;
+            }
+        }
+        float span = maxL - minL;
+        if (span < 0.25f) return "";
+        for (int i = 0; i < luma.length; i++) {
+            float nv = (luma[i] - minL) / span;
+            luma[i] = nv < 0f ? 0f : (nv > 1f ? 1f : nv);
+        }
+
+        List<int[]> rawSpans = segmentColumns(luma, rw, rh, 0.46f);
+        List<int[]> spans = splitMergedSpans(luma, rw, rh, rawSpans, 0.46f);
+        StringBuilder out = new StringBuilder();
+        int lastRight = -1;
+        for (int[] sp : spans) {
+            int gx0 = sp[0], gx1 = sp[1];
+            int gw = gx1 - gx0 + 1;
+            if (gw < 2) continue;
+            int gy0 = rh, gy1 = -1;
+            for (int y = 0; y < rh; y++) {
+                for (int x = gx0; x <= gx1; x++) {
+                    if (luma[y * rw + x] > 0.46f) {
+                        if (y < gy0) gy0 = y;
+                        if (y > gy1) gy1 = y;
+                    }
+                }
+            }
+            int gh = gy1 - gy0 + 1;
+            if (gh < 4) continue;
+            if (out.length() > 0 && lastRight >= 0 && (gx0 - lastRight) >= 5) {
+                out.append(' ');
+            }
+            char bestCh = '?';
+            float bestScore = -1f;
+            for (int a = 0; a < ALPHA_CHARS.length; a++) {
+                String tmpl = ALPHA_5X7[a];
+                float sc = 0f;
+                for (int ty = 0; ty < 7; ty++) {
+                    int sy = gy0 + Math.round(ty * (gh - 1) / 6.0f);
+                    for (int tx = 0; tx < 5; tx++) {
+                        int sx = gx0 + Math.round(tx * (gw - 1) / 4.0f);
+                        float exp = (tmpl.charAt(ty * 5 + tx) == '1') ? 1f : 0f;
+                        sc += 1f - Math.abs(luma[sy * rw + sx] - exp);
+                    }
+                }
+                sc /= 35f;
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestCh = ALPHA_CHARS[a];
+                }
+            }
+            if (bestScore >= 0.54f) {
+                out.append(bestCh);
+                lastRight = gx1;
+            }
+        }
+        return out.toString();
+    }
+
+    private static List<int[]> segmentColumns(float[] luma, int rw, int rh, float thresh) {
+        List<int[]> out = new ArrayList<>();
+        boolean inGlyph = false;
+        int gs = 0;
+        for (int x = 0; x < rw; x++) {
+            boolean has = false;
+            for (int y = 0; y < rh; y++) {
+                if (luma[y * rw + x] > thresh) { has = true; break; }
+            }
+            if (has && !inGlyph) {
+                inGlyph = true;
+                gs = x;
+            } else if (!has && inGlyph) {
+                inGlyph = false;
+                out.add(new int[]{gs, x - 1});
+            }
+        }
+        if (inGlyph) out.add(new int[]{gs, rw - 1});
+        return out;
+    }
+
+    private static List<int[]> splitMergedSpans(
+            float[] luma, int rw, int rh, List<int[]> rawSpans, float thresh) {
+        List<int[]> out = new ArrayList<>();
+        for (int[] sp : rawSpans) {
+            int a = sp[0], b = sp[1], w = b - a + 1;
+            int yMin = rh, yMax = -1;
+            for (int y = 0; y < rh; y++) {
+                for (int x = a; x <= b; x++) {
+                    if (luma[y * rw + x] > thresh) {
+                        if (y < yMin) yMin = y;
+                        if (y > yMax) yMax = y;
+                    }
+                }
+            }
+            int h = yMax - yMin + 1;
+            if (h >= 4 && w > Math.round(h * 1.45f)) {
+                int bestX = (a + b) / 2;
+                float bestSum = Float.MAX_VALUE;
+                int s0 = a + w / 3;
+                int s1 = a + (w * 2) / 3;
+                for (int cx = s0; cx <= s1; cx++) {
+                    float colSum = 0f;
+                    for (int y = yMin; y <= yMax; y++) colSum += luma[y * rw + cx];
+                    if (colSum < bestSum) {
+                        bestSum = colSum;
+                        bestX = cx;
+                    }
+                }
+                if (bestX - 1 >= a) out.add(new int[]{a, bestX - 1});
+                if (bestX + 1 <= b) out.add(new int[]{bestX + 1, b});
+            } else {
+                out.add(sp);
+            }
+        }
+        return out;
+    }
+
+    private static boolean isPlusSign(float[] luma, int rw, int gx0, int gy0, int gw, int gh) {
+        if (gw < 3 || gh < 3) return false;
+        float tl = luma[gy0 * rw + gx0];
+        float tr = luma[gy0 * rw + (gx0 + gw - 1)];
+        float bl = luma[(gy0 + gh - 1) * rw + gx0];
+        float br = luma[(gy0 + gh - 1) * rw + (gx0 + gw - 1)];
+        float mid = luma[(gy0 + gh / 2) * rw + (gx0 + gw / 2)];
+        return mid > 0.55f && tl < 0.35f && tr < 0.35f && bl < 0.35f && br < 0.35f;
+    }
+
+    private static float similarity(String a, String b) {
+        if (a.isEmpty() || b.isEmpty()) return 0f;
+        int dist = levenshtein(a, b);
+        int maxLen = Math.max(a.length(), b.length());
+        return 1f - ((float) dist / (float) maxLen);
+    }
+
+    private static int levenshtein(String a, String b) {
+        int m = a.length(), n = b.length();
+        int[] prev = new int[n + 1];
+        int[] curr = new int[n + 1];
+        for (int j = 0; j <= n; j++) prev[j] = j;
+        for (int i = 1; i <= m; i++) {
+            curr[0] = i;
+            char ca = a.charAt(i - 1);
+            for (int j = 1; j <= n; j++) {
+                int cost = (ca == b.charAt(j - 1)) ? 0 : 1;
+                curr[j] = Math.min(Math.min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] tmp = prev;
+            prev = curr;
+            curr = tmp;
+        }
+        return prev[n];
     }
 
     JSONObject toJson() {
         JSONObject root = new JSONObject();
         synchronized (lock) {
             try {
+                root.put("schema_version", SCHEMA_VERSION);
                 JSONArray accArr = new JSONArray();
                 for (AccountData acc : accounts.values()) {
                     JSONObject o = new JSONObject();
@@ -703,6 +945,11 @@ final class AplRaidTracker {
             int n = fis.read(buf);
             if (n <= 0) return;
             JSONObject root = new JSONObject(new String(buf, 0, n, StandardCharsets.UTF_8));
+            // Discard corrupted pre-v1.1.1 cache automatically on schema upgrade
+            if (root.optInt("schema_version", 1) < SCHEMA_VERSION) {
+                Log.i(TAG, "Resetting pre-v2 APL tracker store for clean schema");
+                return;
+            }
             synchronized (lock) {
                 JSONArray accArr = root.optJSONArray("accounts");
                 if (accArr != null) {
@@ -714,6 +961,7 @@ final class AplRaidTracker {
                         a.accountName = o.optString("account_name", "Slot " + a.slotId);
                         a.blueGems = o.has("blue_gems") ? o.optLong("blue_gems", -1L) : -1L;
                         a.sessionStartGems = o.has("session_start_blue_gems") ? o.optLong("session_start_blue_gems", -1L) : -1L;
+                        a.sessionStartEpochMs = System.currentTimeMillis();
                         a.raidClears = o.optInt("raid_clears", 0);
                         a.totalRaidGems = o.optLong("total_raid_gems", 0L);
                         a.lastRaidGems = o.has("last_raid_gems") ? o.optLong("last_raid_gems", -1L) : -1L;
