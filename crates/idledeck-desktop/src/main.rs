@@ -12,8 +12,11 @@ use std::sync::Arc;
 
 use idledeck_core::adb::{AdbEvent, AdbRequest, AdbWorker};
 use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent, spawn_controller};
+use idledeck_core::updater::{UpdateEvent, UpdateRequest, spawn_updater};
+use rust_glass::context::HostCommand;
 use rust_glass::input::Key;
 use rust_glass::prelude::*;
+use rust_glass::WindowIcon;
 use tokio::sync::mpsc;
 
 use crate::state::{DeskApp, FrameSlotTexture, Tab};
@@ -31,6 +34,7 @@ impl DeskApp {
         for ev in ctrl_events {
             match ev {
                 ControllerEvent::PhaseChanged(phase) => {
+                    let just_connected = matches!(phase, ConnectionPhase::Connected { .. });
                     if matches!(phase, ConnectionPhase::Disconnected) {
                         for (_, tex) in self.textures.drain() {
                             ctx.remove_image(tex.image_id);
@@ -39,6 +43,9 @@ impl DeskApp {
                         self.synced_engine_once = false;
                     }
                     self.phase = phase;
+                    if just_connected {
+                        self.push_stream_settings();
+                    }
                 }
                 ControllerEvent::StateUpdated(state) => {
                     if !self.synced_engine_once {
@@ -105,6 +112,27 @@ impl DeskApp {
                 }
             }
         }
+
+        let mut upd_events = Vec::new();
+        if let Some(rx) = &mut self.upd_rx {
+            while let Ok(ev) = rx.try_recv() {
+                upd_events.push(ev);
+            }
+        }
+        for ev in upd_events {
+            match ev {
+                UpdateEvent::StatusChanged(st) => {
+                    self.update_status = st;
+                }
+                UpdateEvent::Toast { message, is_error } => {
+                    let ic = if is_error { Icon::Warning } else { Icon::Check };
+                    ctx.toast(Some(ic), message);
+                }
+                UpdateEvent::ExitForRestart => {
+                    ctx.host_commands.push(HostCommand::Close);
+                }
+            }
+        }
     }
 
     fn any_modal_open(&self) -> bool {
@@ -128,6 +156,7 @@ impl App for DeskApp {
 
         let (ctrl_ev_tx, ctrl_ev_rx) = mpsc::unbounded_channel();
         let (adb_ev_tx, adb_ev_rx) = mpsc::unbounded_channel();
+        let (upd_ev_tx, upd_ev_rx) = mpsc::unbounded_channel();
 
         let _guard = self.runtime.enter();
         let ctrl_tx = spawn_controller(ctrl_ev_tx, Arc::clone(&wake_fn));
@@ -135,13 +164,24 @@ impl App for DeskApp {
             self.config.scrcpy.adb_path.clone(),
             self.config.scrcpy.scrcpy_path.clone(),
             adb_ev_tx,
-            wake_fn,
+            Arc::clone(&wake_fn),
         );
+        let upd_tx = spawn_updater(upd_ev_tx, wake_fn);
 
         self.ctrl_tx = Some(ctrl_tx);
         self.ctrl_rx = Some(ctrl_ev_rx);
         self.adb_tx = Some(adb_tx);
         self.adb_rx = Some(adb_ev_rx);
+        self.upd_tx = Some(upd_tx);
+        self.upd_rx = Some(upd_ev_rx);
+
+        // Auto-check GitHub Releases silently on startup
+        if self.config.auto_check_updates {
+            self.send_update(UpdateRequest::CheckNow {
+                current_version: env!("CARGO_PKG_VERSION").into(),
+                silent: true,
+            });
+        }
 
         // Auto-connect saved active phone if configured
         if let Some(dev) = self.config.active_device().cloned() {
@@ -237,12 +277,24 @@ impl App for DeskApp {
     }
 }
 
+fn load_window_icon() -> Option<WindowIcon> {
+    const ICON_PNG: &[u8] = include_bytes!("../assets/idledeck-128.png");
+    let img = image::load_from_memory(ICON_PNG).ok()?.to_rgba8();
+    let (width, height) = img.dimensions();
+    Some(WindowIcon {
+        width,
+        height,
+        rgba: img.into_raw(),
+    })
+}
+
 fn main() -> Result<(), String> {
     let opts = Options {
         title: "IdleDeck Desktop".into(),
         app_id: "idledeck.desktop".into(),
         size: (1280.0, 800.0),
         min_size: (680.0, 480.0),
+        icon: load_window_icon(),
         title_bar_follows_theme: true,
         ..Options::default()
     };

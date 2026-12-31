@@ -4,3 +4,4 @@ pub mod adb;
 pub mod client;
 pub mod config;
 pub mod simulator;
+pub mod updater;

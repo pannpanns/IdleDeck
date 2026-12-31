@@ -8,6 +8,7 @@ pub mod performance;
 pub mod slots;
 
 use idledeck_core::client::ConnectionPhase;
+use idledeck_core::updater::UpdateStatus;
 use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
 
@@ -34,8 +35,8 @@ pub fn draw_sidebar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Re
 fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     // Brand mark centered
     let top = ui.allocate(vec2(ui.available_width(), 34.0));
-    let mark_pos = vec2(top.center().x - 10.0, top.min.y + 6.0);
-    paint_brand_mark(&mut ui.painter(), mark_pos, 20.0, pal.text);
+    let mark_pos = vec2(top.center().x - 11.0, top.min.y + 5.0);
+    paint_brand_mark(&mut ui.painter(), mark_pos, 22.0, Color::WHITE);
 
     ui.space(8.0);
     let div = ui.allocate(vec2(ui.available_width(), 1.0));
@@ -97,13 +98,13 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         let title_st = TextStyle::new(17.5).weight(Weight::Bold);
         let title_lay = ui.layout_text("IdleDeck", &title_st);
         let ver_st = TextStyle::new(10.0).weight(Weight::Semibold);
-        let ver_lay = ui.layout_text("v0.1.0", &ver_st);
+        let ver_lay = ui.layout_text(concat!("v", env!("CARGO_PKG_VERSION")), &ver_st);
         let sub_st = TextStyle::new(9.5).weight(Weight::Semibold);
         let sub_lay = ui.layout_text("DESKTOP · NATIVE RUST", &sub_st);
 
         let mut p = ui.painter();
-        paint_brand_mark(&mut p, brand_rect.min + vec2(2.0, 4.0), 17.0, pal.text);
-        p.text(brand_rect.min + vec2(26.0, 1.0), &title_lay, pal.text);
+        paint_brand_mark(&mut p, brand_rect.min + vec2(0.0, 2.0), 22.0, Color::WHITE);
+        p.text(brand_rect.min + vec2(29.0, 1.0), &title_lay, pal.text);
         let tag_r = Rect::from_min_size(vec2(brand_rect.max.x - 48.0, brand_rect.min.y + 2.0), vec2(48.0, 19.0));
         p.fill(tag_r, Corner::Radius(6.0), pal.raised);
         p.stroke(tag_r, Corner::Radius(6.0), 1.0, pal.border);
@@ -234,10 +235,37 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         p.text(vec2(add_r.rect.min.x + 32.0, add_r.rect.center().y - lay.size.y * 0.5), &lay, pal.muted);
     }
 
+    // Optional compact update pill when a new GitHub Release is available
+    let update_pill_lbl = match &app.update_status {
+        UpdateStatus::Available { latest, .. } => Some(format!("Update v{latest} tersedia")),
+        UpdateStatus::ReadyToInstall { latest, .. } => Some(format!("Pasang v{latest} & Restart")),
+        _ => None,
+    };
+    let upd_h = if update_pill_lbl.is_some() { 38.0 } else { 0.0 };
+
     // Push Telemetry Card cleanly to bottom
     let tel_h = 128.0;
-    let spacer = (ui.available_height() - tel_h - 4.0).max(12.0);
+    let spacer = (ui.available_height() - tel_h - upd_h - 8.0).max(12.0);
     ui.space(spacer);
+
+    if let Some(lbl) = update_pill_lbl {
+        let ur = ui.allocate_response(vec2(w, 32.0), Sense::Click);
+        ui.focusable(ur.id);
+        if ur.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+        }
+        if ur.clicked {
+            app.tab = Tab::Performance;
+            app.close_full_view();
+        }
+        let lay = ui.layout_text(&lbl, &TextStyle::new(11.5).weight(Weight::Semibold));
+        let mut p = ui.painter();
+        p.fill(ur.rect, Corner::Radius(9.0), pal.success_bg);
+        p.stroke(ur.rect, Corner::Radius(9.0), 1.0, pal.success_border);
+        p.icon(vec2(ur.rect.min.x + 15.0, ur.rect.center().y), 13.0, Icon::Download, pal.success);
+        p.text(vec2(ur.rect.min.x + 29.0, ur.rect.center().y - lay.size.y * 0.5), &lay, pal.success);
+        ui.space(6.0);
+    }
 
     let tel_r = ui.allocate(vec2(w, tel_h));
     let connected = app.is_connected();

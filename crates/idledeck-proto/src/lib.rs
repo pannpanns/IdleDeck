@@ -177,6 +177,15 @@ pub enum ClientMessage {
         u: f32,
         v: f32,
     },
+    Swipe {
+        slot_id: i32,
+        display_id: i32,
+        u1: f32,
+        v1: f32,
+        u2: f32,
+        v2: f32,
+        duration_ms: u32,
+    },
     SendInput {
         slot_id: i32,
         command: String,
@@ -185,6 +194,10 @@ pub enum ClientMessage {
         focused_slot: Option<i32>,
         grid_fps: u8,
         focus_fps: u8,
+        #[serde(default)]
+        max_width: u16,
+        #[serde(default)]
+        quality: u8,
     },
 }
 

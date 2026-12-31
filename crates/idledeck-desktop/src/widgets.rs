@@ -16,22 +16,29 @@ pub enum BtnVariant {
     Ghost,
 }
 
-/// Draws the original 4-cell IdleDeck geometric logo mark.
+/// Draws the IdleDeck geometric logo mark (dark squircle + 2x2 deck grid with emerald live tile).
 pub fn paint_brand_mark(p: &mut Painter<'_>, top_left: Vec2, size: f32, color: Color) {
-    let gap = size * 0.16;
-    let cell = (size - gap) * 0.5;
-    let r = (cell * 0.28).max(1.5);
+    let outer = Rect::from_min_size(top_left, vec2(size, size));
+    let outer_r = (size * 0.26).max(3.0);
+    p.fill(outer, Corner::Radius(outer_r), Color::hex(0x0E1016));
+    p.stroke(outer, Corner::Radius(outer_r), 1.0, Color::hex(0x2D3342));
+
+    let pad = size * 0.20;
+    let inner = (size - pad * 2.0).max(4.0);
+    let gap = inner * 0.18;
+    let cell = (inner - gap) * 0.5;
+    let r = (cell * 0.30).max(1.2);
     let cells = [
-        (0.0, 0.0, 1.0),
-        (cell + gap, 0.0, 0.45),
-        (0.0, cell + gap, 0.45),
-        (cell + gap, cell + gap, 1.0),
+        (0.0, 0.0, color),
+        (cell + gap, 0.0, Color::hex(0x4ADE80)),
+        (0.0, cell + gap, Color::hex(0x626672)),
+        (cell + gap, cell + gap, color),
     ];
-    for (dx, dy, alpha) in cells {
+    for (dx, dy, col) in cells {
         p.fill(
-            Rect::from_min_size(top_left + vec2(dx, dy), vec2(cell, cell)),
+            Rect::from_min_size(top_left + vec2(pad + dx, pad + dy), vec2(cell, cell)),
             Corner::Radius(r),
-            color.fade(alpha),
+            col,
         );
     }
 }

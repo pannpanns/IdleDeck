@@ -63,28 +63,38 @@ pub enum StreamPreset {
     #[default]
     Balanced,
     Smooth,
+    UltraHd,
 }
 
 impl StreamPreset {
-    pub const ALL: [StreamPreset; 3] = [
+    pub const ALL: [StreamPreset; 4] = [
         StreamPreset::Low,
         StreamPreset::Balanced,
         StreamPreset::Smooth,
+        StreamPreset::UltraHd,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            StreamPreset::Low => "Hemat (1 / 6 FPS)",
-            StreamPreset::Balanced => "Seimbang (2 / 10 FPS)",
-            StreamPreset::Smooth => "Halus (3 / 15 FPS)",
+            StreamPreset::Low => "Hemat (540p · 2/8 FPS)",
+            StreamPreset::Balanced => "HD 720p (3/15 FPS)",
+            StreamPreset::Smooth => "Full HD 1080p (4/24 FPS)",
+            StreamPreset::UltraHd => "Ultra HD (5/30 FPS)",
         }
     }
 
     pub fn fps_pair(self) -> (u8, u8) {
+        let (gf, ff, _, _) = self.stream_params();
+        (gf, ff)
+    }
+
+    /// Returns `(grid_fps, focus_fps, max_width, jpeg_quality)`.
+    pub fn stream_params(self) -> (u8, u8, u16, u8) {
         match self {
-            StreamPreset::Low => (1, 6),
-            StreamPreset::Balanced => (2, 10),
-            StreamPreset::Smooth => (3, 15),
+            StreamPreset::Low => (2, 8, 960, 74),
+            StreamPreset::Balanced => (3, 15, 1280, 86),
+            StreamPreset::Smooth => (4, 24, 1920, 92),
+            StreamPreset::UltraHd => (5, 30, 1920, 96),
         }
     }
 }
@@ -206,6 +216,8 @@ pub struct AppConfig {
     pub reduce_motion: bool,
     pub stream_preset: StreamPreset,
     pub large_tiles: bool,
+    pub direct_grid_control: bool,
+    pub auto_check_updates: bool,
     pub scrcpy: ScrcpySettings,
 }
 
@@ -220,6 +232,8 @@ impl Default for AppConfig {
             reduce_motion: false,
             stream_preset: StreamPreset::Balanced,
             large_tiles: false,
+            direct_grid_control: true,
+            auto_check_updates: true,
             scrcpy: ScrcpySettings::default(),
         }
     }

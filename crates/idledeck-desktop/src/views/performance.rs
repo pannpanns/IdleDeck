@@ -2,6 +2,7 @@
 
 use idledeck_core::client::ControllerAction;
 use idledeck_core::config::{StreamPreset, ThemeId};
+use idledeck_core::updater::{UpdateRequest, UpdateStatus};
 use idledeck_proto::ClientMessage;
 use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
@@ -37,10 +38,16 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
         ui.horizontal(|ui| {
             ui.vertical(left_w, |ui| draw_left_column(ui, app, pal, left_w));
             ui.space(gap);
-            ui.vertical(right_w, |ui| draw_log_column(ui, app, pal, right_w, 660.0));
+            ui.vertical(right_w, |ui| {
+                draw_update_card(ui, app, pal, right_w);
+                ui.space(12.0);
+                draw_log_column(ui, app, pal, right_w, 468.0);
+            });
         });
     } else {
         draw_left_column(ui, app, pal, total_w);
+        ui.space(14.0);
+        draw_update_card(ui, app, pal, total_w);
         ui.space(14.0);
         draw_log_column(ui, app, pal, total_w, 320.0);
     }
@@ -293,13 +300,13 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
 
     ui.space(12.0);
 
-    // 4. Stream FPS & Koneksi
-    matte_card(ui, pal, col_w, 172.0, 14.0, |ui| {
+    // 4. Stream Kualitas HD & Koneksi
+    matte_card(ui, pal, col_w, 178.0, 14.0, |ui| {
         let iw = ui.available_width();
-        label_styled(ui, "Stream Live Grid & Koneksi", 14.5, Weight::Bold, pal.text);
+        label_styled(ui, "Kualitas Stream HD & Koneksi", 14.5, Weight::Bold, pal.text);
         label_wrapped(
             ui,
-            "Atur kecepatan frame stream dari HP agar hemat bandwidth Tailscale dan baterai.",
+            "Atur ketajaman resolusi (hingga Full HD 1080p) dan FPS stream Live Grid / Full View.",
             12.0,
             Weight::Regular,
             pal.muted,
@@ -309,30 +316,27 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
             StreamPreset::Low => 0,
             StreamPreset::Balanced => 1,
             StreamPreset::Smooth => 2,
+            StreamPreset::UltraHd => 3,
         };
         if let Some(i) = segmented_row(
             ui,
             pal,
-            &["Hemat (1/6 FPS)", "Seimbang (2/10 FPS)", "Halus (3/15 FPS)"],
+            &["540p Hemat", "720p HD", "1080p FHD", "Ultra HD"],
             s_idx,
-            iw.min(460.0),
+            iw.min(500.0),
             36.0,
         ) {
             app.config.stream_preset = match i {
                 0 => StreamPreset::Low,
                 2 => StreamPreset::Smooth,
+                3 => StreamPreset::UltraHd,
                 _ => StreamPreset::Balanced,
             };
             app.save_config(ui.ctx);
-            let (gf, ff) = app.config.stream_preset.fps_pair();
-            app.send_action(ControllerAction::SetStreamFocus {
-                focused_slot: app.focused_slot,
-                grid_fps: gf,
-                focus_fps: ff,
-            });
+            app.push_stream_settings();
             ui.ctx.toast(
                 Some(Icon::Check),
-                format!("Preset stream: {}", app.config.stream_preset.label()),
+                format!("Kualitas stream: {}", app.config.stream_preset.label()),
             );
         }
         ui.space(10.0);
@@ -352,6 +356,108 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
                 ui.ctx.toast(Some(Icon::Info), "Mode Simulator diaktifkan");
             }
         });
+    });
+}
+
+fn draw_update_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
+    let status = app.update_status.clone();
+    matte_card(ui, pal, col_w, 198.0, 14.0, |ui| {
+        let iw = ui.available_width();
+        let cur_ver = env!("CARGO_PKG_VERSION");
+
+        ui.horizontal(|ui| {
+            label_styled(ui, "Pembaruan Otomatis", 14.5, Weight::Bold, pal.text);
+            ui.space(8.0);
+            label_styled(ui, &format!("v{cur_ver}"), 12.0, Weight::Semibold, pal.muted);
+        });
+
+        let (summary, col) = match &status {
+            UpdateStatus::Idle => ("Siap memeriksa versi terbaru dari GitHub Releases.".into(), pal.muted),
+            UpdateStatus::Checking => ("Memeriksa rilis terbaru di GitHub...".into(), pal.secondary),
+            UpdateStatus::UpToDate { current } => (format!("IdleDeck v{current} sudah versi terbaru."), pal.success),
+            UpdateStatus::Available { latest, size_bytes, .. } => {
+                let mb = *size_bytes as f64 / (1024.0 * 1024.0);
+                (format!("Versi baru v{latest} tersedia ({mb:.1} MB)."), pal.success)
+            }
+            UpdateStatus::Downloading { latest, downloaded, total } => {
+                let pct = if *total > 0 { (*downloaded * 100 / *total).min(100) } else { 0 };
+                (format!("Mengunduh v{latest}... {pct}%"), pal.accent)
+            }
+            UpdateStatus::ReadyToInstall { latest, .. } => (
+                format!("IdleDeck v{latest} selesai diunduh dan siap dipasang."),
+                pal.success,
+            ),
+            UpdateStatus::Error(e) => (e.clone(), pal.danger),
+        };
+        label_wrapped(ui, &summary, 12.0, Weight::Regular, col);
+
+        if let UpdateStatus::Downloading { downloaded, total, .. } = &status {
+            ui.space(4.0);
+            let frac = if *total > 0 { (*downloaded as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.15 };
+            let bar = ui.allocate(vec2(iw, 6.0));
+            ui.painter().fill(bar, Corner::Radius(3.0), pal.raised);
+            ui.painter().fill(
+                Rect::from_min_size(bar.min, vec2(bar.width() * frac, 6.0)),
+                Corner::Radius(3.0),
+                pal.accent,
+            );
+        }
+
+        ui.space(8.0);
+        ui.horizontal(|ui| {
+            let busy = matches!(status, UpdateStatus::Checking | UpdateStatus::Downloading { .. });
+            ui.add_enabled(!busy, |ui| {
+                if deck_button(ui, pal, "Cek Update", BtnVariant::Secondary, None, 34.0, Some(Icon::Refresh)).clicked {
+                    app.send_update(UpdateRequest::CheckNow {
+                        current_version: cur_ver.into(),
+                        silent: false,
+                    });
+                }
+            });
+
+            match &status {
+                UpdateStatus::Available { latest, download_url, .. } => {
+                    if deck_button(
+                        ui,
+                        pal,
+                        &format!("Download v{latest}"),
+                        BtnVariant::Primary,
+                        None,
+                        34.0,
+                        Some(Icon::Download),
+                    )
+                    .clicked
+                    {
+                        app.send_update(UpdateRequest::Download {
+                            latest: latest.clone(),
+                            download_url: download_url.clone(),
+                        });
+                    }
+                }
+                UpdateStatus::ReadyToInstall { installer_path, .. } => {
+                    if deck_button(ui, pal, "Pasang & Restart", BtnVariant::Success, None, 34.0, Some(Icon::Check))
+                        .clicked
+                    {
+                        app.send_update(UpdateRequest::InstallAndRestart {
+                            installer_path: installer_path.clone(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        });
+
+        ui.space(6.0);
+        if ui
+            .add(
+                Toggle::new(&mut app.config.auto_check_updates)
+                    .label("Cek update otomatis saat aplikasi dibuka")
+                    .tint(pal.success),
+            )
+            .changed
+        {
+            app.save_config(ui.ctx);
+        }
     });
 }
 

@@ -26,12 +26,12 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             ui.space(6.0);
             let dot_box = ui.allocate(vec2(10.0, 20.0));
             paint_dot(&mut ui.painter(), dot_box.center(), 3.5, if slot.live { pal.success } else { pal.faint });
-            let (_, focus_fps) = app.config.stream_preset.fps_pair();
+            let (_, focus_fps, max_w, quality) = app.config.stream_preset.stream_params();
             let meta = format!(
-                "Display #{} · {}×{} · {} FPS · {} MiB",
+                "Display #{} · {}p Q{} · {} FPS · {} MiB",
                 slot.display_id,
-                slot.frame_w.max(slot.frame_h),
-                slot.frame_w.min(slot.frame_h),
+                (max_w as u32 * 9) / 16,
+                quality,
                 focus_fps,
                 slot.ram_mib()
             );
@@ -85,6 +85,26 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
         ui.ctx.cursor = Cursor::Pointer;
     }
 
+    if resp.secondary_clicked {
+        app.send_cmd(ClientMessage::SendInput {
+            slot_id,
+            command: "key:4".into(),
+        });
+    }
+
+    if resp.hovered && ui.ctx.input.scroll.y.abs() > 2.0 {
+        let dy = if ui.ctx.input.scroll.y > 0.0 { 0.18 } else { -0.18 };
+        app.send_cmd(ClientMessage::Swipe {
+            slot_id,
+            display_id: slot.display_id,
+            u1: 0.5,
+            v1: 0.5,
+            u2: 0.5,
+            v2: (0.5 + dy).clamp(0.1, 0.9),
+            duration_ms: 140,
+        });
+    }
+
     if let Some(pos) = resp.pointer {
         let u = (pos.x - stage_r.min.x) / stage_r.width().max(1.0);
         let v = (pos.y - stage_r.min.y) / stage_r.height().max(1.0);
@@ -127,8 +147,8 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
 
         // Subtle coordinate feedback badge in top-right of canvas
         let hint_txt = match app.last_touch_coords {
-            Some((x, y)) => format!("Touch ({x}, {y})"),
-            None => "Klik & geser langsung ke layar HP".into(),
+            Some((x, y)) => format!("Touch ({x}, {y}) · Klik kanan = Back · Scroll = Zoom"),
+            None => "Kontrol scrcpy aktif · Klik/Geser · Klik kanan = Back · WASD / Space".into(),
         };
         let hl = ui.layout_text(&hint_txt, &TextStyle::new(11.0).weight(Weight::Medium));
         let pill_w = hl.size.x + 20.0;
@@ -147,6 +167,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
     ui.painter().stroke(kb_r, Corner::Radius(12.0), 1.0, pal.border);
 
     let kb_id = ui.make_id("fv_keyboard_bar");
+    let mut text_field_focused = false;
     ui.in_rect(kb_id, kb_r.shrink2(vec2(10.0, 9.0)), |ui| {
         ui.horizontal(|ui| {
             let btns_w = 72.0 + 112.0 + 70.0 + 74.0 + 4.0 * 8.0;
@@ -157,6 +178,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
                     .width(field_w)
                     .corner(9.0),
             );
+            text_field_focused = field.focused;
             let enter_hit = field.focused && ui.ctx.input.take_key(Key::Enter);
 
             if deck_button(ui, pal, "Kirim", BtnVariant::Secondary, Some(72.0), 36.0, None).clicked
@@ -179,6 +201,41 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             }
         });
     });
+
+    // Direct scrcpy-style physical keyboard forwarding when the text input bar is NOT focused
+    if !text_field_focused && !ui.ctx.input.modifiers.command {
+        let mapped: Option<&str> = if ui.ctx.input.take_key(Key::Space) {
+            Some("key:62")
+        } else if ui.ctx.input.take_key(Key::Up) {
+            Some("key:19")
+        } else if ui.ctx.input.take_key(Key::Down) {
+            Some("key:20")
+        } else if ui.ctx.input.take_key(Key::Left) {
+            Some("key:21")
+        } else if ui.ctx.input.take_key(Key::Right) {
+            Some("key:22")
+        } else if ui.ctx.input.take_key(Key::Char('w')) {
+            Some("key:51")
+        } else if ui.ctx.input.take_key(Key::Char('a')) {
+            Some("key:29")
+        } else if ui.ctx.input.take_key(Key::Char('s')) {
+            Some("key:47")
+        } else if ui.ctx.input.take_key(Key::Char('d')) {
+            Some("key:32")
+        } else if ui.ctx.input.take_key(Key::Enter) {
+            Some("key:66")
+        } else if ui.ctx.input.take_key(Key::Backspace) {
+            Some("key:67")
+        } else {
+            None
+        };
+        if let Some(cmd) = mapped {
+            app.send_cmd(ClientMessage::SendInput {
+                slot_id,
+                command: cmd.into(),
+            });
+        }
+    }
 }
 
 fn step_focused_slot(app: &mut DeskApp, delta: isize) {

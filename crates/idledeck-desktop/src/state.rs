@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use idledeck_core::adb::{AdbDevice, AdbEvent, AdbRequest, ConsoleLine};
 use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent};
 use idledeck_core::config::{AppConfig, ConnectionKind, DeviceProfile, ThemeId};
+use idledeck_core::updater::{UpdateEvent, UpdateRequest, UpdateStatus};
 use idledeck_proto::{ClientMessage, EngineState, SlotSnapshot, extract_account_input, is_prefixed_alias};
 use rust_glass::prelude::*;
 use tokio::sync::mpsc;
@@ -116,11 +117,16 @@ pub struct DeskApp {
     pub session_modal: SessionModalState,
     pub install_apk: InstallApkModalState,
 
+    // Auto-Updater state
+    pub update_status: UpdateStatus,
+
     // Channels (initialized in setup once Context::waker() is available)
     pub ctrl_tx: Option<mpsc::UnboundedSender<ControllerAction>>,
     pub ctrl_rx: Option<mpsc::UnboundedReceiver<ControllerEvent>>,
     pub adb_tx: Option<mpsc::UnboundedSender<AdbRequest>>,
     pub adb_rx: Option<mpsc::UnboundedReceiver<AdbEvent>>,
+    pub upd_tx: Option<mpsc::UnboundedSender<UpdateRequest>>,
+    pub upd_rx: Option<mpsc::UnboundedReceiver<UpdateEvent>>,
 }
 
 impl DeskApp {
@@ -157,10 +163,13 @@ impl DeskApp {
             guard_modal: GuardModalState::default(),
             session_modal: SessionModalState::default(),
             install_apk: InstallApkModalState::default(),
+            update_status: UpdateStatus::Idle,
             ctrl_tx: None,
             ctrl_rx: None,
             adb_tx: None,
             adb_rx: None,
+            upd_tx: None,
+            upd_rx: None,
         }
     }
 
@@ -180,6 +189,23 @@ impl DeskApp {
         }
     }
 
+    pub fn send_update(&self, req: UpdateRequest) {
+        if let Some(tx) = &self.upd_tx {
+            let _ = tx.send(req);
+        }
+    }
+
+    pub fn push_stream_settings(&self) {
+        let (grid_fps, focus_fps, max_width, quality) = self.config.stream_preset.stream_params();
+        self.send_action(ControllerAction::SetStreamFocus {
+            focused_slot: self.focused_slot,
+            grid_fps,
+            focus_fps,
+            max_width,
+            quality,
+        });
+    }
+
     pub fn save_config(&self, ctx: &mut Context) {
         if let Err(e) = self.config.save() {
             ctx.toast(Some(Icon::Warning), e);
@@ -195,22 +221,12 @@ impl DeskApp {
     pub fn open_full_view(&mut self, slot_id: i32) {
         self.focused_slot = Some(slot_id);
         self.last_touch_coords = None;
-        let (gf, ff) = self.config.stream_preset.fps_pair();
-        self.send_action(ControllerAction::SetStreamFocus {
-            focused_slot: Some(slot_id),
-            grid_fps: gf,
-            focus_fps: ff,
-        });
+        self.push_stream_settings();
     }
 
     pub fn close_full_view(&mut self) {
         if self.focused_slot.take().is_some() {
-            let (gf, ff) = self.config.stream_preset.fps_pair();
-            self.send_action(ControllerAction::SetStreamFocus {
-                focused_slot: None,
-                grid_fps: gf,
-                focus_fps: ff,
-            });
+            self.push_stream_settings();
         }
     }
 

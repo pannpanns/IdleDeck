@@ -286,6 +286,17 @@ impl SimulatorEngine {
                     ));
                 }
             }
+            ClientMessage::Swipe { slot_id, u1, v1, u2, v2, duration_ms, .. } => {
+                let (cu, cv) = clamp_uv(u2, v2);
+                self.last_touch.insert(slot_id, (cu, cv, 14));
+                self.log(format!(
+                    "Swipe slot #{slot_id} ({:.0}%,{:.0}%) -> ({:.0}%,{:.0}%) {duration_ms}ms",
+                    u1 * 100.0,
+                    v1 * 100.0,
+                    cu * 100.0,
+                    cv * 100.0
+                ));
+            }
             ClientMessage::SendInput { slot_id, command } => {
                 self.log(format!("Input ke slot #{slot_id}: {command}"));
                 return Some((format!("Terkirim ke slot #{slot_id}: {command}"), false));
@@ -313,7 +324,7 @@ impl SimulatorEngine {
                 continue;
             }
             let is_focus = focused_slot == Some(s.slot_id);
-            let (w, h) = if is_focus { (480u32, 270u32) } else { (320u32, 180u32) };
+            let (w, h) = if is_focus { (1280u32, 720u32) } else { (640u32, 360u32) };
             let mut rgba = vec![0u8; (w * h * 4) as usize];
 
             // Calm dark neutral slate stage with subtle horizontal horizon & moving progress pulse
@@ -464,7 +475,7 @@ mod tests {
 
         let frames = sim.render_frames(Some(0));
         assert_eq!(frames.len(), 5);
-        assert_eq!(frames[0].width, 480);
-        assert_eq!(frames[1].width, 320);
+        assert_eq!(frames[0].width, 1280);
+        assert_eq!(frames[1].width, 640);
     }
 }

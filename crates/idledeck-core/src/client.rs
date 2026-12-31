@@ -37,7 +37,13 @@ pub enum ControllerAction {
     Disconnect,
     TestDevice(DeviceProfile),
     Send(ClientMessage),
-    SetStreamFocus { focused_slot: Option<i32>, grid_fps: u8, focus_fps: u8 },
+    SetStreamFocus {
+        focused_slot: Option<i32>,
+        grid_fps: u8,
+        focus_fps: u8,
+        max_width: u16,
+        quality: u8,
+    },
 }
 
 pub fn spawn_controller(
@@ -107,12 +113,24 @@ pub fn spawn_controller(
                             let w_clone = Arc::clone(&wake);
                             ws_task = Some(tokio::spawn(run_ws_loop(profile, out_rx, ev_clone, w_clone)));
                         }
-                        ControllerAction::SetStreamFocus { focused_slot: fslot, grid_fps, focus_fps } => {
+                        ControllerAction::SetStreamFocus {
+                            focused_slot: fslot,
+                            grid_fps,
+                            focus_fps,
+                            max_width,
+                            quality,
+                        } => {
                             focused_slot = fslot;
-                            let fps = if fslot.is_some() { focus_fps } else { grid_fps }.clamp(1, 20);
-                            sim_interval = tokio::time::interval(Duration::from_millis((1000 / fps as u64).max(80)));
+                            let fps = if fslot.is_some() { focus_fps } else { grid_fps }.clamp(1, 30);
+                            sim_interval = tokio::time::interval(Duration::from_millis((1000 / fps as u64).max(40)));
                             if let Some(tx) = &ws_outbound {
-                                let _ = tx.send(ClientMessage::SetStreamFocus { focused_slot: fslot, grid_fps, focus_fps });
+                                let _ = tx.send(ClientMessage::SetStreamFocus {
+                                    focused_slot: fslot,
+                                    grid_fps,
+                                    focus_fps,
+                                    max_width,
+                                    quality,
+                                });
                             }
                         }
                         ControllerAction::Send(msg) => {
