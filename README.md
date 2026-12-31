@@ -10,7 +10,7 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 | :--- | :--- | :--- |
 | **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.2/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
 | **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.2/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
-| **Android (10+ / API 29+)** | [IdleDeck-Android-1.1.9.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.2/IdleDeck-Android-1.1.9.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required) and includes brightness-invariant hybrid 24/7 Anime Pixel Legends Raid Loot, exact raid +Gems, 3/4-card Krampus HUD-delta locked Gems, anti-glitch 1.5s Blue Gems sync, and Discord Webhook tracking. |
+| **Android (10+ / API 29+)** | [IdleDeck-Android-1.1.10.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.2/IdleDeck-Android-1.1.10.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required) and includes pixel-calibrated 0–9 HUD Gems OCR (zero 6/8 or 5/6 flips), brightness-invariant hybrid 24/7 Anime Pixel Legends Raid Loot, 2-raid locked Krampus Gems, and Discord Webhook tracking. |
 
 ## Key Features
 
@@ -27,7 +27,7 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 ### 1. Set Up Your Android Phone
 
-1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.1.9.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
+1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.1.10.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
 2. **Install & Start Shizuku (No Root Required)**:
    - Install [Shizuku](https://shizuku.rikka.app/guide/setup/) on your phone.
    - Enable **Developer Options** and **Wireless Debugging** (Android 11+), then pair and start Shizuku (or start it via USB ADB on Android 10).

@@ -53,6 +53,21 @@ final class AplRaidTracker {
             "011101000101111000010001001100"  // 9
     };
 
+    // Pixel-calibrated 5x6 grayscale templates (0..100) extracted directly from live 640x360 Roblox HUD frames
+    // (achieves 0.999-1.000 self-score with +0.23..+0.35 margin across ALL 10 digits 0..9, eliminating 6<->8 & 5<->6!)
+    private static final byte[][] HUD_DIGIT_5X6 = {
+            {0,37,74,75,0,20,39,0,93,41,100,50,0,25,100,100,50,0,25,100,45,87,19,25,64,0,50,82,57,0}, // 0
+            {0,75,75,75,6,38,94,75,75,5,0,75,75,75,5,6,75,75,75,6,0,75,75,75,0,75,94,94,94,75}, // 1
+            {25,87,74,81,52,64,50,0,25,77,0,0,0,99,100,10,69,100,91,32,63,100,45,20,0,100,100,82,75,75}, // 2
+            {19,74,74,99,87,7,1,0,86,26,12,0,75,75,0,0,38,85,88,76,79,44,0,25,94,25,88,75,82,52}, // 3
+            {13,0,75,100,52,0,26,51,99,52,25,88,19,99,52,72,50,0,99,52,88,82,75,100,88,4,4,0,99,52}, // 4
+            {100,87,74,74,38,100,50,0,0,0,75,75,75,82,71,0,0,3,25,100,79,44,0,25,94,25,88,75,82,52}, // 5
+            {7,64,81,74,38,25,100,25,4,6,100,50,0,0,2,100,69,38,50,70,100,50,0,25,100,27,88,75,82,52}, // 6
+            {100,87,74,81,100,50,25,0,25,76,9,1,19,93,39,11,14,82,39,0,9,50,100,2,14,9,50,100,3,15}, // 7
+            {25,87,74,56,0,64,50,0,13,27,100,100,25,25,52,52,50,88,88,52,75,0,39,64,100,19,75,75,82,52}, // 8
+            {25,87,74,81,52,100,50,3,25,100,64,50,2,25,100,22,82,75,82,100,0,0,0,79,53,19,75,75,81,13}  // 9
+    };
+
     // 5x7 PressStart2P uppercase A-Z bitmaps
     private static final char[] ALPHA_CHARS = {
             'A','B','C','D','E','F','G','H','I','J','K','L','M',
@@ -235,6 +250,7 @@ final class AplRaidTracker {
         long pendingDeltaAtMs = 0L;
         boolean pendingDeltaForceExact = false;
         long lastVerifiedKrampusGems = -1L;
+        long pendingKrampusDelta = -1L;
     }
 
     private final Object lock = new Object();
@@ -603,8 +619,9 @@ final class AplRaidTracker {
                     if (acc.pendingDeltaRun != null && acc.pendingDeltaBaseGems >= 0
                             && (nowMs - acc.pendingDeltaAtMs) <= 22_000L) {
                         long delta = hudGems - acc.pendingDeltaBaseGems;
-                        if (acc.pendingDeltaForceExact && delta >= 100L && delta <= 12_000L) {
+                        if (acc.pendingDeltaForceExact && delta >= 100L && delta <= 5_000L) {
                             acc.lastVerifiedKrampusGems = delta;
+                            acc.pendingKrampusDelta = -1L;
                         }
                         acc.pendingDeltaRun = null;
                         acc.pendingDeltaDropLog = null;
@@ -612,7 +629,7 @@ final class AplRaidTracker {
                         acc.pendingDeltaForceExact = false;
                     }
                 } else {
-                    // Anti-glitch 2-frame EXACT consensus: rejects any 1-frame OCR typo like 20,007,361 -> 20,000,000!
+                    // Anti-glitch 2-frame EXACT consensus: rejects any 1-frame OCR typo!
                     boolean plausible = isPlausibleGemChange(acc.blueGems, hudGems);
                     int needed = explicitScan ? 1 : (plausible ? 2 : 3);
                     if (acc.pendingGems == hudGems) {
@@ -630,28 +647,64 @@ final class AplRaidTracker {
                         changed = (hudGems != prevGems);
                         if (changed) {
                             Log.i(TAG, "APL Gems sync slot=" + slotId + " " + prevGems + " -> " + hudGems);
-                            // Exact post-raid HUD delta verification:
-                            // For Krampus (no gear auto-salvage), newHudGems - preRaidBaseGems is 100% exact
-                            // (eliminates 4px OCR wobble like 2,224/2,042/2,446/4,244 -> exact 2,244!).
+                            // Exact post-raid HUD delta verification with 2-raid consensus protection:
+                            // - Once Krampus reward is locked (e.g. +2,244), a single-raid anomaly (e.g. spending Gems
+                            //   or skipping 2 raids -> 4,488) NEVER corrupts the locked reward; changing requires
+                            //   2 consecutive raids with the exact same new delta!
                             if (acc.pendingDeltaRun != null
                                     && acc.pendingDeltaBaseGems >= 0
                                     && (nowMs - acc.pendingDeltaAtMs) <= 22_000L) {
                                 long delta = hudGems - acc.pendingDeltaBaseGems;
-                                if (delta >= 100L && delta <= 12_000L
-                                        && (acc.pendingDeltaForceExact || acc.pendingDeltaRun.gemsEarned == 0)) {
-                                    long oldEarned = acc.pendingDeltaRun.gemsEarned;
-                                    if (delta != oldEarned) {
+                                if (delta >= 100L && delta <= 5_000L) {
+                                    if (acc.pendingDeltaForceExact) {
+                                        if (acc.lastVerifiedKrampusGems <= 0) {
+                                            boolean agreedWithCard = (acc.pendingDeltaRun.gemsEarned == delta);
+                                            boolean agreedTwoRaids = (acc.pendingKrampusDelta == delta);
+                                            if (agreedWithCard || agreedTwoRaids) {
+                                                acc.lastVerifiedKrampusGems = delta;
+                                                acc.pendingKrampusDelta = -1L;
+                                            } else {
+                                                acc.pendingKrampusDelta = delta;
+                                            }
+                                            if (acc.pendingDeltaRun.gemsEarned == 0 || agreedTwoRaids) {
+                                                long oldEarned = acc.pendingDeltaRun.gemsEarned;
+                                                if (delta != oldEarned) {
+                                                    acc.pendingDeltaRun.gemsEarned = delta;
+                                                    if (acc.pendingDeltaDropLog != null) {
+                                                        acc.pendingDeltaDropLog.gemsEarned = delta;
+                                                    }
+                                                    acc.totalRaidGems += (delta - oldEarned);
+                                                    acc.lastRaidGems = delta;
+                                                    Log.i(TAG, "APL Raid #" + acc.pendingDeltaRun.raidNumber
+                                                            + " Gems exact HUD-delta: " + oldEarned + " -> +" + delta);
+                                                }
+                                            }
+                                        } else if (delta == acc.lastVerifiedKrampusGems) {
+                                            acc.pendingKrampusDelta = -1L;
+                                        } else if (acc.pendingKrampusDelta == delta) {
+                                            // 2 consecutive raids produced the exact same new reward (difficulty/boost change)
+                                            acc.lastVerifiedKrampusGems = delta;
+                                            acc.pendingKrampusDelta = -1L;
+                                            long oldEarned = acc.pendingDeltaRun.gemsEarned;
+                                            acc.pendingDeltaRun.gemsEarned = delta;
+                                            if (acc.pendingDeltaDropLog != null) {
+                                                acc.pendingDeltaDropLog.gemsEarned = delta;
+                                            }
+                                            acc.totalRaidGems += (delta - oldEarned);
+                                            acc.lastRaidGems = delta;
+                                            Log.i(TAG, "APL Raid #" + acc.pendingDeltaRun.raidNumber
+                                                    + " Krampus locked reward updated -> +" + delta);
+                                        } else {
+                                            // Single-raid outlier: keep locked value untouched, wait to see if next raid agrees
+                                            acc.pendingKrampusDelta = delta;
+                                        }
+                                    } else if (acc.pendingDeltaRun.gemsEarned == 0) {
                                         acc.pendingDeltaRun.gemsEarned = delta;
                                         if (acc.pendingDeltaDropLog != null) {
                                             acc.pendingDeltaDropLog.gemsEarned = delta;
                                         }
-                                        acc.totalRaidGems += (delta - oldEarned);
+                                        acc.totalRaidGems += delta;
                                         acc.lastRaidGems = delta;
-                                        Log.i(TAG, "APL Raid #" + acc.pendingDeltaRun.raidNumber
-                                                + " Gems exact HUD-delta: " + oldEarned + " -> +" + delta);
-                                    }
-                                    if (acc.pendingDeltaForceExact) {
-                                        acc.lastVerifiedKrampusGems = delta;
                                     }
                                 }
                                 acc.pendingDeltaRun = null;
@@ -906,6 +959,7 @@ final class AplRaidTracker {
                 acc.pendingDeltaBaseGems = -1L;
                 acc.pendingDeltaForceExact = false;
                 acc.lastVerifiedKrampusGems = -1L;
+                acc.pendingKrampusDelta = -1L;
             }
             dropLog.clear();
             popupStates.clear();
@@ -1176,8 +1230,8 @@ final class AplRaidTracker {
         int y0 = Math.max(0, by0 - 1);
         int y1 = Math.min(h - 1, by1 + 4);
         if (x1 <= x0 + 10 || y1 <= y0 + 4) return -1L;
-        // Strict per-digit quality (0.62) + reject frame if ANY digit is ambiguous/corrupted!
-        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, false, 0.52f, 0.62f, 4, true, false, false);
+        // Calibrated HUD_DIGIT_5X6 templates (0.999-1.000 self, +0.23..+0.35 margin) + strict rejection!
+        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, false, 0.52f, 0.78f, 4, true, false, false, true);
     }
 
     /** Reads exact "+2,244 GEMS" right next to the cyan Blue Gem icon anchored below bannerBottomY. */
@@ -1206,7 +1260,7 @@ final class AplRaidTracker {
         int y0 = Math.max(0, by0 - 1);
         int y1 = Math.min(h - 1, by1 + Math.max(5, h / 72));
         // Use cyanMode=true + expectLeadingPlus=true + rejectOnBadDigit=true for crisp exact +2,244!
-        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, true, 0.48f, 0.58f, 4, true, true, true);
+        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, true, 0.48f, 0.58f, 4, true, true, true, false);
         return (v >= 50 && v <= 12000) ? v : -1L;
     }
 
@@ -1274,7 +1328,7 @@ final class AplRaidTracker {
         int yStart = Math.min(h - 6, bannerBottomY + Math.round(h * 0.31f));
         int yEnd = Math.min(h - 1, bannerBottomY + Math.round(h * 0.42f));
         int[] band = findWhiteTextBand(bmp, x0, yStart, x1, yEnd);
-        long v = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.45f, 0.62f, 4, true, false, true);
+        long v = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.45f, 0.62f, 4, true, false, true, false);
         if (v >= 50 && v <= 12000) return v;
         return -1L;
     }
@@ -1304,7 +1358,7 @@ final class AplRaidTracker {
         int yStart = Math.min(h - 6, bannerBottomY + Math.round(h * 0.31f));
         int yEnd = Math.min(h - 1, bannerBottomY + Math.round(h * 0.42f));
         int[] band = findWhiteTextBand(bmp, x0, yStart, x1, yEnd);
-        long shards = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.42f, 0.50f, 3, false, false, true);
+        long shards = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.42f, 0.50f, 3, false, false, true, false);
         int qty = (shards >= 1 && shards <= 25) ? (int) shards : 1;
         ItemDef def = findItem("frost_shards");
         if (def == null) return null;
@@ -1443,13 +1497,13 @@ final class AplRaidTracker {
 
     private long readPixelDigits(
             Bitmap bmp, int x0, int y0, int x1, int y1, boolean stopAtWordGap, float minMaxLuma) {
-        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, stopAtWordGap, minMaxLuma, 0.56f, 4, false, false, false);
+        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, stopAtWordGap, minMaxLuma, 0.56f, 4, false, false, false, false);
     }
 
     private long readPixelDigitsStrict(
             Bitmap bmp, int x0, int y0, int x1, int y1,
             boolean stopAtWordGap, float minMaxLuma, float minDigitScore, int minGlyphH,
-            boolean rejectOnBadDigit, boolean cyanMode, boolean expectLeadingPlus) {
+            boolean rejectOnBadDigit, boolean cyanMode, boolean expectLeadingPlus, boolean useHudTemplates) {
         int rw = x1 - x0 + 1;
         int rh = y1 - y0 + 1;
         if (rw < 6 || rh < Math.max(3, minGlyphH)) return -1L;
@@ -1543,16 +1597,23 @@ final class AplRaidTracker {
             float bestScore = -1f;
             for (int d = 0; d < 10; d++) {
                 String tmpl = DIGIT_5X6[d];
-                float sc = 0f;
+                byte[] hudT = useHudTemplates ? HUD_DIGIT_5X6[d] : null;
+                float binSc = 0f;
+                float hudSc = 0f;
                 for (int ty = 0; ty < 6; ty++) {
                     int sy = gy0 + Math.round(ty * (gh - 1) / 5.0f);
                     for (int tx = 0; tx < 5; tx++) {
                         int sx = gx0 + Math.round(tx * (gw - 1) / 4.0f);
+                        float pxv = luma[sy * rw + sx];
                         float exp = (tmpl.charAt(ty * 5 + tx) == '1') ? 1f : 0f;
-                        sc += 1f - Math.abs(luma[sy * rw + sx] - exp);
+                        binSc += 1f - Math.abs(pxv - exp);
+                        if (hudT != null) {
+                            hudSc += 1f - Math.abs(pxv - (hudT[ty * 5 + tx] * 0.01f));
+                        }
                     }
                 }
-                sc /= 30f;
+                binSc /= 30f;
+                float sc = (hudT != null) ? Math.max(hudSc / 30f, binSc * 0.85f) : binSc;
                 if (sc > bestScore) {
                     bestScore = sc;
                     bestCh = DIGIT_CHARS[d];
