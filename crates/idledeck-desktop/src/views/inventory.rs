@@ -902,20 +902,13 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
             let has_q = !app.apl_loot_search.is_empty();
             let search_w = if has_q { (iw - 70.0).max(140.0) } else { iw };
             ui.add(
-                TextInput::new(&mut app.apl_loot_search)
-                    .id("apl_loot_search_input")
-                    .placeholder(tr(
+                TextEdit::new(&mut app.apl_loot_search)
+                    .hint(tr(
                         lang,
                         "Search loot by name, boss, or rarity...",
                         "Cari loot dari nama item, boss, atau rarity...",
                     ))
                     .width(search_w)
-                    .height(32.0)
-                    .fill(pal.input)
-                    .border(pal.border)
-                    .focus_border(pal.accent)
-                    .text_color(pal.text)
-                    .placeholder_color(pal.faint)
                     .corner(9.0),
             );
             if has_q
@@ -1272,16 +1265,9 @@ fn draw_inventory_webhook_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col
         ui.space(10.0);
 
         ui.add(
-            TextInput::new(&mut app.apl_webhook_url_draft)
-                .id("apl_webhook_url_input")
-                .placeholder("https://discord.com/api/webhooks/...")
+            TextEdit::new(&mut app.apl_webhook_url_draft)
+                .hint("https://discord.com/api/webhooks/...")
                 .width(iw)
-                .height(34.0)
-                .fill(pal.input)
-                .border(pal.border)
-                .focus_border(pal.accent)
-                .text_color(pal.text)
-                .placeholder_color(pal.faint)
                 .corner(9.0),
         );
         ui.space(8.0);
