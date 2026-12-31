@@ -52,6 +52,7 @@ impl DeskApp {
                     self.phase = phase;
                     if just_connected {
                         self.push_stream_settings();
+                        self.sync_apl_webhook_to_phone();
                     }
                 }
                 ControllerEvent::StateUpdated(state) => {
@@ -185,6 +186,16 @@ impl DeskApp {
             }
         }
 
+        let mut wh_events = Vec::new();
+        if let Some(rx) = &mut self.apl_wh_rx {
+            while let Ok(ev) = rx.try_recv() {
+                wh_events.push(ev);
+            }
+        }
+        for (ok, msg) in wh_events {
+            ctx.toast(Some(if ok { Icon::Check } else { Icon::Warning }), msg);
+        }
+
         let mut upd_events = Vec::new();
         if let Some(rx) = &mut self.upd_rx {
             while let Ok(ev) = rx.try_recv() {
@@ -253,6 +264,7 @@ impl App for DeskApp {
         let (adb_ev_tx, adb_ev_rx) = mpsc::unbounded_channel();
         let (upd_ev_tx, upd_ev_rx) = mpsc::unbounded_channel();
         let (apl_ev_tx, apl_ev_rx) = mpsc::unbounded_channel();
+        let (apl_wh_tx, apl_wh_rx) = mpsc::unbounded_channel();
 
         let _guard = self.runtime.enter();
         let ctrl_tx = spawn_controller(ctrl_ev_tx, Arc::clone(&wake_fn));
@@ -264,8 +276,9 @@ impl App for DeskApp {
             Arc::clone(&wake_fn),
         );
         let upd_tx = spawn_updater(upd_ev_tx, Arc::clone(&wake_fn));
-        let apl_tx = spawn_apl_scanner(apl_ev_tx, wake_fn);
+        let apl_tx = spawn_apl_scanner(apl_ev_tx, Arc::clone(&wake_fn));
 
+        self.wake_fn = Some(wake_fn);
         self.ctrl_tx = Some(ctrl_tx);
         self.ctrl_rx = Some(ctrl_ev_rx);
         self.adb_tx = Some(adb_tx);
@@ -274,6 +287,8 @@ impl App for DeskApp {
         self.upd_rx = Some(upd_ev_rx);
         self.apl_tx = Some(apl_tx);
         self.apl_rx = Some(apl_ev_rx);
+        self.apl_wh_tx = Some(apl_wh_tx);
+        self.apl_wh_rx = Some(apl_wh_rx);
 
         // Auto-check GitHub Releases silently on startup
         if self.config.auto_check_updates {

@@ -187,13 +187,19 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
                 total_w,
                 0.55,
                 14.0,
-                |ui, app, lw| draw_single_account_detail(ui, app, pal, selected_sid, lw),
+                |ui, app, lw| {
+                    draw_single_account_detail(ui, app, pal, selected_sid, lw);
+                    ui.space(12.0);
+                    draw_inventory_webhook_card(ui, app, pal, lw);
+                },
                 |ui, app, rw| draw_visual_loot_panel(ui, app, pal, Some(selected_sid), rw),
             );
         } else {
             draw_visual_loot_panel(ui, app, pal, Some(selected_sid), total_w);
             ui.space(12.0);
             draw_single_account_detail(ui, app, pal, selected_sid, total_w);
+            ui.space(12.0);
+            draw_inventory_webhook_card(ui, app, pal, total_w);
         }
     } else if total_w >= 860.0 {
         two_columns_top(
@@ -202,13 +208,19 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
             total_w,
             0.55,
             14.0,
-            |ui, app, lw| draw_all_accounts_list(ui, app, pal, lw),
+            |ui, app, lw| {
+                draw_all_accounts_list(ui, app, pal, lw);
+                ui.space(12.0);
+                draw_inventory_webhook_card(ui, app, pal, lw);
+            },
             |ui, app, rw| draw_visual_loot_panel(ui, app, pal, None, rw),
         );
     } else {
         draw_visual_loot_panel(ui, app, pal, None, total_w);
         ui.space(12.0);
         draw_all_accounts_list(ui, app, pal, total_w);
+        ui.space(12.0);
+        draw_inventory_webhook_card(ui, app, pal, total_w);
     }
 }
 
@@ -855,11 +867,14 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
 
         ui.space(14.0);
 
-        // 2. VISUAL OBTAINED RAID LOOT GRID (with NaathFarm-style Rarity Filters + Official Icons + ×1, ×2 Badges!)
+        // 2. VISUAL OBTAINED RAID LOOT GRID (Search Bar + Exact Rarity Filters + Official HD Icons)
         let obtained_all = collect_sorted_drops(&items_map);
+        let query = app.apl_loot_search.trim().to_ascii_lowercase();
         let obtained: Vec<(String, u32)> = obtained_all
             .iter()
-            .filter(|(id, _)| matches_rarity_filter(id, app.apl_rarity_filter))
+            .filter(|(id, _)| {
+                matches_rarity_filter(id, app.apl_rarity_filter) && matches_loot_search(id, &query)
+            })
             .cloned()
             .collect();
         let total_cnt: u32 = obtained.iter().map(|(_, c)| *c).sum();
@@ -881,7 +896,46 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
             );
         });
         ui.space(6.0);
-        let rar_tabs = [tr(lang, "All", "Semua"), "Secret", "Mythic+", "Legend+", "Epic"];
+
+        // Search bar inside Obtained Raid Loot
+        ui.horizontal(|ui| {
+            let has_q = !app.apl_loot_search.is_empty();
+            let search_w = if has_q { (iw - 70.0).max(140.0) } else { iw };
+            ui.add(
+                TextInput::new(&mut app.apl_loot_search)
+                    .id("apl_loot_search_input")
+                    .placeholder(tr(
+                        lang,
+                        "Search loot by name, boss, or rarity...",
+                        "Cari loot dari nama item, boss, atau rarity...",
+                    ))
+                    .width(search_w)
+                    .height(32.0)
+                    .fill(pal.input)
+                    .border(pal.border)
+                    .focus_border(pal.accent)
+                    .text_color(pal.text)
+                    .placeholder_color(pal.faint)
+                    .corner(9.0),
+            );
+            if has_q
+                && deck_button(
+                    ui,
+                    pal,
+                    tr(lang, "Clear", "Hapus"),
+                    BtnVariant::Secondary,
+                    Some(62.0),
+                    32.0,
+                    None,
+                )
+                .clicked
+            {
+                app.apl_loot_search.clear();
+            }
+        });
+        ui.space(6.0);
+
+        let rar_tabs = [tr(lang, "All", "Semua"), "Secret", "Mythic", "Legendary", "Epic"];
         if let Some(rf) = segmented_row(ui, pal, &rar_tabs, app.apl_rarity_filter, iw, 28.0) {
             app.apl_rarity_filter = rf;
         }
@@ -891,11 +945,19 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
             let empty_r = ui.allocate(vec2(iw, 86.0));
             ui.painter().fill(empty_r, Corner::Radius(11.0), pal.input);
             ui.painter().stroke(empty_r, Corner::Radius(11.0), 1.0, pal.border);
-            let msg = tr(
-                lang,
-                "No raid drops yet. Phone records each RAID CLEARED! drop 24/7 automatically, or tap '+' in the catalog.",
-                "Belum ada drop raid. HP mencatat tiap drop RAID CLEARED! 24/7 otomatis, atau tekan '+' di katalog.",
-            );
+            let msg = if !query.is_empty() || app.apl_rarity_filter != 0 {
+                tr(
+                    lang,
+                    "No obtained loot matches your current search or rarity filter.",
+                    "Tidak ada item raid yang cocok dengan pencarian atau filter rarity saat ini.",
+                )
+            } else {
+                tr(
+                    lang,
+                    "No raid drops yet. Phone records each RAID CLEARED! drop 24/7 automatically, or tap '+' in the catalog.",
+                    "Belum ada drop raid. HP mencatat tiap drop RAID CLEARED! 24/7 otomatis, atau tekan '+' di katalog.",
+                )
+            };
             let ml = ui.layout_text(msg, &TextStyle::new(11.5).wrap((iw - 28.0).max(120.0)));
             ui.painter().text_centered(empty_r, &ml, pal.faint, 1.0);
         } else {
@@ -1150,11 +1212,199 @@ fn matches_rarity_filter(item_id: &str, filter_idx: usize) -> bool {
     };
     match filter_idx {
         1 => def.rarity == ItemRarity::Secret,
-        2 => matches!(def.rarity, ItemRarity::Secret | ItemRarity::Mythic),
-        3 => matches!(def.rarity, ItemRarity::Secret | ItemRarity::Mythic | ItemRarity::Legendary),
+        2 => def.rarity == ItemRarity::Mythic,
+        3 => def.rarity == ItemRarity::Legendary,
         4 => def.rarity == ItemRarity::Epic,
         _ => true,
     }
+}
+
+fn matches_loot_search(item_id: &str, query_lower: &str) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    if item_id.to_ascii_lowercase().contains(query_lower) {
+        return true;
+    }
+    if let Some(def) = find_item_def(item_id) {
+        return def.name.to_ascii_lowercase().contains(query_lower)
+            || def.boss.label().to_ascii_lowercase().contains(query_lower)
+            || def.rarity.label().to_ascii_lowercase().contains(query_lower);
+    }
+    false
+}
+
+/// Dedicated Discord Webhook card for Inventory & Gems (instant report + 24/7 phone Secret/Mythic alerts & periodic summary).
+fn draw_inventory_webhook_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
+    let lang = app.lang();
+    matte_card(ui, pal, col_w, 14.0, |ui| {
+        let iw = ui.available_width().max(220.0);
+        ui.horizontal(|ui| {
+            label_styled(
+                ui,
+                tr(lang, "Discord Webhook · Inventory & Gems", "Discord Webhook · Inventaris & Gems"),
+                14.0,
+                Weight::Bold,
+                pal.text,
+            );
+            ui.space(8.0);
+            let active = !app.config.apl_webhook_url.trim().is_empty();
+            label_styled(
+                ui,
+                if active { tr(lang, "· Configured", "· Aktif") } else { tr(lang, "· Not set", "· Belum diisi") },
+                11.0,
+                Weight::Semibold,
+                if active { pal.success } else { pal.faint },
+            );
+        });
+        ui.space(4.0);
+        label_wrapped(
+            ui,
+            tr(
+                lang,
+                "Send rich Gems & Raid Loot summaries to Discord, plus automatic 24/7 phone alerts for Secret/Mythic drops and scheduled reports.",
+                "Kirim ringkasan Gems & Loot Raid ke Discord, plus notifikasi otomatis 24/7 dari HP saat drop Secret/Mythic dan laporan berkala.",
+            ),
+            11.5,
+            Weight::Regular,
+            pal.muted,
+        );
+        ui.space(10.0);
+
+        ui.add(
+            TextInput::new(&mut app.apl_webhook_url_draft)
+                .id("apl_webhook_url_input")
+                .placeholder("https://discord.com/api/webhooks/...")
+                .width(iw)
+                .height(34.0)
+                .fill(pal.input)
+                .border(pal.border)
+                .focus_border(pal.accent)
+                .text_color(pal.text)
+                .placeholder_color(pal.faint)
+                .corner(9.0),
+        );
+        ui.space(8.0);
+
+        ui.horizontal(|ui| {
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Save Webhook", "Simpan Webhook"),
+                BtnVariant::Primary,
+                None,
+                32.0,
+                Some(Icon::Check),
+            )
+            .clicked
+            {
+                app.config.apl_webhook_url = app.apl_webhook_url_draft.trim().to_string();
+                app.save_config(ui.ctx);
+                app.sync_apl_webhook_to_phone();
+                ui.ctx.toast(
+                    Some(Icon::Check),
+                    tr(
+                        lang,
+                        "Inventory webhook saved & synced to phone (24/7)",
+                        "Webhook Inventaris disimpan & disinkron ke HP (24/7)",
+                    ),
+                );
+            }
+
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Send Report Now", "Kirim Laporan Sekarang"),
+                BtnVariant::Secondary,
+                None,
+                32.0,
+                Some(Icon::Play),
+            )
+            .clicked
+            {
+                if app.apl_webhook_url_draft.trim().is_empty() {
+                    ui.ctx.toast(
+                        Some(Icon::Warning),
+                        tr(lang, "Paste a Discord Webhook URL first", "Tempel URL Discord Webhook terlebih dahulu"),
+                    );
+                } else {
+                    app.config.apl_webhook_url = app.apl_webhook_url_draft.trim().to_string();
+                    app.save_config(ui.ctx);
+                    app.sync_apl_webhook_to_phone();
+                    app.send_apl_webhook_now();
+                    ui.ctx.toast(
+                        Some(Icon::Info),
+                        tr(lang, "Sending Inventory & Gems report to Discord...", "Mengirim laporan Inventaris & Gems ke Discord..."),
+                    );
+                }
+            }
+        });
+
+        ui.space(10.0);
+
+        ui.horizontal(|ui| {
+            let alert_on = app.config.apl_webhook_alert_rare;
+            let alert_lbl = if alert_on {
+                tr(lang, "Secret / Mythic Drop Alert: ON", "Alert Drop Secret / Mythic: ON")
+            } else {
+                tr(lang, "Secret / Mythic Drop Alert: OFF", "Alert Drop Secret / Mythic: OFF")
+            };
+            if deck_button(
+                ui,
+                pal,
+                alert_lbl,
+                if alert_on { BtnVariant::Success } else { BtnVariant::Secondary },
+                None,
+                30.0,
+                None,
+            )
+            .clicked
+            {
+                app.config.apl_webhook_alert_rare = !app.config.apl_webhook_alert_rare;
+                app.save_config(ui.ctx);
+                app.sync_apl_webhook_to_phone();
+                ui.ctx.toast(
+                    Some(Icon::Check),
+                    if app.config.apl_webhook_alert_rare {
+                        tr(lang, "24/7 Secret/Mythic Discord alert enabled", "Alert Discord Secret/Mythic 24/7 diaktifkan")
+                    } else {
+                        tr(lang, "Secret/Mythic Discord alert disabled", "Alert Discord Secret/Mythic dimatikan")
+                    },
+                );
+            }
+        });
+
+        ui.space(8.0);
+        label_styled(
+            ui,
+            tr(lang, "Auto Summary Interval (24/7 Phone)", "Interval Laporan Otomatis (HP 24/7)"),
+            11.5,
+            Weight::Semibold,
+            pal.secondary,
+        );
+        ui.space(4.0);
+        const INTERVALS: [u32; 4] = [0, 15, 30, 60];
+        let labels = [tr(lang, "Off", "Mati"), "15m", "30m", "60m"];
+        let cur_idx = INTERVALS
+            .iter()
+            .position(|&m| m == app.config.apl_webhook_interval_min)
+            .unwrap_or(0);
+        if let Some(picked) = segmented_row(ui, pal, &labels, cur_idx, iw.min(360.0), 30.0) {
+            app.config.apl_webhook_interval_min = INTERVALS[picked];
+            app.save_config(ui.ctx);
+            app.sync_apl_webhook_to_phone();
+            let note = if INTERVALS[picked] == 0 {
+                tr(lang, "Scheduled Inventory webhook disabled", "Laporan berkala Inventaris dimatikan").into()
+            } else {
+                format!(
+                    "{} {}m",
+                    tr(lang, "Inventory Discord report every", "Laporan Discord Inventaris tiap"),
+                    INTERVALS[picked]
+                )
+            };
+            ui.ctx.toast(Some(Icon::Check), note);
+        }
+    });
 }
 
 fn parse_hms_seconds(hms: &str) -> Option<i64> {

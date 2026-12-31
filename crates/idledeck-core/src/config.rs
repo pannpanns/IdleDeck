@@ -233,6 +233,10 @@ fn default_focus_fps() -> u8 {
     15
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TileSize {
@@ -261,6 +265,10 @@ pub struct AppConfig {
     pub large_tiles: bool,
     pub direct_grid_control: bool,
     pub auto_scan_apl: bool,
+    pub apl_webhook_url: String,
+    #[serde(default = "default_true")]
+    pub apl_webhook_alert_rare: bool,
+    pub apl_webhook_interval_min: u32,
     pub auto_check_updates: bool,
     pub scrcpy: ScrcpySettings,
 }
@@ -282,6 +290,9 @@ impl Default for AppConfig {
             large_tiles: false,
             direct_grid_control: true,
             auto_scan_apl: true,
+            apl_webhook_url: String::new(),
+            apl_webhook_alert_rare: true,
+            apl_webhook_interval_min: 0,
             auto_check_updates: true,
             scrcpy: ScrcpySettings::default(),
         }

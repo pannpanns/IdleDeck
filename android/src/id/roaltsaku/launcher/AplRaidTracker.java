@@ -167,6 +167,7 @@ final class AplRaidTracker {
         RaidRun activeRun = null;
         DropLog activeDropLog = null;
         float bestHybridScore = 0f;
+        boolean rareAlertSent = false;
     }
 
     static final class RaidRun {
@@ -212,6 +213,10 @@ final class AplRaidTracker {
     private final Map<Integer, AccountData> accounts = new LinkedHashMap<>();
     private final List<DropLog> dropLog = new ArrayList<>();
     private final Map<Integer, ActivePopupState> popupStates = new HashMap<>();
+    private String webhookUrl = "";
+    private boolean webhookAlertRare = true;
+    private int webhookIntervalMin = 0;
+    private long lastPeriodicWebhookMs = 0L;
 
     AplRaidTracker() {
         load();
@@ -455,6 +460,8 @@ final class AplRaidTracker {
                     ps.activeRun = run;
                     ps.activeDropLog = dl;
                     ps.bestHybridScore = matchScore;
+                    ps.rareAlertSent = false;
+                    maybeSendRareDropAlertLocked(acc, run, ps);
 
                     StringBuilder sb = new StringBuilder();
                     sb.append("APL Raid #").append(run.raidNumber).append(" ").append(acc.accountName);
@@ -498,6 +505,7 @@ final class AplRaidTracker {
                                 ps.activeDropLog.rarity = matchedItem.rarity;
                             }
                             Log.i(TAG, "APL Raid #" + ps.activeRun.raidNumber + " refined -> " + matchedItem.name + " | " + match.debug);
+                            maybeSendRareDropAlertLocked(acc, ps.activeRun, ps);
                             upgraded = true;
                         }
                         ps.bestHybridScore = matchScore;
@@ -514,6 +522,7 @@ final class AplRaidTracker {
                     ps.activeRun = null;
                     ps.activeDropLog = null;
                     ps.bestHybridScore = 0f;
+                    ps.rareAlertSent = false;
                 }
             }
             if (changed) {
@@ -591,6 +600,175 @@ final class AplRaidTracker {
             popupStates.clear();
             saveLocked();
         }
+    }
+
+    void setWebhookConfig(String url, boolean alertRare, int intervalMin) {
+        synchronized (lock) {
+            this.webhookUrl = url != null ? url.trim() : "";
+            this.webhookAlertRare = alertRare;
+            this.webhookIntervalMin = Math.max(0, Math.min(intervalMin, 180));
+            if (this.webhookIntervalMin > 0 && this.lastPeriodicWebhookMs == 0L) {
+                this.lastPeriodicWebhookMs = SystemClock.elapsedRealtime();
+            }
+            saveLocked();
+        }
+    }
+
+    void maybeSendPeriodicWebhook() {
+        String url;
+        synchronized (lock) {
+            if (webhookIntervalMin <= 0 || webhookUrl.isEmpty()) return;
+            long now = SystemClock.elapsedRealtime();
+            long dueMs = webhookIntervalMin * 60_000L;
+            if (lastPeriodicWebhookMs == 0L) {
+                lastPeriodicWebhookMs = now;
+                return;
+            }
+            if ((now - lastPeriodicWebhookMs) < dueMs) return;
+            lastPeriodicWebhookMs = now;
+            url = webhookUrl;
+        }
+        sendSummaryWebhookAsync(url);
+    }
+
+    void sendSummaryWebhookAsync() {
+        String url;
+        synchronized (lock) {
+            url = webhookUrl;
+        }
+        if (url != null && !url.isEmpty()) {
+            sendSummaryWebhookAsync(url);
+        }
+    }
+
+    private static String shortAccName(String raw) {
+        if (raw == null) return "Slot";
+        String t = raw.trim();
+        int op = t.lastIndexOf('(');
+        int cl = t.lastIndexOf(')');
+        if (op >= 0 && cl > op + 1) {
+            String inner = t.substring(op + 1, cl).trim();
+            if (!inner.isEmpty()) return inner;
+        }
+        return t;
+    }
+
+    private static String fmtCommas(long v) {
+        return String.format(Locale.US, "%,d", v);
+    }
+
+    private void maybeSendRareDropAlertLocked(AccountData acc, RaidRun run, ActivePopupState ps) {
+        if (!webhookAlertRare || webhookUrl.isEmpty() || ps.rareAlertSent) return;
+        if (run == null || run.rarity == null) return;
+        boolean isSecret = "Secret".equals(run.rarity);
+        boolean isMythic = "Mythic".equals(run.rarity);
+        if (!isSecret && !isMythic) return;
+        ps.rareAlertSent = true;
+
+        final String url = webhookUrl;
+        final String accShort = shortAccName(acc.accountName);
+        final String itemName = run.itemName;
+        final String rarity = run.rarity;
+        final int raidNo = run.raidNumber;
+        final long raidGems = run.gemsEarned;
+        final long totalGems = acc.blueGems;
+        final int color = isSecret ? 0xFBBF24 : 0xFB7185;
+
+        Thread t = new Thread(() -> {
+            try {
+                JSONObject embed = new JSONObject();
+                embed.put("title", rarity + " Drop! · " + itemName);
+                embed.put("color", color);
+                JSONArray fields = new JSONArray();
+                fields.put(new JSONObject().put("name", "Account").put("value", "**" + accShort + "**").put("inline", true));
+                fields.put(new JSONObject().put("name", "Raid Clear").put("value", "`#" + raidNo + "` (+" + fmtCommas(raidGems) + " Gems)").put("inline", true));
+                if (totalGems >= 0) {
+                    fields.put(new JSONObject().put("name", "Total Gems").put("value", "**" + fmtCommas(totalGems) + "**").put("inline", true));
+                }
+                embed.put("fields", fields);
+                embed.put("footer", new JSONObject().put("text", "IdleDeck 24/7 Phone Raid Tracker"));
+                WebhookClient.sendDiscordReport(url, embed, null);
+            } catch (Exception e) {
+                Log.w(TAG, "Rare drop webhook failed: " + e.getMessage());
+            }
+        }, "IdleDeckAplRareWh");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void sendSummaryWebhookAsync(final String url) {
+        if (url == null || url.isEmpty()) return;
+        final JSONObject embed = new JSONObject();
+        try {
+            long totalGems = 0L;
+            boolean hasGems = false;
+            int totalClears = 0;
+            long totalRaidGems = 0L;
+            int totalDrops = 0;
+            JSONArray fields = new JSONArray();
+            synchronized (lock) {
+                for (AccountData acc : accounts.values()) {
+                    if (acc.blueGems >= 0) {
+                        totalGems += acc.blueGems;
+                        hasGems = true;
+                    }
+                    totalClears += acc.raidClears;
+                    totalRaidGems += acc.totalRaidGems;
+                    for (int c : acc.items.values()) totalDrops += c;
+                }
+                fields.put(new JSONObject()
+                        .put("name", "Total Gems")
+                        .put("value", "**" + (hasGems ? fmtCommas(totalGems) : "—") + "**")
+                        .put("inline", true));
+                fields.put(new JSONObject()
+                        .put("name", "Raid Gems Earned")
+                        .put("value", "**+" + fmtCommas(totalRaidGems) + "** (`" + totalClears + " raids`)")
+                        .put("inline", true));
+                fields.put(new JSONObject()
+                        .put("name", "Total Raid Drops")
+                        .put("value", "**" + totalDrops + "** item(s)")
+                        .put("inline", true));
+
+                int added = 0;
+                for (AccountData acc : accounts.values()) {
+                    if (added >= 10) break;
+                    if (acc.blueGems < 0 && acc.raidClears == 0 && acc.items.isEmpty()) continue;
+                    StringBuilder loot = new StringBuilder();
+                    int cntItems = 0;
+                    for (Map.Entry<String, Integer> e : acc.items.entrySet()) {
+                        if (e.getValue() <= 0) continue;
+                        if (cntItems > 0) loot.append(" · ");
+                        ItemDef def = findItem(e.getKey());
+                        loot.append(def != null ? def.name : e.getKey()).append(" ×").append(e.getValue());
+                        cntItems++;
+                        if (cntItems >= 8) break;
+                    }
+                    String gStr = acc.blueGems >= 0 ? fmtCommas(acc.blueGems) : "—";
+                    fields.put(new JSONObject()
+                            .put("name", shortAccName(acc.accountName) + " — " + gStr + " Gems")
+                            .put("value", "Raids: `" + acc.raidClears + "` (`+" + fmtCommas(acc.totalRaidGems) + "` Gems)\nLoot: "
+                                    + (loot.length() > 0 ? loot.toString() : "No raid drops yet"))
+                            .put("inline", false));
+                    added++;
+                }
+            }
+            embed.put("title", "Anime Pixel Legends · Inventory & Gems Report");
+            embed.put("color", 0x38BDF8);
+            embed.put("fields", fields);
+            embed.put("footer", new JSONObject().put("text", "IdleDeck 24/7 Phone Raid Tracker"));
+        } catch (Exception e) {
+            Log.w(TAG, "Build summary webhook failed", e);
+            return;
+        }
+        Thread t = new Thread(() -> {
+            try {
+                WebhookClient.sendDiscordReport(url, embed, null);
+            } catch (Exception e) {
+                Log.w(TAG, "Summary webhook failed: " + e.getMessage());
+            }
+        }, "IdleDeckAplSummaryWh");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Reads Top-Right Blue Gems strictly inside the un-dimmed top currency bar (y=2%..9.5%). */
@@ -1200,6 +1378,9 @@ final class AplRaidTracker {
         synchronized (lock) {
             try {
                 root.put("schema_version", SCHEMA_VERSION);
+                root.put("webhook_url", webhookUrl);
+                root.put("webhook_alert_rare", webhookAlertRare);
+                root.put("webhook_interval_min", webhookIntervalMin);
                 JSONArray accArr = new JSONArray();
                 for (AccountData acc : accounts.values()) {
                     JSONObject o = new JSONObject();
@@ -1285,6 +1466,9 @@ final class AplRaidTracker {
                 return;
             }
             synchronized (lock) {
+                webhookUrl = root.optString("webhook_url", "");
+                webhookAlertRare = root.optBoolean("webhook_alert_rare", true);
+                webhookIntervalMin = root.optInt("webhook_interval_min", 0);
                 JSONArray accArr = root.optJSONArray("accounts");
                 if (accArr != null) {
                     for (int i = 0; i < accArr.length(); i++) {

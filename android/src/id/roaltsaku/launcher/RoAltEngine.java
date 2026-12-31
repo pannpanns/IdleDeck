@@ -208,6 +208,7 @@ public class RoAltEngine extends Binder {
                             }
                         }
                     }
+                    aplTracker.maybeSendPeriodicWebhook();
                 } catch (Throwable ignored) {}
             }
         }, 2000L, 1200L);
@@ -269,6 +270,23 @@ public class RoAltEngine extends Binder {
         } else if (p.equals("reset")) {
             aplTracker.resetSession();
             record("APL raid & gems session reset");
+        } else if (p.startsWith("wh_cfg:")) {
+            // Format: wh_cfg:<intervalMin>:<alertRare01>:<url>
+            String rest = p.substring(7);
+            int c1 = rest.indexOf(':');
+            int c2 = c1 >= 0 ? rest.indexOf(':', c1 + 1) : -1;
+            if (c1 > 0 && c2 > c1) {
+                try {
+                    int mins = Integer.parseInt(rest.substring(0, c1).trim());
+                    boolean alert = "1".equals(rest.substring(c1 + 1, c2).trim());
+                    String url = rest.substring(c2 + 1).trim();
+                    aplTracker.setWebhookConfig(url, alert, mins);
+                    record("APL webhook synced (alert=" + (alert ? "ON" : "OFF") + ", interval=" + mins + "m)");
+                } catch (Exception ignored) {}
+            }
+        } else if (p.equals("wh_send")) {
+            aplTracker.sendSummaryWebhookAsync();
+            record("APL inventory webhook report sent");
         }
     }
 

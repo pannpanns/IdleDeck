@@ -2,6 +2,7 @@
 
 pub mod adb;
 pub mod apl_tracker;
+pub mod apl_webhook;
 pub mod client;
 pub mod config;
 pub mod updater;

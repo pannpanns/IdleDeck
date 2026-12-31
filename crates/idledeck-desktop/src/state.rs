@@ -119,7 +119,9 @@ pub struct DeskApp {
     pub apl_selected_slot: Option<i32>,
     pub apl_boss_filter: usize,
     pub apl_rarity_filter: usize,
+    pub apl_loot_search: String,
     pub apl_blue_draft: String,
+    pub apl_webhook_url_draft: String,
     pub last_apl_autoscan: Option<Instant>,
 
     // Smooth spring animation state for tab/Full-View transitions & startup reveal
@@ -167,6 +169,9 @@ pub struct DeskApp {
     pub upd_rx: Option<mpsc::UnboundedReceiver<UpdateEvent>>,
     pub apl_tx: Option<mpsc::UnboundedSender<AplScanRequest>>,
     pub apl_rx: Option<mpsc::UnboundedReceiver<AplScanResult>>,
+    pub apl_wh_tx: Option<mpsc::UnboundedSender<(bool, String)>>,
+    pub apl_wh_rx: Option<mpsc::UnboundedReceiver<(bool, String)>>,
+    pub wake_fn: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl DeskApp {
@@ -181,6 +186,7 @@ impl DeskApp {
         let bundled_ready = bundled_dir.join("adb.exe").exists() && bundled_dir.join("scrcpy.exe").exists();
         let grid_fps_draft = config.live_grid_fps.clamp(1, 60).to_string();
         let focus_fps_draft = config.focus_fps.clamp(1, 60).to_string();
+        let apl_webhook_url_draft = config.apl_webhook_url.clone();
         Self {
             runtime,
             config,
@@ -201,7 +207,9 @@ impl DeskApp {
             apl_selected_slot: None,
             apl_boss_filter: 0,
             apl_rarity_filter: 0,
+            apl_loot_search: String::new(),
             apl_blue_draft: String::new(),
+            apl_webhook_url_draft,
             last_apl_autoscan: None,
             last_view_key: 0,
             view_anim: Spring::new(1.0),
@@ -237,7 +245,42 @@ impl DeskApp {
             upd_rx: None,
             apl_tx: None,
             apl_rx: None,
+            apl_wh_tx: None,
+            apl_wh_rx: None,
+            wake_fn: None,
         }
+    }
+
+    pub fn sync_apl_webhook_to_phone(&self) {
+        if !self.is_connected() {
+            return;
+        }
+        let alert = if self.config.apl_webhook_alert_rare { 1 } else { 0 };
+        let mins = self.config.apl_webhook_interval_min;
+        let url = self.config.apl_webhook_url.trim();
+        self.send_cmd(ClientMessage::AplAction {
+            payload: format!("wh_cfg:{mins}:{alert}:{url}"),
+        });
+    }
+
+    pub fn send_apl_webhook_now(&self) {
+        let url = self.apl_webhook_url_draft.trim().to_string();
+        let store = self.apl_store.clone();
+        let Some(tx) = self.apl_wh_tx.clone() else {
+            return;
+        };
+        let wake = self.wake_fn.clone();
+        self.runtime.spawn(async move {
+            let res = idledeck_core::apl_webhook::send_inventory_report(url, store).await;
+            let msg = match res {
+                Ok(ok) => (true, ok),
+                Err(err) => (false, err),
+            };
+            let _ = tx.send(msg);
+            if let Some(w) = wake {
+                w();
+            }
+        });
     }
 
     pub fn trigger_apl_scan_slot(&self, slot_id: i32) -> bool {
