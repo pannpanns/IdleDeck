@@ -166,9 +166,9 @@ public final class RemoteServer {
                 if (focusedSlot != null && focusedSlot == Protocol.PHONE_SCREEN_SLOT_ID) {
                     long startMs = System.currentTimeMillis();
                     int targetWidth = Math.min(1280, Math.max(640, maxWidth));
-                    int targetQuality = Math.min(90, Math.max(58, quality));
-                    int fps = Math.max(1, Math.min(12, focusFps));
-                    long frameIntervalMs = 1000L / fps;
+                    int targetQuality = Math.min(92, Math.max(55, quality));
+                    int fps = Math.max(1, Math.min(60, focusFps));
+                    long frameIntervalMs = Math.max(16L, 1000L / fps);
                     int[] dims = new int[2];
                     byte[] jpeg = RemoteBridge.captureSlotFrameJpeg(
                             Protocol.PHONE_SCREEN_SLOT_ID, targetWidth, targetQuality, dims);
@@ -187,7 +187,8 @@ public final class RemoteServer {
                         }
                     }
                     long elapsed = System.currentTimeMillis() - startMs;
-                    Thread.sleep(Math.max(30L, frameIntervalMs - elapsed));
+                    long waitMs = frameIntervalMs - elapsed;
+                    if (waitMs > 4L) Thread.sleep(waitMs);
                     continue;
                 }
 
@@ -223,16 +224,16 @@ public final class RemoteServer {
                 if (focusedSlot != null && activeVdSlots.contains(focusedSlot)) {
                     targetSlot = focusedSlot;
                     targetWidth = Math.min(1920, Math.max(640, maxWidth));
-                    targetQuality = Math.min(95, Math.max(60, quality));
-                    int fps = Math.max(1, Math.min(15, focusFps));
-                    frameIntervalMs = 1000L / fps;
+                    targetQuality = Math.min(96, Math.max(55, quality));
+                    int fps = Math.max(1, Math.min(60, focusFps));
+                    frameIntervalMs = Math.max(16L, 1000L / fps);
                 } else {
                     targetSlot = activeVdSlots.get(gridCursor % activeVdSlots.size());
                     gridCursor = (gridCursor + 1) % Math.max(1, activeVdSlots.size());
                     targetWidth = Math.min(720, Math.max(360, maxWidth));
-                    targetQuality = Math.min(84, Math.max(58, quality - 6));
-                    int totalGridFps = Math.max(1, Math.min(8, gridFps * Math.min(3, activeVdSlots.size())));
-                    frameIntervalMs = 1000L / totalGridFps;
+                    targetQuality = Math.min(86, Math.max(55, quality - 6));
+                    int totalGridFps = Math.max(1, Math.min(60, gridFps * Math.max(1, activeVdSlots.size())));
+                    frameIntervalMs = Math.max(16L, 1000L / totalGridFps);
                 }
 
                 int[] dims = new int[2];
@@ -253,8 +254,8 @@ public final class RemoteServer {
                 }
 
                 long elapsed = System.currentTimeMillis() - startMs;
-                long sleepMs = Math.max(25L, frameIntervalMs - elapsed);
-                Thread.sleep(sleepMs);
+                long waitMs = frameIntervalMs - elapsed;
+                if (waitMs > 4L) Thread.sleep(waitMs);
             } catch (InterruptedException e) {
                 break;
             } catch (Throwable ignored) {
@@ -501,8 +502,8 @@ public final class RemoteServer {
 
                 if ("set_stream_focus".equals(type)) {
                     focusedSlot = msg.isNull("focused_slot") ? null : msg.optInt("focused_slot");
-                    gridFps = Math.max(1, Math.min(8, msg.optInt("grid_fps", 2)));
-                    focusFps = Math.max(1, Math.min(20, msg.optInt("focus_fps", 8)));
+                    gridFps = Math.max(1, Math.min(60, msg.optInt("grid_fps", 5)));
+                    focusFps = Math.max(1, Math.min(60, msg.optInt("focus_fps", 15)));
                     int mw = msg.optInt("max_width", 0);
                     int q = msg.optInt("quality", 0);
                     if (mw > 0) maxWidth = mw;

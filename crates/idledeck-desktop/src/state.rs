@@ -117,6 +117,8 @@ pub struct DeskApp {
     pub webhook_url_draft: String,
     pub fps_input_draft: String,
     pub trim_input_draft: String,
+    pub grid_fps_draft: String,
+    pub focus_fps_draft: String,
     pub synced_engine_once: bool,
 
     // USB & ADB / scrcpy state
@@ -161,6 +163,8 @@ impl DeskApp {
         let config = AppConfig::load();
         let bundled_dir = idledeck_core::config::bundled_scrcpy_dir();
         let bundled_ready = bundled_dir.join("adb.exe").exists() && bundled_dir.join("scrcpy.exe").exists();
+        let grid_fps_draft = config.live_grid_fps.clamp(1, 60).to_string();
+        let focus_fps_draft = config.focus_fps.clamp(1, 60).to_string();
         Self {
             runtime,
             config,
@@ -180,6 +184,8 @@ impl DeskApp {
             webhook_url_draft: String::new(),
             fps_input_draft: "10".into(),
             trim_input_draft: "10".into(),
+            grid_fps_draft,
+            focus_fps_draft,
             synced_engine_once: false,
             adb_devices: Vec::new(),
             selected_adb_serial: None,
@@ -230,7 +236,7 @@ impl DeskApp {
     }
 
     pub fn push_stream_settings(&self) {
-        let (grid_fps, focus_fps, max_width, quality) = self.config.stream_preset.stream_params();
+        let (grid_fps, focus_fps, max_width, quality) = self.config.effective_stream_params();
         let effective_focus = if self.focused_slot.is_some() {
             self.focused_slot
         } else if self.tab == Tab::PhoneScreen {

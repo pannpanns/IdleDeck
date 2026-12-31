@@ -2712,17 +2712,19 @@ public class RoAltEngine extends Binder {
         }
     }
 
-    private byte[] captureMainDisplayJpeg(int maxDimLimit, int quality, int[] outDims) {
-        int q = Math.max(45, Math.min(92, quality <= 0 ? 78 : quality));
-        int capMax = maxDimLimit <= 0 ? 960 : Math.min(1280, Math.max(480, maxDimLimit));
+    private byte[] captureDisplayRawOrPngJpeg(String displayArg, int maxDimLimit, int quality, int[] outDims) {
+        int q = Math.max(40, Math.min(96, quality <= 0 ? 78 : quality));
+        int capMax = maxDimLimit <= 0 ? 960 : Math.min(1920, Math.max(360, maxDimLimit));
 
-        // Fast path: raw RGBA screencap (avoids PNG encode + decode overhead -> ~2-3x faster)
+        // Fast path: raw RGBA screencap (avoids PNG encode + decode overhead -> 2-3x faster Live Grid & Phone Screen)
         Process proc = null;
         try {
-            ProcessBuilder pb = new ProcessBuilder("/system/bin/screencap");
+            ProcessBuilder pb = displayArg == null
+                    ? new ProcessBuilder("/system/bin/screencap")
+                    : new ProcessBuilder("/system/bin/screencap", "-d", displayArg);
             pb.environment().remove("CLASSPATH");
             proc = pb.start();
-            ByteArrayOutputStream rawOut = new ByteArrayOutputStream(1024 * 1024);
+            ByteArrayOutputStream rawOut = new ByteArrayOutputStream(512 * 1024);
             try (InputStream is = proc.getInputStream()) {
                 byte[] buf = new byte[65536];
                 int n;
@@ -2753,10 +2755,12 @@ public class RoAltEngine extends Binder {
         // Fallback: screencap -p
         Process pngProc = null;
         try {
-            ProcessBuilder pb = new ProcessBuilder("/system/bin/screencap", "-p");
+            ProcessBuilder pb = displayArg == null
+                    ? new ProcessBuilder("/system/bin/screencap", "-p")
+                    : new ProcessBuilder("/system/bin/screencap", "-p", "-d", displayArg);
             pb.environment().remove("CLASSPATH");
             pngProc = pb.start();
-            ByteArrayOutputStream raw = new ByteArrayOutputStream(262144);
+            ByteArrayOutputStream raw = new ByteArrayOutputStream(131072);
             try (InputStream is = pngProc.getInputStream()) {
                 byte[] buf = new byte[32768];
                 int n;
@@ -2777,53 +2781,11 @@ public class RoAltEngine extends Binder {
 
     private byte[] captureDisplayJpeg(int slotId, int maxWidth, int quality, int[] outDims) {
         if (slotId == Protocol.PHONE_SCREEN_SLOT_ID) {
-            return captureMainDisplayJpeg(maxWidth, quality, outDims);
+            return captureDisplayRawOrPngJpeg(null, maxWidth, quality, outDims);
         }
         Preview p = previews.get(slotId);
         if (p == null || p.display <= 0) return null;
-        int q = Math.max(40, Math.min(96, quality <= 0 ? 78 : quality));
-        Process proc = null;
-        try {
-            ProcessBuilder pb = new ProcessBuilder("/system/bin/screencap", "-p", "-d", String.valueOf(p.display));
-            pb.environment().remove("CLASSPATH");
-            proc = pb.start();
-            ByteArrayOutputStream raw = new ByteArrayOutputStream(65536);
-            try (InputStream is = proc.getInputStream()) {
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = is.read(buf)) != -1) raw.write(buf, 0, n);
-            }
-            if (proc.waitFor() != 0 || raw.size() < 128) return null;
-            byte[] png = raw.toByteArray();
-            Bitmap bmp = BitmapFactory.decodeByteArray(png, 0, png.length);
-            if (bmp == null) return null;
-            Bitmap scaled = bmp;
-            try {
-                int w = bmp.getWidth();
-                int h = bmp.getHeight();
-                if (maxWidth > 0 && w > maxWidth) {
-                    int nh = Math.max(1, Math.round((float) h * maxWidth / (float) w));
-                    scaled = Bitmap.createScaledBitmap(bmp, maxWidth, nh, true);
-                    w = maxWidth;
-                    h = nh;
-                }
-                if (outDims != null && outDims.length >= 2) {
-                    outDims[0] = w;
-                    outDims[1] = h;
-                }
-                ByteArrayOutputStream out = new ByteArrayOutputStream(32768);
-                scaled.compress(Bitmap.CompressFormat.JPEG, q, out);
-                return out.toByteArray();
-            } finally {
-                if (scaled != bmp) scaled.recycle();
-                bmp.recycle();
-            }
-        } catch (Exception ex) {
-            Log.w(TAG, "captureDisplayJpeg slot=" + slotId + " failed", ex);
-            return null;
-        } finally {
-            if (proc != null) proc.destroy();
-        }
+        return captureDisplayRawOrPngJpeg(String.valueOf(p.display), maxWidth, quality, outDims);
     }
 
     private boolean injectNormalizedTouch(int slotId, int displayId, int actionCode, float u, float v) {

@@ -14,6 +14,10 @@ use crate::widgets::{
 const FPS_PRESETS: [u32; 5] = [10, 15, 20, 30, 60];
 const FPS_LABELS: [&str; 5] = ["10", "15", "20", "30", "60"];
 const TRIM_PRESETS: [u32; 5] = [0, 10, 30, 60, 300];
+const GRID_FPS_PRESETS: [u8; 5] = [2, 5, 10, 15, 30];
+const GRID_FPS_LABELS: [&str; 5] = ["2", "5", "10", "15", "30"];
+const FOCUS_FPS_PRESETS: [u8; 5] = [5, 10, 15, 30, 60];
+const FOCUS_FPS_LABELS: [&str; 5] = ["5", "10", "15", "30", "60"];
 
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     let lang = app.lang();
@@ -185,12 +189,12 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
 
     ui.space(12.0);
 
-    // 3. HD Stream Quality & Connection
+    // 3. HD Stream Quality & Live Grid FPS
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
         label_styled(
             ui,
-            tr(lang, "HD Stream Quality & Connection", "Kualitas Stream HD & Koneksi"),
+            tr(lang, "HD Stream Quality & Live Grid FPS", "Kualitas Stream HD & FPS Live Grid"),
             14.5,
             Weight::Bold,
             pal.text,
@@ -199,8 +203,8 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
             ui,
             tr(
                 lang,
-                "Choose stream resolution (up to Full HD 1080p) and frame rate for Live Grid & Full View.",
-                "Atur ketajaman resolusi (hingga Full HD 1080p) dan FPS stream Live Grid / Full View.",
+                "Set stream resolution and freely choose your preferred FPS for Live Grid, Full View, and Phone Screen.",
+                "Atur ketajaman resolusi dan tentukan bebas FPS stream untuk Live Grid, Full View, dan Layar HP.",
             ),
             12.0,
             Weight::Regular,
@@ -231,6 +235,125 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
             app.push_stream_settings();
             ui.ctx.toast(Some(Icon::Check), format!("Stream: {}", app.config.stream_preset.label()));
         }
+
+        // Custom Live Grid FPS (1 - 60 FPS)
+        ui.space(12.0);
+        ui.horizontal(|ui| {
+            label_styled(ui, "Live Grid FPS", 13.0, Weight::Semibold, pal.text);
+            ui.space(8.0);
+            let badge = format!("{}: {} FPS", tr(lang, "Current", "Saat ini"), app.config.live_grid_fps);
+            label_styled(ui, &badge, 11.5, Weight::Medium, pal.muted);
+        });
+        ui.space(6.0);
+        let cur_grid_fps = GRID_FPS_PRESETS
+            .iter()
+            .position(|&v| v == app.config.live_grid_fps)
+            .unwrap_or(usize::MAX);
+        if let Some(i) = segmented_row(ui, pal, &GRID_FPS_LABELS, cur_grid_fps, iw.min(400.0), 34.0) {
+            let fps = GRID_FPS_PRESETS[i];
+            app.config.live_grid_fps = fps;
+            app.grid_fps_draft = fps.to_string();
+            app.save_config(ui.ctx);
+            app.push_stream_settings();
+            ui.ctx.toast(Some(Icon::Check), format!("Live Grid FPS: {fps} FPS"));
+        }
+        ui.space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                TextEdit::new(&mut app.grid_fps_draft)
+                    .hint("1..60")
+                    .width(96.0)
+                    .corner(9.0),
+            );
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Apply Grid FPS", "Terapkan FPS Grid"),
+                BtnVariant::Secondary,
+                None,
+                34.0,
+                None,
+            )
+            .clicked
+            {
+                if let Ok(v) = app.grid_fps_draft.trim().parse::<u8>() {
+                    let fps = v.clamp(1, 60);
+                    app.config.live_grid_fps = fps;
+                    app.grid_fps_draft = fps.to_string();
+                    app.save_config(ui.ctx);
+                    app.push_stream_settings();
+                    ui.ctx.toast(Some(Icon::Check), format!("Live Grid FPS: {fps} FPS"));
+                } else {
+                    ui.ctx.toast(
+                        Some(Icon::Warning),
+                        tr(lang, "Enter a number between 1 and 60", "Masukkan angka antara 1 sampai 60"),
+                    );
+                }
+            }
+        });
+
+        // Custom Full View / Phone Screen FPS (1 - 60 FPS)
+        ui.space(12.0);
+        ui.horizontal(|ui| {
+            label_styled(
+                ui,
+                tr(lang, "Full View / Phone Screen FPS", "FPS Full View / Layar HP"),
+                13.0,
+                Weight::Semibold,
+                pal.text,
+            );
+            ui.space(8.0);
+            let badge = format!("{}: {} FPS", tr(lang, "Current", "Saat ini"), app.config.focus_fps);
+            label_styled(ui, &badge, 11.5, Weight::Medium, pal.muted);
+        });
+        ui.space(6.0);
+        let cur_focus_fps = FOCUS_FPS_PRESETS
+            .iter()
+            .position(|&v| v == app.config.focus_fps)
+            .unwrap_or(usize::MAX);
+        if let Some(i) = segmented_row(ui, pal, &FOCUS_FPS_LABELS, cur_focus_fps, iw.min(400.0), 34.0) {
+            let fps = FOCUS_FPS_PRESETS[i];
+            app.config.focus_fps = fps;
+            app.focus_fps_draft = fps.to_string();
+            app.save_config(ui.ctx);
+            app.push_stream_settings();
+            ui.ctx.toast(Some(Icon::Check), format!("Full View / Phone FPS: {fps} FPS"));
+        }
+        ui.space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                TextEdit::new(&mut app.focus_fps_draft)
+                    .hint("1..60")
+                    .width(96.0)
+                    .corner(9.0),
+            );
+            if deck_button(
+                ui,
+                pal,
+                tr(lang, "Apply Focus FPS", "Terapkan FPS Focus"),
+                BtnVariant::Secondary,
+                None,
+                34.0,
+                None,
+            )
+            .clicked
+            {
+                if let Ok(v) = app.focus_fps_draft.trim().parse::<u8>() {
+                    let fps = v.clamp(1, 60);
+                    app.config.focus_fps = fps;
+                    app.focus_fps_draft = fps.to_string();
+                    app.save_config(ui.ctx);
+                    app.push_stream_settings();
+                    ui.ctx.toast(Some(Icon::Check), format!("Full View / Phone FPS: {fps} FPS"));
+                } else {
+                    ui.ctx.toast(
+                        Some(Icon::Warning),
+                        tr(lang, "Enter a number between 1 and 60", "Masukkan angka antara 1 sampai 60"),
+                    );
+                }
+            }
+        });
+
         ui.space(10.0);
         ui.horizontal(|ui| {
             if deck_button(

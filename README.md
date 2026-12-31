@@ -8,9 +8,9 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 | Platform | File | Notes |
 | :--- | :--- | :--- |
-| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.6.0/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
-| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.6.0/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
-| **Android (10+ / API 29+)** | [IdleDeck-Android-1.0.1.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.6.0/IdleDeck-Android-1.0.1.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required). |
+| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.7.0/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
+| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.7.0/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
+| **Android (10+ / API 29+)** | [IdleDeck-Android-1.0.2.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.7.0/IdleDeck-Android-1.0.2.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required). |
 
 ## Key Features
 
@@ -27,7 +27,7 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 ### 1. Set Up Your Android Phone
 
-1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.0.1.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
+1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.0.2.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
 2. **Install & Start Shizuku (No Root Required)**:
    - Install [Shizuku](https://shizuku.rikka.app/guide/setup/) on your phone.
    - Enable **Developer Options** and **Wireless Debugging** (Android 11+), then pair and start Shizuku (or start it via USB ADB on Android 10).
@@ -70,7 +70,7 @@ If your laptop and phone are on different networks (for example, controlling you
 - **Live Grid (`Ctrl+1`)**: Click **Fit All** to open your slots into virtual displays, click any slot title to rename it, click directly inside a tile to tap/drag, or click **Full View** for full-screen mouse & keyboard control.
 - **Phone Screen (`Ctrl+2`)**: View and operate the entire phone screen remotely (ideal for updating Roblox in Play Store, checking Tailscale/Shizuku, or changing phone settings without `scrcpy`).
 - **Automation (`Ctrl+4`)**: Configure Anti-AFK intervals (`Off / 3m / 5m / 10m / 15m`) and HD Discord Webhook reports.
-- **Performance (`Ctrl+5`)**: Set custom FPS limits, Auto-Trim RAM intervals, and stream quality (`540p` to `Ultra HD`).
+- **Performance (`Ctrl+5`)**: Set custom FPS limits, Auto-Trim RAM intervals, HD stream resolution (`540p` to `Ultra HD`), and custom **Live Grid FPS** (`1-60`) & **Full View / Phone Screen FPS** (`1-60`).
 - **USB & ADB (`Ctrl+6`)**: Launch bundled `scrcpy`, install APKs, or run ADB commands directly from the built-in terminal.
 - **Settings (`Ctrl+7`)**: Switch between 5 themes, check for desktop updates, or toggle language (**English** / **Bahasa Indonesia**).
 

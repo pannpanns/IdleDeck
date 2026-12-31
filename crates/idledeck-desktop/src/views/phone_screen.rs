@@ -70,8 +70,8 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             let has_tex = app.textures.contains_key(&PHONE_SCREEN_SLOT_ID);
             paint_dot(&mut ui.painter(), dot_box.center(), 3.5, if has_tex { pal.success } else { pal.muted });
             let meta = if let Some(tex) = app.textures.get(&PHONE_SCREEN_SLOT_ID) {
-                let (_, focus_fps, _, quality) = app.config.stream_preset.stream_params();
-                format!("{}×{} · Q{} · {} FPS", tex.width, tex.height, quality, focus_fps.min(12))
+                let (_, focus_fps, _, quality) = app.config.effective_stream_params();
+                format!("{}×{} · Q{} · {} FPS", tex.width, tex.height, quality, focus_fps)
             } else {
                 tr(lang, "Display 0 · Connecting stream...", "Display 0 · Memuat stream...").into()
             };

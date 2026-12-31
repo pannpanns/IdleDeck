@@ -28,7 +28,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             ui.space(6.0);
             let dot_box = ui.allocate(vec2(10.0, 20.0));
             paint_dot(&mut ui.painter(), dot_box.center(), 3.5, if slot.live { pal.success } else { pal.faint });
-            let (_, focus_fps, max_w, quality) = app.config.stream_preset.stream_params();
+            let (_, focus_fps, max_w, quality) = app.config.effective_stream_params();
             let meta = format!(
                 "Display #{} · {}p Q{} · {} FPS · {} MiB",
                 slot.display_id,

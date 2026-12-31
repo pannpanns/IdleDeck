@@ -93,10 +93,10 @@ impl StreamPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            StreamPreset::Low => "Saver (540p · 2/8 FPS)",
-            StreamPreset::Balanced => "HD 720p (3/15 FPS)",
-            StreamPreset::Smooth => "Full HD 1080p (4/24 FPS)",
-            StreamPreset::UltraHd => "Ultra HD (5/30 FPS)",
+            StreamPreset::Low => "540p Saver",
+            StreamPreset::Balanced => "720p HD",
+            StreamPreset::Smooth => "1080p Full HD",
+            StreamPreset::UltraHd => "Ultra HD (Q96)",
         }
     }
 
@@ -225,6 +225,14 @@ impl Default for ScrcpySettings {
     }
 }
 
+fn default_live_grid_fps() -> u8 {
+    5
+}
+
+fn default_focus_fps() -> u8 {
+    15
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -236,6 +244,10 @@ pub struct AppConfig {
     pub sync_theme_to_phone: bool,
     pub reduce_motion: bool,
     pub stream_preset: StreamPreset,
+    #[serde(default = "default_live_grid_fps")]
+    pub live_grid_fps: u8,
+    #[serde(default = "default_focus_fps")]
+    pub focus_fps: u8,
     pub large_tiles: bool,
     pub direct_grid_control: bool,
     pub auto_check_updates: bool,
@@ -253,6 +265,8 @@ impl Default for AppConfig {
             sync_theme_to_phone: true,
             reduce_motion: false,
             stream_preset: StreamPreset::Balanced,
+            live_grid_fps: default_live_grid_fps(),
+            focus_fps: default_focus_fps(),
             large_tiles: false,
             direct_grid_control: true,
             auto_check_updates: true,
@@ -262,6 +276,16 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Returns `(live_grid_fps, focus_fps, max_width, jpeg_quality)` honoring the user's custom FPS settings.
+    pub fn effective_stream_params(&self) -> (u8, u8, u16, u8) {
+        let (_, _, max_width, quality) = self.stream_preset.stream_params();
+        (
+            self.live_grid_fps.clamp(1, 60),
+            self.focus_fps.clamp(1, 60),
+            max_width,
+            quality,
+        )
+    }
     pub fn config_path() -> PathBuf {
         if let Some(appdata) = std::env::var_os("APPDATA") {
             return PathBuf::from(appdata).join("IdleDeck").join("config.json");
