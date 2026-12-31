@@ -1,0 +1,15 @@
+[package]
+name = "idledeck-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "IdleDeck"
+path = "src/main.rs"
+
+[dependencies]
+rust-glass = { path = "../../vendor/rust-glass" }
+idledeck-proto = { path = "../idledeck-proto" }
+idledeck-core = { path = "../idledeck-core" }
+tokio.workspace = true

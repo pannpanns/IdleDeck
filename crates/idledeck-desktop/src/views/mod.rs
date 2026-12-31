@@ -1,0 +1,312 @@
+//! All 5 IdleDeck Desktop views plus the shared Glass Sidebar / collapsed Rail.
+
+pub mod adb_scrcpy;
+pub mod automation;
+pub mod full_view;
+pub mod live_grid;
+pub mod performance;
+pub mod slots;
+
+use idledeck_core::client::ConnectionPhase;
+use rust_glass::context::Cursor;
+use rust_glass::prelude::*;
+
+use crate::state::{DeskApp, Tab};
+use crate::theme::Palette;
+use crate::widgets::{paint_brand_mark, paint_dot};
+
+pub const SIDEBAR_FULL_W: f32 = 232.0;
+pub const SIDEBAR_RAIL_W: f32 = 64.0;
+
+pub fn draw_sidebar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Rect, collapsed: bool) {
+    Panel::new("idledeck_sidebar", rect)
+        .corner(Corner::Radius(16.0))
+        .padding(if collapsed { 10.0 } else { 14.0 })
+        .show(ctx, |ui| {
+            if collapsed {
+                draw_rail_contents(app, ui, pal);
+            } else {
+                draw_full_sidebar_contents(app, ui, pal);
+            }
+        });
+}
+
+fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+    // Brand mark centered
+    let top = ui.allocate(vec2(ui.available_width(), 34.0));
+    let mark_pos = vec2(top.center().x - 10.0, top.min.y + 6.0);
+    paint_brand_mark(&mut ui.painter(), mark_pos, 20.0, pal.text);
+
+    ui.space(8.0);
+    let div = ui.allocate(vec2(ui.available_width(), 1.0));
+    ui.painter().fill(div, 0.0, pal.border);
+    ui.space(10.0);
+
+    let items = [
+        (Tab::LiveGrid, Icon::Grid, "Live Grid"),
+        (Tab::Slots, Icon::User, "Slot & Akun"),
+        (Tab::Automation, Icon::Repeat, "Otomasi"),
+        (Tab::Performance, Icon::Sliders, "Performa & Tema"),
+        (Tab::AdbScrcpy, Icon::Flash, "USB & ADB (scrcpy)"),
+    ];
+    for (tab, ic, tip) in items {
+        let active = app.tab == tab;
+        let r = ui.allocate_response(vec2(ui.available_width(), 42.0), Sense::Press);
+        ui.focusable(r.id);
+        if r.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+        }
+        if r.pressed || r.clicked {
+            app.tab = tab;
+            app.close_full_view();
+            ui.ctx.request_relayout();
+        }
+        let mut p = ui.painter();
+        if active {
+            p.fill(r.rect, Corner::Radius(10.0), pal.raised);
+            p.stroke(r.rect, Corner::Radius(10.0), 1.0, pal.border_strong);
+        } else if r.hovered {
+            p.fill(r.rect, Corner::Radius(10.0), pal.raised.fade(0.55));
+        }
+        p.icon(r.rect.center(), 18.0, ic, if active { pal.text } else { pal.muted });
+        if r.hovered {
+            tooltip(ui.ctx, r.id, r.rect, tip);
+        }
+        ui.space(4.0);
+    }
+
+    // Bottom real connection status dot
+    let rem = (ui.available_height() - 20.0).max(8.0);
+    ui.space(rem);
+    let dot_box = ui.allocate(vec2(ui.available_width(), 16.0));
+    let dot_color = match &app.phase {
+        ConnectionPhase::Connected { is_simulator: false, .. } => pal.success,
+        ConnectionPhase::Connected { is_simulator: true, .. } => pal.muted,
+        ConnectionPhase::Error { .. } => pal.danger,
+        _ => pal.faint,
+    };
+    paint_dot(&mut ui.painter(), dot_box.center(), 4.5, dot_color);
+}
+
+fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+    let w = ui.available_width();
+
+    // Brand Row
+    let brand_rect = ui.allocate(vec2(w, 42.0));
+    {
+        let title_st = TextStyle::new(17.5).weight(Weight::Bold);
+        let title_lay = ui.layout_text("IdleDeck", &title_st);
+        let ver_st = TextStyle::new(10.0).weight(Weight::Semibold);
+        let ver_lay = ui.layout_text("v0.1.0", &ver_st);
+        let sub_st = TextStyle::new(9.5).weight(Weight::Semibold);
+        let sub_lay = ui.layout_text("DESKTOP · NATIVE RUST", &sub_st);
+
+        let mut p = ui.painter();
+        paint_brand_mark(&mut p, brand_rect.min + vec2(2.0, 4.0), 17.0, pal.text);
+        p.text(brand_rect.min + vec2(26.0, 1.0), &title_lay, pal.text);
+        let tag_r = Rect::from_min_size(vec2(brand_rect.max.x - 48.0, brand_rect.min.y + 2.0), vec2(48.0, 19.0));
+        p.fill(tag_r, Corner::Radius(6.0), pal.raised);
+        p.stroke(tag_r, Corner::Radius(6.0), 1.0, pal.border);
+        p.text_centered(tag_r, &ver_lay, pal.muted, 1.0);
+        p.text(brand_rect.min + vec2(2.0, 26.0), &sub_lay, pal.faint);
+    }
+
+    ui.space(10.0);
+
+    // Device Switcher Card
+    let dev_r = ui.allocate_response(vec2(w, 72.0), Sense::Click);
+    ui.focusable(dev_r.id);
+    if dev_r.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+    }
+    if dev_r.clicked {
+        app.switcher_open = !app.switcher_open;
+    }
+
+    let (dev_title, dev_status, dev_sub, dot_color) = match &app.phase {
+        ConnectionPhase::Connected { device_name, latency_ms, is_simulator: false } => {
+            let lat = latency_ms.map(|m| format!("Terhubung · {m} ms")).unwrap_or_else(|| "Terhubung".into());
+            let sub = app
+                .config
+                .active_device()
+                .map(|d| format!("{}:{}", d.host, d.port))
+                .unwrap_or_else(|| "IdleDeck Android".into());
+            (device_name.clone(), lat, sub, pal.success)
+        }
+        ConnectionPhase::Connected { is_simulator: true, .. } => (
+            "Mode Simulator".into(),
+            "Offline · Lokal (0 ms)".into(),
+            "Pratinjau uji UI laptop".into(),
+            pal.muted,
+        ),
+        ConnectionPhase::Connecting { attempt, .. } => (
+            app.config.active_device().map(|d| d.name.clone()).unwrap_or_else(|| "Menyambung...".into()),
+            format!("Menyambung (#{attempt})..."),
+            "Menunggu handshake PIN".into(),
+            pal.muted,
+        ),
+        ConnectionPhase::Error { .. } => (
+            app.config.active_device().map(|d| d.name.clone()).unwrap_or_else(|| "Koneksi Gagal".into()),
+            "Terputus · Klik untuk ubah".into(),
+            "Cek Tailscale / PIN".into(),
+            pal.danger,
+        ),
+        ConnectionPhase::Disconnected => (
+            "Belum ada perangkat".into(),
+            "Tidak terhubung".into(),
+            "Tambah HP atau Simulator".into(),
+            pal.faint,
+        ),
+    };
+
+    {
+        let t1 = ui.layout_text(&dev_title, &TextStyle::new(13.0).weight(Weight::Bold));
+        let t2 = ui.layout_text(&dev_status, &TextStyle::new(11.0).weight(Weight::Medium));
+        let t3 = ui.layout_text(&dev_sub, &TextStyle::new(10.0).weight(Weight::Regular));
+        let mut p = ui.painter();
+        let bg = if dev_r.hovered { pal.raised.lerp(pal.text, 0.04) } else { pal.raised };
+        p.fill(dev_r.rect, Corner::Radius(11.0), bg);
+        p.stroke(dev_r.rect, Corner::Radius(11.0), 1.0, pal.border_strong);
+        p.text(dev_r.rect.min + vec2(12.0, 10.0), &t1, pal.text);
+        p.icon(vec2(dev_r.rect.max.x - 16.0, dev_r.rect.min.y + 18.0), 13.0, Icon::ChevronDown, pal.muted);
+        paint_dot(&mut p, dev_r.rect.min + vec2(15.5, 36.5), 3.5, dot_color);
+        p.text(dev_r.rect.min + vec2(25.0, 30.0), &t2, dot_color);
+        p.text(dev_r.rect.min + vec2(12.0, 50.0), &t3, pal.faint);
+    }
+
+    ui.space(10.0);
+    let div = ui.allocate(vec2(w, 1.0));
+    ui.painter().fill(div, 0.0, pal.border);
+    ui.space(10.0);
+
+    // 5 Real Navigation Items
+    let nav_items = [
+        (Tab::LiveGrid, Icon::Grid, "Live Grid"),
+        (Tab::Slots, Icon::User, "Slot & Akun"),
+        (Tab::Automation, Icon::Repeat, "Otomasi"),
+        (Tab::Performance, Icon::Sliders, "Performa & Tema"),
+        (Tab::AdbScrcpy, Icon::Flash, "USB & ADB (scrcpy)"),
+    ];
+    for (tab, ic, label) in nav_items {
+        let active = app.tab == tab;
+        let r = ui.allocate_response(vec2(w, 38.0), Sense::Press);
+        ui.focusable(r.id);
+        if r.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+        }
+        if r.pressed || r.clicked {
+            app.tab = tab;
+            app.close_full_view();
+            ui.ctx.request_relayout();
+        }
+        let st = TextStyle::new(12.5).weight(if active { Weight::Semibold } else { Weight::Medium });
+        let lay = ui.layout_text(label, &st);
+        let fg = if active { pal.text } else { pal.muted };
+        let mut p = ui.painter();
+        if active {
+            p.fill(r.rect, Corner::Radius(10.0), pal.raised);
+            p.stroke(r.rect, Corner::Radius(10.0), 1.0, pal.border_strong);
+        } else if r.hovered {
+            p.fill(r.rect, Corner::Radius(10.0), pal.raised.fade(0.5));
+        }
+        p.icon(vec2(r.rect.min.x + 18.0, r.rect.center().y), 15.0, ic, fg);
+        p.text(vec2(r.rect.min.x + 36.0, r.rect.center().y - lay.size.y * 0.5), &lay, fg);
+        ui.space(3.0);
+    }
+
+    ui.space(6.0);
+    // Quick Add Phone Button
+    let add_r = ui.allocate_response(vec2(w, 34.0), Sense::Click);
+    ui.focusable(add_r.id);
+    if add_r.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+    }
+    if add_r.clicked {
+        app.open_add_device_modal(None);
+    }
+    {
+        let lay = ui.layout_text("Tambah Perangkat HP", &TextStyle::new(11.5).weight(Weight::Semibold));
+        let mut p = ui.painter();
+        let bg = if add_r.hovered { pal.raised } else { pal.card };
+        p.fill(add_r.rect, Corner::Radius(9.0), bg);
+        p.stroke(add_r.rect, Corner::Radius(9.0), 1.0, pal.border);
+        p.icon(vec2(add_r.rect.min.x + 16.0, add_r.rect.center().y), 13.0, Icon::Plus, pal.muted);
+        p.text(vec2(add_r.rect.min.x + 32.0, add_r.rect.center().y - lay.size.y * 0.5), &lay, pal.muted);
+    }
+
+    // Push Telemetry Card cleanly to bottom
+    let tel_h = 128.0;
+    let spacer = (ui.available_height() - tel_h - 4.0).max(12.0);
+    ui.space(spacer);
+
+    let tel_r = ui.allocate(vec2(w, tel_h));
+    let connected = app.is_connected();
+    let ram_str = if connected {
+        format!("{:.2} GiB", app.engine.total_ram_kib as f64 / (1024.0 * 1024.0))
+    } else {
+        "—".into()
+    };
+    let ram_frac = if connected && app.engine.device_ram_kib > 0 {
+        (app.engine.total_ram_kib as f32 / app.engine.device_ram_kib as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let temp_str = if connected {
+        let c = app.engine.cpu_temp_c.map(|v| format!("{v:.0}°")).unwrap_or_else(|| "—".into());
+        let b = app.engine.battery_temp_c.map(|v| format!("{v:.0}°")).unwrap_or_else(|| "—".into());
+        format!("{c} / {b}")
+    } else {
+        "—".into()
+    };
+    let fps_str = if connected && app.engine.fps_cap > 0 {
+        format!("{} FPS", app.engine.fps_cap)
+    } else {
+        "—".into()
+    };
+    let adb_str = if app.adb_devices.is_empty() {
+        "Tidak ada".into()
+    } else {
+        format!("{} aktif", app.adb_devices.len())
+    };
+
+    {
+        let hdr = ui.layout_text("TELEMETRI HP", &TextStyle::new(9.5).weight(Weight::Bold));
+        let k1 = ui.layout_text("RAM Roblox", &TextStyle::new(11.0));
+        let v1 = ui.layout_text(&ram_str, &TextStyle::new(11.0).weight(Weight::Semibold));
+        let k2 = ui.layout_text("CPU / Bat", &TextStyle::new(11.0));
+        let v2 = ui.layout_text(&temp_str, &TextStyle::new(11.0).weight(Weight::Semibold));
+        let k3 = ui.layout_text("Batas FPS", &TextStyle::new(11.0));
+        let v3 = ui.layout_text(&fps_str, &TextStyle::new(11.0).weight(Weight::Semibold));
+        let k4 = ui.layout_text("USB / ADB", &TextStyle::new(11.0));
+        let v4 = ui.layout_text(&adb_str, &TextStyle::new(11.0).weight(Weight::Semibold));
+
+        let mut p = ui.painter();
+        p.fill(tel_r, Corner::Radius(12.0), pal.card);
+        p.stroke(tel_r, Corner::Radius(12.0), 1.0, pal.border);
+        let x0 = tel_r.min.x + 12.0;
+        let xr = tel_r.max.x - 12.0;
+        p.text(vec2(x0, tel_r.min.y + 10.0), &hdr, pal.faint);
+
+        p.text(vec2(x0, tel_r.min.y + 30.0), &k1, pal.muted);
+        p.text(vec2(xr - v1.size.x, tel_r.min.y + 30.0), &v1, pal.text);
+
+        let bar = Rect::from_min_size(vec2(x0, tel_r.min.y + 49.0), vec2(xr - x0, 5.0));
+        p.fill(bar, Corner::Radius(3.0), pal.raised);
+        if ram_frac > 0.01 {
+            p.fill(Rect::from_min_size(bar.min, vec2(bar.width() * ram_frac, 5.0)), Corner::Radius(3.0), pal.accent);
+        }
+
+        p.text(vec2(x0, tel_r.min.y + 62.0), &k2, pal.muted);
+        p.text(vec2(xr - v2.size.x, tel_r.min.y + 62.0), &v2, pal.text);
+
+        p.text(vec2(x0, tel_r.min.y + 84.0), &k3, pal.muted);
+        p.text(vec2(xr - v3.size.x, tel_r.min.y + 84.0), &v3, pal.text);
+
+        p.text(vec2(x0, tel_r.min.y + 105.0), &k4, pal.muted);
+        p.text(
+            vec2(xr - v4.size.x, tel_r.min.y + 105.0),
+            &v4,
+            if app.adb_devices.is_empty() { pal.faint } else { pal.success },
+        );
+    }
+}

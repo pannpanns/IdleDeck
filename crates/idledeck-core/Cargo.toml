@@ -1,0 +1,15 @@
+[package]
+name = "idledeck-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+idledeck-proto = { path = "../idledeck-proto" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+image.workspace = true
+base64.workspace = true

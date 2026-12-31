@@ -1,0 +1,44 @@
+name: Build IdleDeck Desktop (Windows)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable (>= 1.90)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace unit tests
+        run: cargo test --workspace
+
+      - name: Build release binary (IdleDeck.exe)
+        run: cargo build --release -p idledeck-desktop
+
+      - name: Prepare release artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/IdleDeck.exe dist/IdleDeck-Desktop-windows-x64.exe
+          Get-Item dist/IdleDeck-Desktop-windows-x64.exe | Select-Object Name, Length
+
+      - name: Upload Windows executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IdleDeck-Desktop-windows-x64
+          path: dist/IdleDeck-Desktop-windows-x64.exe
+          retention-days: 30

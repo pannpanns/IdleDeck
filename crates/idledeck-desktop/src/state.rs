@@ -1,0 +1,309 @@
+//! Application state, tabs, modal form drafts, and command helpers for IdleDeck Desktop.
+
+use std::collections::HashMap;
+
+use idledeck_core::adb::{AdbDevice, AdbEvent, AdbRequest, ConsoleLine};
+use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent};
+use idledeck_core::config::{AppConfig, ConnectionKind, DeviceProfile, ThemeId};
+use idledeck_proto::{ClientMessage, EngineState, SlotSnapshot, extract_account_input, is_prefixed_alias};
+use rust_glass::prelude::*;
+use tokio::sync::mpsc;
+
+use crate::widgets::HoldState;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    LiveGrid,
+    Slots,
+    Automation,
+    Performance,
+    AdbScrcpy,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AddDeviceModalState {
+    pub open: bool,
+    pub editing_id: Option<String>,
+    pub kind: ConnectionKind,
+    pub name: String,
+    pub host: String,
+    pub port_text: String,
+    pub pin: String,
+    pub show_pin: bool,
+    pub test_status: Option<(bool, String, String)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RenameModalState {
+    pub open: bool,
+    pub slot_id: i32,
+    pub default_name: String,
+    pub account_input: String,
+    pub keep_prefix: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GuardModalState {
+    pub open: bool,
+    pub enabled: bool,
+    pub vip_link: String,
+    pub usernames: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionModalState {
+    pub open: bool,
+    pub slot_id: i32,
+    pub default_name: String,
+    pub account_input: String,
+    pub keep_prefix: bool,
+    pub size_idx: usize,
+    pub delay_idx: usize,
+    pub retry_limit: u32,
+    pub paused: bool,
+    pub game_link: String,
+    pub is_native: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct InstallApkModalState {
+    pub open: bool,
+    pub serial: String,
+    pub apk_path: String,
+    pub clean_install: bool,
+    pub auto_shizuku: bool,
+}
+
+pub struct FrameSlotTexture {
+    pub image_id: ImageId,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub struct DeskApp {
+    pub runtime: tokio::runtime::Runtime,
+    pub config: AppConfig,
+    pub tab: Tab,
+    pub phase: ConnectionPhase,
+    pub engine: EngineState,
+    pub focused_slot: Option<i32>,
+    pub keyboard_input: String,
+    pub hold_stop: HoldState,
+
+    // Live GPU textures keyed by slot_id
+    pub textures: HashMap<i32, FrameSlotTexture>,
+    pub last_touch_coords: Option<(i32, i32)>,
+
+    // Automation & Performance local text drafts synced from engine
+    pub webhook_url_draft: String,
+    pub fps_input_draft: String,
+    pub trim_input_draft: String,
+    pub synced_engine_once: bool,
+
+    // USB & ADB / scrcpy state
+    pub adb_devices: Vec<AdbDevice>,
+    pub selected_adb_serial: Option<String>,
+    pub adb_console: Vec<ConsoleLine>,
+    pub adb_cmd_input: String,
+    pub scrcpy_running: bool,
+    pub scrcpy_summary: String,
+
+    // Modals & Device Switcher
+    pub switcher_open: bool,
+    pub add_device: AddDeviceModalState,
+    pub rename: RenameModalState,
+    pub guard_modal: GuardModalState,
+    pub session_modal: SessionModalState,
+    pub install_apk: InstallApkModalState,
+
+    // Channels (initialized in setup once Context::waker() is available)
+    pub ctrl_tx: Option<mpsc::UnboundedSender<ControllerAction>>,
+    pub ctrl_rx: Option<mpsc::UnboundedReceiver<ControllerEvent>>,
+    pub adb_tx: Option<mpsc::UnboundedSender<AdbRequest>>,
+    pub adb_rx: Option<mpsc::UnboundedReceiver<AdbEvent>>,
+}
+
+impl DeskApp {
+    pub fn new() -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Failed to initialize Tokio runtime");
+        let config = AppConfig::load();
+        Self {
+            runtime,
+            config,
+            tab: Tab::LiveGrid,
+            phase: ConnectionPhase::Disconnected,
+            engine: EngineState::default(),
+            focused_slot: None,
+            keyboard_input: String::new(),
+            hold_stop: HoldState::default(),
+            textures: HashMap::new(),
+            last_touch_coords: None,
+            webhook_url_draft: String::new(),
+            fps_input_draft: "10".into(),
+            trim_input_draft: "10".into(),
+            synced_engine_once: false,
+            adb_devices: Vec::new(),
+            selected_adb_serial: None,
+            adb_console: Vec::new(),
+            adb_cmd_input: String::new(),
+            scrcpy_running: false,
+            scrcpy_summary: "Tidak berjalan".into(),
+            switcher_open: false,
+            add_device: AddDeviceModalState::default(),
+            rename: RenameModalState::default(),
+            guard_modal: GuardModalState::default(),
+            session_modal: SessionModalState::default(),
+            install_apk: InstallApkModalState::default(),
+            ctrl_tx: None,
+            ctrl_rx: None,
+            adb_tx: None,
+            adb_rx: None,
+        }
+    }
+
+    pub fn send_action(&self, action: ControllerAction) {
+        if let Some(tx) = &self.ctrl_tx {
+            let _ = tx.send(action);
+        }
+    }
+
+    pub fn send_cmd(&self, cmd: ClientMessage) {
+        self.send_action(ControllerAction::Send(cmd));
+    }
+
+    pub fn send_adb(&self, req: AdbRequest) {
+        if let Some(tx) = &self.adb_tx {
+            let _ = tx.send(req);
+        }
+    }
+
+    pub fn save_config(&self, ctx: &mut Context) {
+        if let Err(e) = self.config.save() {
+            ctx.toast(Some(Icon::Warning), e);
+        }
+    }
+
+    pub fn set_theme(&mut self, theme: ThemeId, ctx: &mut Context) {
+        self.config.theme = theme;
+        self.save_config(ctx);
+        ctx.toast(Some(Icon::Check), format!("Tema: {}", theme.label()));
+    }
+
+    pub fn open_full_view(&mut self, slot_id: i32) {
+        self.focused_slot = Some(slot_id);
+        self.last_touch_coords = None;
+        let (gf, ff) = self.config.stream_preset.fps_pair();
+        self.send_action(ControllerAction::SetStreamFocus {
+            focused_slot: Some(slot_id),
+            grid_fps: gf,
+            focus_fps: ff,
+        });
+    }
+
+    pub fn close_full_view(&mut self) {
+        if self.focused_slot.take().is_some() {
+            let (gf, ff) = self.config.stream_preset.fps_pair();
+            self.send_action(ControllerAction::SetStreamFocus {
+                focused_slot: None,
+                grid_fps: gf,
+                focus_fps: ff,
+            });
+        }
+    }
+
+    pub fn open_add_device_modal(&mut self, existing: Option<&DeviceProfile>) {
+        self.switcher_open = false;
+        if let Some(dev) = existing {
+            self.add_device = AddDeviceModalState {
+                open: true,
+                editing_id: Some(dev.id.clone()),
+                kind: dev.kind,
+                name: dev.name.clone(),
+                host: dev.host.clone(),
+                port_text: dev.port.to_string(),
+                pin: dev.pin.clone(),
+                show_pin: false,
+                test_status: None,
+            };
+        } else {
+            self.add_device = AddDeviceModalState {
+                open: true,
+                editing_id: None,
+                kind: ConnectionKind::Tailscale,
+                name: "POCO X3 NFC".into(),
+                host: String::new(),
+                port_text: "8765".into(),
+                pin: String::new(),
+                show_pin: false,
+                test_status: None,
+            };
+        }
+    }
+
+    pub fn open_rename_modal(&mut self, slot: &SlotSnapshot) {
+        self.rename = RenameModalState {
+            open: true,
+            slot_id: slot.slot_id,
+            default_name: slot.default_name.clone(),
+            account_input: extract_account_input(&slot.default_name, &slot.alias),
+            keep_prefix: is_prefixed_alias(&slot.default_name, &slot.alias),
+        };
+    }
+
+    pub fn open_guard_modal(&mut self) {
+        self.guard_modal = GuardModalState {
+            open: true,
+            enabled: self.engine.guard_active,
+            vip_link: self.engine.guard_vip_link.clone(),
+            usernames: self.engine.guard_usernames.clone(),
+        };
+    }
+
+    pub fn open_session_modal(&mut self, slot: &SlotSnapshot) {
+        let waits = [30u32, 45, 60, 120, 300];
+        let delay_idx = waits.iter().position(|&w| w == slot.reconnect_delay_sec).unwrap_or(1);
+        self.session_modal = SessionModalState {
+            open: true,
+            slot_id: slot.slot_id,
+            default_name: slot.default_name.clone(),
+            account_input: extract_account_input(&slot.default_name, &slot.alias),
+            keep_prefix: is_prefixed_alias(&slot.default_name, &slot.alias),
+            size_idx: slot.session_size_idx.min(2),
+            delay_idx,
+            retry_limit: slot.reconnect_limit.clamp(1, 5),
+            paused: slot.paused,
+            game_link: slot.game_link.clone(),
+            is_native: slot.pkg == "com.roblox.client",
+        };
+    }
+
+    pub fn open_install_apk_modal(&mut self, serial: String) {
+        self.install_apk = InstallApkModalState {
+            open: true,
+            serial,
+            apk_path: self.config.scrcpy.last_apk_path.clone(),
+            clean_install: self.config.scrcpy.clean_install,
+            auto_shizuku: self.config.scrcpy.auto_start_shizuku,
+        };
+    }
+
+    pub fn is_connected(&self) -> bool {
+        matches!(self.phase, ConnectionPhase::Connected { .. })
+    }
+
+    pub fn is_simulator(&self) -> bool {
+        matches!(self.phase, ConnectionPhase::Connected { is_simulator: true, .. })
+    }
+
+    pub fn selected_adb(&self) -> Option<String> {
+        if let Some(s) = &self.selected_adb_serial
+            && self.adb_devices.iter().any(|d| &d.serial == s)
+        {
+            return Some(s.clone());
+        }
+        self.adb_devices.first().map(|d| d.serial.clone())
+    }
+}

@@ -1,0 +1,250 @@
+//! IdleDeck Desktop — Native Rust Windows Controller (rust-glass + wgpu + Tokio).
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod modals;
+mod state;
+mod theme;
+mod views;
+mod widgets;
+
+use std::sync::Arc;
+
+use idledeck_core::adb::{AdbEvent, AdbRequest, AdbWorker};
+use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent, spawn_controller};
+use rust_glass::input::Key;
+use rust_glass::prelude::*;
+use tokio::sync::mpsc;
+
+use crate::state::{DeskApp, FrameSlotTexture, Tab};
+use crate::theme::Palette;
+use crate::views::{SIDEBAR_FULL_W, SIDEBAR_RAIL_W};
+
+impl DeskApp {
+    fn drain_events(&mut self, ctx: &mut Context) {
+        let mut ctrl_events = Vec::new();
+        if let Some(rx) = &mut self.ctrl_rx {
+            while let Ok(ev) = rx.try_recv() {
+                ctrl_events.push(ev);
+            }
+        }
+        for ev in ctrl_events {
+            match ev {
+                ControllerEvent::PhaseChanged(phase) => {
+                    if matches!(phase, ConnectionPhase::Disconnected) {
+                        for (_, tex) in self.textures.drain() {
+                            ctx.remove_image(tex.image_id);
+                        }
+                        self.focused_slot = None;
+                        self.synced_engine_once = false;
+                    }
+                    self.phase = phase;
+                }
+                ControllerEvent::StateUpdated(state) => {
+                    if !self.synced_engine_once {
+                        self.webhook_url_draft = state.webhook_url.clone();
+                        self.fps_input_draft = state.fps_cap.to_string();
+                        self.trim_input_draft = state.trim_seconds.to_string();
+                        self.synced_engine_once = true;
+                    }
+                    self.engine = *state;
+                }
+                ControllerEvent::FrameReceived(frame) => {
+                    let image_id = ctx.add_image(frame.width, frame.height, frame.rgba);
+                    if let Some(old) = self.textures.insert(
+                        frame.slot_id,
+                        FrameSlotTexture {
+                            image_id,
+                            width: frame.width,
+                            height: frame.height,
+                        },
+                    ) {
+                        ctx.remove_image(old.image_id);
+                    }
+                }
+                ControllerEvent::Toast { message, is_error } => {
+                    let ic = if is_error { Icon::Warning } else { Icon::Check };
+                    ctx.toast(Some(ic), message);
+                }
+                ControllerEvent::TestResult { ok, summary, detail } => {
+                    self.add_device.test_status = Some((ok, summary, detail));
+                }
+            }
+        }
+
+        let mut adb_events = Vec::new();
+        if let Some(rx) = &mut self.adb_rx {
+            while let Ok(ev) = rx.try_recv() {
+                adb_events.push(ev);
+            }
+        }
+        for ev in adb_events {
+            match ev {
+                AdbEvent::DevicesUpdated(list) => {
+                    if self.selected_adb_serial.is_none()
+                        && let Some(first) = list.first()
+                    {
+                        self.selected_adb_serial = Some(first.serial.clone());
+                    }
+                    self.adb_devices = list;
+                }
+                AdbEvent::Line(line) => {
+                    self.adb_console.push(line);
+                    if self.adb_console.len() > 400 {
+                        let excess = self.adb_console.len() - 400;
+                        self.adb_console.drain(0..excess);
+                    }
+                }
+                AdbEvent::ScrcpyState { running, summary, .. } => {
+                    self.scrcpy_running = running;
+                    self.scrcpy_summary = summary;
+                }
+                AdbEvent::Toast { message, is_error } => {
+                    let ic = if is_error { Icon::Warning } else { Icon::Check };
+                    ctx.toast(Some(ic), message);
+                }
+            }
+        }
+    }
+
+    fn any_modal_open(&self) -> bool {
+        self.switcher_open
+            || self.add_device.open
+            || self.rename.open
+            || self.guard_modal.open
+            || self.session_modal.open
+            || self.install_apk.open
+    }
+}
+
+impl App for DeskApp {
+    fn setup(&mut self, ctx: &mut Context) {
+        let waker = ctx.waker();
+        let wake_fn: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            if let Some(w) = &waker {
+                w.wake();
+            }
+        });
+
+        let (ctrl_ev_tx, ctrl_ev_rx) = mpsc::unbounded_channel();
+        let (adb_ev_tx, adb_ev_rx) = mpsc::unbounded_channel();
+
+        let _guard = self.runtime.enter();
+        let ctrl_tx = spawn_controller(ctrl_ev_tx, Arc::clone(&wake_fn));
+        let adb_tx = AdbWorker::spawn(
+            self.config.scrcpy.adb_path.clone(),
+            self.config.scrcpy.scrcpy_path.clone(),
+            adb_ev_tx,
+            wake_fn,
+        );
+
+        self.ctrl_tx = Some(ctrl_tx);
+        self.ctrl_rx = Some(ctrl_ev_rx);
+        self.adb_tx = Some(adb_tx);
+        self.adb_rx = Some(adb_ev_rx);
+
+        // Auto-connect saved active phone if configured
+        if let Some(dev) = self.config.active_device().cloned() {
+            self.send_action(ControllerAction::ConnectDevice(dev));
+        }
+    }
+
+    fn woken(&mut self, ctx: &mut Context) {
+        ctx.request_repaint();
+    }
+
+    fn update(&mut self, ctx: &mut Context, _info: &FrameInfo) {
+        self.drain_events(ctx);
+
+        let pal = Palette::of(self.config.theme);
+        pal.apply_to_context(
+            self.config.theme,
+            ctx,
+            self.config.glass_accent,
+            self.config.reduce_motion,
+        );
+        ctx.clear_color = pal.bg;
+
+        let screen = ctx.screen;
+        ctx.background().fill(screen, 0.0, pal.bg);
+
+        // Global keyboard shortcuts (when no modal is blocking)
+        if !self.any_modal_open() {
+            if self.focused_slot.is_some() && ctx.input.take_key(Key::Escape) {
+                self.close_full_view();
+            }
+            if ctx.input.modifiers.command {
+                let target_tab = if ctx.input.take_key(Key::Char('1')) {
+                    Some(Tab::LiveGrid)
+                } else if ctx.input.take_key(Key::Char('2')) {
+                    Some(Tab::Slots)
+                } else if ctx.input.take_key(Key::Char('3')) {
+                    Some(Tab::Automation)
+                } else if ctx.input.take_key(Key::Char('4')) {
+                    Some(Tab::Performance)
+                } else if ctx.input.take_key(Key::Char('5')) {
+                    Some(Tab::AdbScrcpy)
+                } else {
+                    None
+                };
+                if let Some(t) = target_tab {
+                    self.tab = t;
+                    self.close_full_view();
+                }
+            }
+        }
+
+        // Responsive Glass Sidebar / Collapsed Icon Rail
+        let pad = 12.0;
+        let collapsed = screen.width() < 780.0;
+        let sb_w = if collapsed { SIDEBAR_RAIL_W } else { SIDEBAR_FULL_W };
+        let sb_rect = Rect::from_min_size(
+            vec2(screen.min.x + pad, screen.min.y + pad),
+            vec2(sb_w, (screen.height() - pad * 2.0).max(200.0)),
+        );
+        views::draw_sidebar(self, ctx, pal, sb_rect, collapsed);
+
+        // Main Content Region
+        let main_rect = Rect {
+            min: vec2(sb_rect.max.x + 14.0, screen.min.y + pad),
+            max: vec2((screen.max.x - pad).max(sb_rect.max.x + 120.0), (screen.max.y - pad).max(200.0)),
+        };
+
+        let focused = self.focused_slot;
+        region(ctx, "idledeck_main", main_rect, |ui| {
+            if let Some(slot_id) = focused {
+                views::full_view::draw(self, ui, pal, slot_id);
+            } else {
+                ScrollArea::new().id("main_content_scroll").show(ui, |ui| {
+                    ui.padded(vec2(6.0, 6.0), |ui| match self.tab {
+                        Tab::LiveGrid => views::live_grid::draw(self, ui, pal),
+                        Tab::Slots => views::slots::draw(self, ui, pal),
+                        Tab::Automation => views::automation::draw(ui, self, pal),
+                        Tab::Performance => views::performance::draw(ui, self, pal),
+                        Tab::AdbScrcpy => views::adb_scrcpy::draw(ui, self, pal),
+                    });
+                });
+            }
+        });
+
+        // Always render every modal so spring close animations finish cleanly
+        modals::draw_all(self, ctx, pal);
+    }
+
+    fn closed(&mut self) {
+        self.send_action(ControllerAction::Disconnect);
+        self.send_adb(AdbRequest::StopScrcpy);
+    }
+}
+
+fn main() -> Result<(), String> {
+    let opts = Options {
+        title: "IdleDeck Desktop".into(),
+        app_id: "idledeck.desktop".into(),
+        size: (1280.0, 800.0),
+        min_size: (680.0, 480.0),
+        title_bar_follows_theme: true,
+        ..Options::default()
+    };
+    run(opts, DeskApp::new())
+}

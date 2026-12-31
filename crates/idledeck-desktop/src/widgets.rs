@@ -1,0 +1,285 @@
+//! Reusable IdleDeck UI widgets built cleanly on rust-glass primitives.
+
+use rust_glass::context::Cursor;
+use rust_glass::prelude::*;
+
+use crate::theme::Palette;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BtnVariant {
+    Primary,
+    Secondary,
+    Success,
+    Danger,
+    DangerSoft,
+    Ghost,
+}
+
+/// Draws the original 4-cell IdleDeck geometric logo mark.
+pub fn paint_brand_mark(p: &mut Painter<'_>, top_left: Vec2, size: f32, color: Color) {
+    let gap = size * 0.16;
+    let cell = (size - gap) * 0.5;
+    let r = (cell * 0.28).max(1.5);
+    let cells = [
+        (0.0, 0.0, 1.0),
+        (cell + gap, 0.0, 0.45),
+        (0.0, cell + gap, 0.45),
+        (cell + gap, cell + gap, 1.0),
+    ];
+    for (dx, dy, alpha) in cells {
+        p.fill(
+            Rect::from_min_size(top_left + vec2(dx, dy), vec2(cell, cell)),
+            Corner::Radius(r),
+            color.fade(alpha),
+        );
+    }
+}
+
+/// Paints single-line text at top-left without wrapping.
+pub fn label_styled(ui: &mut Ui, text: &str, size: f32, weight: Weight, color: Color) -> Rect {
+    let st = TextStyle::new(size).weight(weight);
+    let layout = ui.layout_text(text, &st);
+    let r = ui.allocate(layout.size);
+    ui.painter().text(r.min, &layout, color);
+    r
+}
+
+/// Paints wrapped text constrained to the available width.
+pub fn label_wrapped(ui: &mut Ui, text: &str, size: f32, weight: Weight, color: Color) -> Rect {
+    let w = ui.available_width().max(40.0);
+    let st = TextStyle::new(size).weight(weight).wrap(w);
+    let layout = ui.layout_text(text, &st);
+    let r = ui.allocate(vec2(w, layout.size.y));
+    ui.painter().text(r.min, &layout, color);
+    r
+}
+
+/// Paints a crisp clickable button following IdleDeck's flat-card + single-accent rules.
+pub fn deck_button(
+    ui: &mut Ui,
+    pal: Palette,
+    label: &str,
+    variant: BtnVariant,
+    width: Option<f32>,
+    height: f32,
+    icon: Option<Icon>,
+) -> Response {
+    let st = TextStyle::new(12.5).weight(Weight::Semibold);
+    let layout = ui.layout_text(label, &st);
+    let icon_w = if icon.is_some() { 18.0 } else { 0.0 };
+    let w = width.unwrap_or_else(|| (layout.size.x + icon_w + 24.0).max(64.0));
+    let r = ui.allocate_response(vec2(w, height), Sense::Click);
+    ui.focusable(r.id);
+
+    if r.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+    }
+
+    let (mut bg, border, fg) = match variant {
+        BtnVariant::Primary => (pal.accent, None, pal.accent_ink),
+        BtnVariant::Secondary => (pal.raised, Some(pal.border), pal.text),
+        BtnVariant::Success => (pal.success_bg, Some(pal.success_border), pal.success),
+        BtnVariant::Danger => (pal.danger_bg, Some(pal.danger), pal.danger),
+        BtnVariant::DangerSoft => (pal.danger_bg, Some(pal.danger_border), pal.danger),
+        BtnVariant::Ghost => (pal.card, Some(pal.border), pal.muted),
+    };
+
+    if r.held {
+        bg = bg.fade(0.82);
+    } else if r.hovered {
+        bg = match variant {
+            BtnVariant::Primary => pal.accent.fade(0.90),
+            _ => bg.lerp(pal.text, 0.06),
+        };
+    }
+
+    let corner = Corner::Radius(9.0);
+    let mut p = ui.painter();
+    p.fill(r.rect, corner, bg);
+    if let Some(bc) = border {
+        p.stroke(r.rect, corner, 1.0, bc);
+    }
+    if let Some(ic) = icon {
+        if label.is_empty() {
+            p.icon(r.rect.center(), 14.0, ic, fg);
+        } else {
+            let total = 14.0 + 6.0 + layout.size.x;
+            let x0 = r.rect.center().x - total * 0.5;
+            p.icon(vec2(x0 + 7.0, r.rect.center().y), 14.0, ic, fg);
+            p.text(vec2(x0 + 20.0, r.rect.center().y - layout.size.y * 0.5), &layout, fg);
+        }
+    } else {
+        p.text_centered(r.rect, &layout, fg, 1.0);
+    }
+    r
+}
+
+/// Hold-to-confirm state machine (1.2s hold for Stop Semua, cancels safely on early release).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HoldState {
+    pub elapsed: f32,
+    pub fired: bool,
+}
+
+impl HoldState {
+    pub const DURATION_SEC: f32 = 1.2;
+
+    /// Advances the hold progress by `dt`. Returns `true` on the exact tick confirmation triggers.
+    pub fn step(&mut self, held: bool, dt: f32) -> bool {
+        if held {
+            if !self.fired {
+                self.elapsed = (self.elapsed + dt.max(0.0)).min(Self::DURATION_SEC);
+                if self.elapsed >= Self::DURATION_SEC {
+                    self.fired = true;
+                    return true;
+                }
+            }
+        } else {
+            self.elapsed = 0.0;
+            self.fired = false;
+        }
+        false
+    }
+
+    pub fn progress(&self) -> f32 {
+        (self.elapsed / Self::DURATION_SEC).clamp(0.0, 1.0)
+    }
+}
+
+/// Danger HoldButton ("Stop Semua" — hold 1.2s with red fill progress).
+pub fn hold_stop_button(ui: &mut Ui, pal: Palette, state: &mut HoldState, width: f32, height: f32) -> bool {
+    let r = ui.allocate_response(vec2(width, height), Sense::Drag);
+    ui.focusable(r.id);
+    if r.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+    }
+
+    let dt = ui.ctx.dt.min(0.1);
+    let confirmed = state.step(r.held, dt);
+    if r.held && !state.fired {
+        ui.ctx.request_repaint();
+    }
+
+    let frac = state.progress();
+    let label = if r.held && !state.fired { "Tahan 1.2d..." } else { "Stop Semua" };
+    let st = TextStyle::new(12.0).weight(Weight::Semibold);
+    let layout = ui.layout_text(label, &st);
+
+    let corner = Corner::Radius(9.0);
+    let mut p = ui.painter();
+    p.fill(r.rect, corner, pal.danger_bg);
+    if frac > 0.005 {
+        let fill_w = (r.rect.width() * frac).max(6.0);
+        let fill_rect = Rect::from_min_size(r.rect.min, vec2(fill_w, r.rect.height()));
+        p.fill(fill_rect, corner, pal.danger);
+    }
+    p.stroke(r.rect, corner, 1.0, pal.danger);
+    let txt_col = if frac > 0.45 { Color::WHITE } else { pal.danger };
+    p.text_centered(r.rect, &layout, txt_col, 1.0);
+    confirmed
+}
+
+/// Clean text-only segmented switcher (no decorative icons inside tabs per Anti-Slop).
+pub fn segmented_row(
+    ui: &mut Ui,
+    pal: Palette,
+    options: &[&str],
+    selected: usize,
+    total_width: f32,
+    height: f32,
+) -> Option<usize> {
+    let track = ui.allocate(vec2(total_width, height));
+    ui.painter().fill(track, Corner::Radius(10.0), pal.input);
+    ui.painter().stroke(track, Corner::Radius(10.0), 1.0, pal.border);
+
+    let n = options.len().max(1);
+    let pad = 4.0;
+    let gap = 4.0;
+    let item_w = ((total_width - pad * 2.0 - gap * (n as f32 - 1.0)) / n as f32).max(24.0);
+    let item_h = (height - pad * 2.0).max(20.0);
+
+    let mut picked = None;
+    for (i, lbl) in options.iter().enumerate() {
+        let r = Rect::from_min_size(
+            vec2(track.min.x + pad + i as f32 * (item_w + gap), track.min.y + pad),
+            vec2(item_w, item_h),
+        );
+        let id = ui.next_id();
+        let resp = ui.interact(id, r, Sense::Click);
+        if resp.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+        }
+        if resp.clicked {
+            picked = Some(i);
+        }
+        let active = i == selected;
+        let st = TextStyle::new(12.0).weight(if active { Weight::Bold } else { Weight::Medium });
+        let layout = ui.layout_text(lbl, &st);
+        let mut p = ui.painter();
+        if active {
+            p.fill(r, Corner::Radius(7.0), pal.accent);
+        } else if resp.hovered {
+            p.fill(r, Corner::Radius(7.0), pal.raised.fade(0.6));
+        }
+        p.text_centered(r, &layout, if active { pal.accent_ink } else { pal.muted }, 1.0);
+    }
+    picked
+}
+
+/// Paints a bordered matte container card and runs inner UI with clean padding.
+pub fn matte_card(ui: &mut Ui, pal: Palette, width: f32, height: f32, radius: f32, f: impl FnOnce(&mut Ui)) {
+    let rect = ui.allocate(vec2(width, height));
+    ui.painter().fill(rect, Corner::Radius(radius), pal.card);
+    ui.painter().stroke(rect, Corner::Radius(radius), 1.0, pal.border);
+    let id = ui.next_id();
+    ui.in_rect(id, rect.shrink(16.0), f);
+}
+
+/// Paints a crisp status dot (only for real live/offline state, zero glow or pulse).
+pub fn paint_dot(p: &mut Painter<'_>, center: Vec2, radius: f32, color: Color) {
+    let r = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
+    p.fill(r, Corner::Capsule, color);
+}
+
+/// Computes responsive Live Grid column count for a given available width.
+pub fn grid_columns(width: f32, large_tiles: bool, count: usize) -> usize {
+    if large_tiles {
+        if width >= 720.0 { 2 } else { 1 }
+    } else if count > 4 && width >= 940.0 {
+        3
+    } else if width >= 600.0 {
+        2
+    } else {
+        1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hold_button_cancels_early_and_fires_at_1200ms() {
+        let mut h = HoldState::default();
+        assert!(!h.step(true, 0.5));
+        assert!(h.progress() > 0.4 && h.progress() < 0.5);
+        // Release early resets progress
+        assert!(!h.step(false, 0.016));
+        assert_eq!(h.progress(), 0.0);
+
+        // Hold continuously to completion
+        assert!(!h.step(true, 0.6));
+        assert!(!h.step(true, 0.5));
+        assert!(h.step(true, 0.15));
+        // Does not double-fire while still held
+        assert!(!h.step(true, 0.2));
+    }
+
+    #[test]
+    fn responsive_grid_columns_scale_cleanly() {
+        assert_eq!(grid_columns(1020.0, false, 5), 3);
+        assert_eq!(grid_columns(760.0, false, 5), 2);
+        assert_eq!(grid_columns(500.0, false, 5), 1);
+        assert_eq!(grid_columns(1020.0, true, 5), 2);
+    }
+}
