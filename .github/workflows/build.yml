@@ -32,18 +32,32 @@ jobs:
       - name: Build release binary (IdleDeck.exe)
         run: cargo build --release -p idledeck-desktop
 
-      - name: Prepare release artifact
+      - name: Prepare portable binary & build Windows Setup Installer (Inno Setup)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/IdleDeck.exe dist/IdleDeck-Desktop-windows-x64.exe
-          Get-Item dist/IdleDeck-Desktop-windows-x64.exe | Select-Object Name, Length
+          Copy-Item target/release/IdleDeck.exe dist/IdleDeck-Portable-windows-x64.exe
 
-      - name: Upload Windows executable artifact
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if (-not $ver) { $ver = "0.3.0" }
+          Write-Host "Building Inno Setup Installer for IdleDeck v$ver ..."
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DMyAppVersion=$ver" "installer\IdleDeck.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Upload Windows installer & portable artifacts
         uses: actions/upload-artifact@v4
         with:
           name: IdleDeck-Desktop-windows-x64
-          path: dist/IdleDeck-Desktop-windows-x64.exe
+          path: |
+            dist/IdleDeck-Setup-windows-x64.exe
+            dist/IdleDeck-Portable-windows-x64.exe
           retention-days: 30
 
       - name: Publish GitHub Release on version tag
@@ -51,4 +65,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: dist/IdleDeck-Desktop-windows-x64.exe
+          files: |
+            dist/IdleDeck-Setup-windows-x64.exe
+            dist/IdleDeck-Portable-windows-x64.exe

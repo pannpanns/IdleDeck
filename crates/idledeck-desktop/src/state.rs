@@ -91,9 +91,16 @@ pub struct DeskApp {
     pub keyboard_input: String,
     pub hold_stop: HoldState,
 
+    pub brand_image: Option<ImageId>,
+
     // Live GPU textures keyed by slot_id
     pub textures: HashMap<i32, FrameSlotTexture>,
     pub last_touch_coords: Option<(i32, i32)>,
+
+    // Smooth spring animation state for tab/Full-View transitions & startup reveal
+    pub last_view_key: u32,
+    pub view_anim: Spring,
+    pub startup_anim: Spring,
 
     // Automation & Performance local text drafts synced from engine
     pub webhook_url_draft: String,
@@ -145,8 +152,12 @@ impl DeskApp {
             focused_slot: None,
             keyboard_input: String::new(),
             hold_stop: HoldState::default(),
+            brand_image: None,
             textures: HashMap::new(),
             last_touch_coords: None,
+            last_view_key: 0,
+            view_anim: Spring::new(1.0),
+            startup_anim: Spring::new(0.0),
             webhook_url_draft: String::new(),
             fps_input_draft: "10".into(),
             trim_input_draft: "10".into(),

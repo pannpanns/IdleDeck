@@ -16,31 +16,10 @@ pub enum BtnVariant {
     Ghost,
 }
 
-/// Draws the IdleDeck geometric logo mark (dark squircle + 2x2 deck grid with emerald live tile).
-pub fn paint_brand_mark(p: &mut Painter<'_>, top_left: Vec2, size: f32, color: Color) {
-    let outer = Rect::from_min_size(top_left, vec2(size, size));
-    let outer_r = (size * 0.26).max(3.0);
-    p.fill(outer, Corner::Radius(outer_r), Color::hex(0x0E1016));
-    p.stroke(outer, Corner::Radius(outer_r), 1.0, Color::hex(0x2D3342));
-
-    let pad = size * 0.20;
-    let inner = (size - pad * 2.0).max(4.0);
-    let gap = inner * 0.18;
-    let cell = (inner - gap) * 0.5;
-    let r = (cell * 0.30).max(1.2);
-    let cells = [
-        (0.0, 0.0, color),
-        (cell + gap, 0.0, Color::hex(0x4ADE80)),
-        (0.0, cell + gap, Color::hex(0x626672)),
-        (cell + gap, cell + gap, color),
-    ];
-    for (dx, dy, col) in cells {
-        p.fill(
-            Rect::from_min_size(top_left + vec2(pad + dx, pad + dy), vec2(cell, cell)),
-            Corner::Radius(r),
-            col,
-        );
-    }
+/// Uses the same RGBA artwork as the native window icon.
+pub fn paint_brand_mark(p: &mut Painter<'_>, top_left: Vec2, size: f32, image: rust_glass::ImageId) {
+    let bounds = Rect::from_min_size(top_left, vec2(size, size));
+    p.image(bounds, Corner::Radius(0.0), image, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
 }
 
 /// Paints single-line text at top-left without wrapping.
@@ -62,7 +41,17 @@ pub fn label_wrapped(ui: &mut Ui, text: &str, size: f32, weight: Weight, color: 
     r
 }
 
-/// Paints a crisp clickable button following IdleDeck's flat-card + single-accent rules.
+/// Moves a float smoothly on a spring, seeding directly at `target` on first frame
+/// so sliding pills never fly in from 0 on initial mount.
+pub fn animate_seeded(ctx: &mut Context, id: Id, target: f32, tuning: Tuning) -> f32 {
+    if ctx.try_get::<Spring>(id).is_none() {
+        ctx.set(id, Spring::new(target));
+        return target;
+    }
+    ctx.animate(id, target, tuning)
+}
+
+/// Paints a crisp clickable button with smooth spring hover and tactile press feedback.
 pub fn deck_button(
     ui: &mut Ui,
     pal: Palette,
@@ -83,7 +72,10 @@ pub fn deck_button(
         ui.ctx.cursor = Cursor::Pointer;
     }
 
-    let (mut bg, border, fg) = match variant {
+    let hov = ui.ctx.animate_bool(r.id.with("hov"), r.hovered, Tuning::new(0.16, 1.0));
+    let prs = ui.ctx.animate_bool(r.id.with("prs"), r.held, Tuning::new(0.13, 1.0));
+
+    let (base_bg, border, fg) = match variant {
         BtnVariant::Primary => (pal.accent, None, pal.accent_ink),
         BtnVariant::Secondary => (pal.raised, Some(pal.border), pal.text),
         BtnVariant::Success => (pal.success_bg, Some(pal.success_border), pal.success),
@@ -92,32 +84,31 @@ pub fn deck_button(
         BtnVariant::Ghost => (pal.card, Some(pal.border), pal.muted),
     };
 
-    if r.held {
-        bg = bg.fade(0.82);
-    } else if r.hovered {
-        bg = match variant {
-            BtnVariant::Primary => pal.accent.fade(0.90),
-            _ => bg.lerp(pal.text, 0.06),
-        };
-    }
+    let hover_bg = match variant {
+        BtnVariant::Primary => pal.accent.fade(0.88),
+        _ => base_bg.lerp(pal.text, 0.07),
+    };
+    let bg = base_bg.lerp(hover_bg, hov).fade(1.0 - prs * 0.14);
+    let draw_rect = r.rect.shrink(prs * 0.9);
+    let border_col = border.map(|bc| bc.lerp(pal.border_strong, hov * 0.8));
 
     let corner = Corner::Radius(9.0);
     let mut p = ui.painter();
-    p.fill(r.rect, corner, bg);
-    if let Some(bc) = border {
-        p.stroke(r.rect, corner, 1.0, bc);
+    p.fill(draw_rect, corner, bg);
+    if let Some(bc) = border_col {
+        p.stroke(draw_rect, corner, 1.0, bc);
     }
     if let Some(ic) = icon {
         if label.is_empty() {
-            p.icon(r.rect.center(), 14.0, ic, fg);
+            p.icon(draw_rect.center(), 14.0, ic, fg);
         } else {
             let total = 14.0 + 6.0 + layout.size.x;
-            let x0 = r.rect.center().x - total * 0.5;
-            p.icon(vec2(x0 + 7.0, r.rect.center().y), 14.0, ic, fg);
-            p.text(vec2(x0 + 20.0, r.rect.center().y - layout.size.y * 0.5), &layout, fg);
+            let x0 = draw_rect.center().x - total * 0.5;
+            p.icon(vec2(x0 + 7.0, draw_rect.center().y), 14.0, ic, fg);
+            p.text(vec2(x0 + 20.0, draw_rect.center().y - layout.size.y * 0.5), &layout, fg);
         }
     } else {
-        p.text_centered(r.rect, &layout, fg, 1.0);
+        p.text_centered(draw_rect, &layout, fg, 1.0);
     }
     r
 }
@@ -187,7 +178,7 @@ pub fn hold_stop_button(ui: &mut Ui, pal: Palette, state: &mut HoldState, width:
     confirmed
 }
 
-/// Clean text-only segmented switcher (no decorative icons inside tabs per Anti-Slop).
+/// Clean text-only segmented switcher with smooth sliding spring active thumb.
 pub fn segmented_row(
     ui: &mut Ui,
     pal: Palette,
@@ -197,6 +188,7 @@ pub fn segmented_row(
     height: f32,
 ) -> Option<usize> {
     let track = ui.allocate(vec2(total_width, height));
+    let track_id = ui.next_id();
     ui.painter().fill(track, Corner::Radius(10.0), pal.input);
     ui.painter().stroke(track, Corner::Radius(10.0), 1.0, pal.border);
 
@@ -206,13 +198,20 @@ pub fn segmented_row(
     let item_w = ((total_width - pad * 2.0 - gap * (n as f32 - 1.0)) / n as f32).max(24.0);
     let item_h = (height - pad * 2.0).max(20.0);
 
+    if selected < n {
+        let target_x = track.min.x + pad + selected as f32 * (item_w + gap);
+        let anim_x = animate_seeded(ui.ctx, track_id.with("seg_x"), target_x, Tuning::new(0.24, 0.88));
+        let thumb_r = Rect::from_min_size(vec2(anim_x, track.min.y + pad), vec2(item_w, item_h));
+        ui.painter().fill(thumb_r, Corner::Radius(7.0), pal.accent);
+    }
+
     let mut picked = None;
     for (i, lbl) in options.iter().enumerate() {
         let r = Rect::from_min_size(
             vec2(track.min.x + pad + i as f32 * (item_w + gap), track.min.y + pad),
             vec2(item_w, item_h),
         );
-        let id = ui.next_id();
+        let id = track_id.with(i);
         let resp = ui.interact(id, r, Sense::Click);
         if resp.hovered {
             ui.ctx.cursor = Cursor::Pointer;
@@ -221,15 +220,19 @@ pub fn segmented_row(
             picked = Some(i);
         }
         let active = i == selected;
+        let hov = ui.ctx.animate_bool(id.with("hov"), resp.hovered && !active, Tuning::new(0.16, 1.0));
         let st = TextStyle::new(12.0).weight(if active { Weight::Bold } else { Weight::Medium });
         let layout = ui.layout_text(lbl, &st);
         let mut p = ui.painter();
-        if active {
-            p.fill(r, Corner::Radius(7.0), pal.accent);
-        } else if resp.hovered {
-            p.fill(r, Corner::Radius(7.0), pal.raised.fade(0.6));
+        if hov > 0.01 && !active {
+            p.fill(r, Corner::Radius(7.0), pal.raised.fade(0.65 * hov));
         }
-        p.text_centered(r, &layout, if active { pal.accent_ink } else { pal.muted }, 1.0);
+        p.text_centered(
+            r,
+            &layout,
+            if active { pal.accent_ink } else { pal.muted.lerp(pal.text, hov * 0.5) },
+            1.0,
+        );
     }
     picked
 }

@@ -134,7 +134,13 @@ pub fn spawn_updater(
                                         .assets
                                         .iter()
                                         .find(|a| {
-                                            a.name.eq_ignore_ascii_case("IdleDeck-Desktop-windows-x64.exe")
+                                            a.name.eq_ignore_ascii_case("IdleDeck-Setup-windows-x64.exe")
+                                        })
+                                        .or_else(|| {
+                                            rel.assets.iter().find(|a| {
+                                                a.name.eq_ignore_ascii_case("IdleDeck-Portable-windows-x64.exe")
+                                                    || a.name.eq_ignore_ascii_case("IdleDeck-Desktop-windows-x64.exe")
+                                            })
                                         })
                                         .or_else(|| rel.assets.iter().find(|a| a.name.ends_with(".exe")));
 
@@ -207,7 +213,13 @@ pub fn spawn_updater(
                     match dl_client.get(&download_url).send().await {
                         Ok(resp) if resp.status().is_success() => {
                             let total = resp.content_length().unwrap_or(0);
-                            let dest = std::env::temp_dir().join(format!("IdleDeck-update-{latest}.exe"));
+                            let is_setup = download_url.to_ascii_lowercase().contains("setup");
+                            let fname = if is_setup {
+                                format!("IdleDeck-Setup-{latest}.exe")
+                            } else {
+                                format!("IdleDeck-update-{latest}.exe")
+                            };
+                            let dest = std::env::temp_dir().join(fname);
                             match tokio::fs::File::create(&dest).await {
                                 Ok(mut file) => {
                                     let mut stream = resp.bytes_stream();
@@ -316,6 +328,27 @@ fn launch_windows_self_replace(downloaded_exe: PathBuf) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        let is_setup = downloaded_exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.to_ascii_lowercase().contains("setup"));
+
+        if is_setup {
+            // Inno Setup silent upgrade: cleanly updates installed IdleDeck and relaunches automatically
+            std::process::Command::new(&downloaded_exe)
+                .args([
+                    "/VERYSILENT",
+                    "/SUPPRESSMSGBOXES",
+                    "/NORESTART",
+                    "/SP-",
+                    "/CLOSEAPPLICATIONS",
+                    "/RESTARTAPPLICATIONS",
+                ])
+                .spawn()
+                .map_err(|e| format!("Gagal menjalankan installer update: {e}"))?;
+            return Ok(());
+        }
+
         let script_path = std::env::temp_dir().join("idledeck_apply_update.cmd");
         let cur = current_exe.to_string_lossy();
         let src = downloaded_exe.to_string_lossy();

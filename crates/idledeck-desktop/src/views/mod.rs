@@ -14,12 +14,17 @@ use rust_glass::prelude::*;
 
 use crate::state::{DeskApp, Tab};
 use crate::theme::Palette;
-use crate::widgets::{paint_brand_mark, paint_dot};
+use crate::widgets::{animate_seeded, paint_brand_mark, paint_dot};
 
 pub const SIDEBAR_FULL_W: f32 = 232.0;
 pub const SIDEBAR_RAIL_W: f32 = 64.0;
 
 pub fn draw_sidebar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Rect, collapsed: bool) {
+    if app.brand_image.is_none() {
+        if let Some(icon) = crate::load_window_icon() {
+            app.brand_image = Some(ctx.add_image(icon.width, icon.height, icon.rgba));
+        }
+    }
     Panel::new("idledeck_sidebar", rect)
         .corner(Corner::Radius(16.0))
         .padding(if collapsed { 10.0 } else { 14.0 })
@@ -35,8 +40,10 @@ pub fn draw_sidebar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Re
 fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     // Brand mark centered
     let top = ui.allocate(vec2(ui.available_width(), 34.0));
-    let mark_pos = vec2(top.center().x - 11.0, top.min.y + 5.0);
-    paint_brand_mark(&mut ui.painter(), mark_pos, 22.0, Color::WHITE);
+    let mark_pos = vec2(top.center().x - 16.0, top.min.y + 1.0);
+    if let Some(image) = app.brand_image {
+        paint_brand_mark(&mut ui.painter(), mark_pos, 32.0, image);
+    }
 
     ui.space(8.0);
     let div = ui.allocate(vec2(ui.available_width(), 1.0));
@@ -50,9 +57,25 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         (Tab::Performance, Icon::Sliders, "Performa & Tema"),
         (Tab::AdbScrcpy, Icon::Flash, "USB & ADB (scrcpy)"),
     ];
+    let w = ui.available_width();
+    let list_origin = ui.next_pos();
+    let item_h = 42.0;
+    let stride = item_h + ui.spacing + 4.0;
+    let active_idx = items.iter().position(|(t, _, _)| *t == app.tab).unwrap_or(0);
+    let target_y = list_origin.y + active_idx as f32 * stride;
+    let anim_y = animate_seeded(ui.ctx, Id::new("rail_pill_y"), target_y, Tuning::new(0.26, 0.86));
+    let pill_r = Rect::from_min_size(vec2(list_origin.x, anim_y), vec2(w, item_h));
+    {
+        let mut p = ui.painter();
+        p.fill(pill_r, Corner::Radius(10.0), pal.raised);
+        p.stroke(pill_r, Corner::Radius(10.0), 1.0, pal.border_strong);
+        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.0, pill_r.min.y + 10.0), vec2(3.0, item_h - 20.0));
+        p.fill(accent_bar, Corner::Capsule, Color::hex(0x4ADE80));
+    }
+
     for (tab, ic, tip) in items {
         let active = app.tab == tab;
-        let r = ui.allocate_response(vec2(ui.available_width(), 42.0), Sense::Press);
+        let r = ui.allocate_response(vec2(w, item_h), Sense::Press);
         ui.focusable(r.id);
         if r.hovered {
             ui.ctx.cursor = Cursor::Pointer;
@@ -62,14 +85,13 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             app.close_full_view();
             ui.ctx.request_relayout();
         }
+        let hov = ui.ctx.animate_bool(r.id.with("hov"), r.hovered && !active, Tuning::new(0.16, 1.0));
         let mut p = ui.painter();
-        if active {
-            p.fill(r.rect, Corner::Radius(10.0), pal.raised);
-            p.stroke(r.rect, Corner::Radius(10.0), 1.0, pal.border_strong);
-        } else if r.hovered {
-            p.fill(r.rect, Corner::Radius(10.0), pal.raised.fade(0.55));
+        if hov > 0.01 && !active {
+            p.fill(r.rect, Corner::Radius(10.0), pal.raised.fade(0.55 * hov));
         }
-        p.icon(r.rect.center(), 18.0, ic, if active { pal.text } else { pal.muted });
+        let ic_col = if active { pal.text } else { pal.muted.lerp(pal.text, hov * 0.5) };
+        p.icon(r.rect.center(), 18.0, ic, ic_col);
         if r.hovered {
             tooltip(ui.ctx, r.id, r.rect, tip);
         }
@@ -103,13 +125,15 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         let sub_lay = ui.layout_text("DESKTOP · NATIVE RUST", &sub_st);
 
         let mut p = ui.painter();
-        paint_brand_mark(&mut p, brand_rect.min + vec2(0.0, 2.0), 22.0, Color::WHITE);
-        p.text(brand_rect.min + vec2(29.0, 1.0), &title_lay, pal.text);
+        if let Some(image) = app.brand_image {
+            paint_brand_mark(&mut p, brand_rect.min + vec2(0.0, 3.0), 36.0, image);
+        }
+        p.text(brand_rect.min + vec2(43.0, 1.0), &title_lay, pal.text);
         let tag_r = Rect::from_min_size(vec2(brand_rect.max.x - 48.0, brand_rect.min.y + 2.0), vec2(48.0, 19.0));
         p.fill(tag_r, Corner::Radius(6.0), pal.raised);
         p.stroke(tag_r, Corner::Radius(6.0), 1.0, pal.border);
         p.text_centered(tag_r, &ver_lay, pal.muted, 1.0);
-        p.text(brand_rect.min + vec2(2.0, 26.0), &sub_lay, pal.faint);
+        p.text(brand_rect.min + vec2(43.0, 26.0), &sub_lay, pal.faint);
     }
 
     ui.space(10.0);
@@ -180,7 +204,7 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     ui.painter().fill(div, 0.0, pal.border);
     ui.space(10.0);
 
-    // 5 Real Navigation Items
+    // 5 Real Navigation Items with smooth sliding spring active indicator
     let nav_items = [
         (Tab::LiveGrid, Icon::Grid, "Live Grid"),
         (Tab::Slots, Icon::User, "Slot & Akun"),
@@ -188,9 +212,24 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         (Tab::Performance, Icon::Sliders, "Performa & Tema"),
         (Tab::AdbScrcpy, Icon::Flash, "USB & ADB (scrcpy)"),
     ];
+    let nav_origin = ui.next_pos();
+    let item_h = 38.0;
+    let stride = item_h + ui.spacing + 3.0;
+    let active_idx = nav_items.iter().position(|(t, _, _)| *t == app.tab).unwrap_or(0);
+    let target_y = nav_origin.y + active_idx as f32 * stride;
+    let anim_y = animate_seeded(ui.ctx, Id::new("sb_pill_y"), target_y, Tuning::new(0.26, 0.86));
+    let pill_r = Rect::from_min_size(vec2(nav_origin.x, anim_y), vec2(w, item_h));
+    {
+        let mut p = ui.painter();
+        p.fill(pill_r, Corner::Radius(10.0), pal.raised);
+        p.stroke(pill_r, Corner::Radius(10.0), 1.0, pal.border_strong);
+        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.5, pill_r.min.y + 9.0), vec2(3.0, item_h - 18.0));
+        p.fill(accent_bar, Corner::Capsule, Color::hex(0x4ADE80));
+    }
+
     for (tab, ic, label) in nav_items {
         let active = app.tab == tab;
-        let r = ui.allocate_response(vec2(w, 38.0), Sense::Press);
+        let r = ui.allocate_response(vec2(w, item_h), Sense::Press);
         ui.focusable(r.id);
         if r.hovered {
             ui.ctx.cursor = Cursor::Pointer;
@@ -200,18 +239,16 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             app.close_full_view();
             ui.ctx.request_relayout();
         }
+        let hov = ui.ctx.animate_bool(r.id.with("hov"), r.hovered && !active, Tuning::new(0.16, 1.0));
         let st = TextStyle::new(12.5).weight(if active { Weight::Semibold } else { Weight::Medium });
         let lay = ui.layout_text(label, &st);
-        let fg = if active { pal.text } else { pal.muted };
+        let fg = if active { pal.text } else { pal.muted.lerp(pal.text, hov * 0.55) };
         let mut p = ui.painter();
-        if active {
-            p.fill(r.rect, Corner::Radius(10.0), pal.raised);
-            p.stroke(r.rect, Corner::Radius(10.0), 1.0, pal.border_strong);
-        } else if r.hovered {
-            p.fill(r.rect, Corner::Radius(10.0), pal.raised.fade(0.5));
+        if hov > 0.01 && !active {
+            p.fill(r.rect, Corner::Radius(10.0), pal.raised.fade(0.55 * hov));
         }
-        p.icon(vec2(r.rect.min.x + 18.0, r.rect.center().y), 15.0, ic, fg);
-        p.text(vec2(r.rect.min.x + 36.0, r.rect.center().y - lay.size.y * 0.5), &lay, fg);
+        p.icon(vec2(r.rect.min.x + 19.0, r.rect.center().y), 15.0, ic, fg);
+        p.text(vec2(r.rect.min.x + 37.0, r.rect.center().y - lay.size.y * 0.5), &lay, fg);
         ui.space(3.0);
     }
 
@@ -279,6 +316,7 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     } else {
         0.0
     };
+    let smooth_ram = animate_seeded(ui.ctx, Id::new("sb_ram_bar"), ram_frac, Tuning::new(0.45, 0.95));
     let temp_str = if connected {
         let c = app.engine.cpu_temp_c.map(|v| format!("{v:.0}°")).unwrap_or_else(|| "—".into());
         let b = app.engine.battery_temp_c.map(|v| format!("{v:.0}°")).unwrap_or_else(|| "—".into());
@@ -320,8 +358,8 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
         let bar = Rect::from_min_size(vec2(x0, tel_r.min.y + 49.0), vec2(xr - x0, 5.0));
         p.fill(bar, Corner::Radius(3.0), pal.raised);
-        if ram_frac > 0.01 {
-            p.fill(Rect::from_min_size(bar.min, vec2(bar.width() * ram_frac, 5.0)), Corner::Radius(3.0), pal.accent);
+        if smooth_ram > 0.01 {
+            p.fill(Rect::from_min_size(bar.min, vec2(bar.width() * smooth_ram, 5.0)), Corner::Radius(3.0), pal.accent);
         }
 
         p.text(vec2(x0, tel_r.min.y + 62.0), &k2, pal.muted);

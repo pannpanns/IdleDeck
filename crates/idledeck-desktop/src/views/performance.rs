@@ -9,7 +9,7 @@ use rust_glass::prelude::*;
 
 use crate::state::DeskApp;
 use crate::theme::Palette;
-use crate::widgets::{BtnVariant, deck_button, label_styled, label_wrapped, matte_card, segmented_row};
+use crate::widgets::{BtnVariant, animate_seeded, deck_button, label_styled, label_wrapped, matte_card, segmented_row};
 
 const FPS_PRESETS: [u32; 5] = [10, 15, 20, 30, 60];
 const FPS_LABELS: [&str; 5] = ["10", "15", "20", "30", "60"];
@@ -200,19 +200,19 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
                         app.set_theme(tid, ui.ctx);
                     }
 
+                    let hov = ui.ctx.animate_bool(r.id.with("hov"), r.hovered, Tuning::new(0.18, 1.0));
+                    let draw_r = Rect::from_min_size(r.rect.min - vec2(0.0, hov * 1.8), r.rect.size());
                     let mut p = ui.painter();
                     let border_col = if active {
                         pal.accent
-                    } else if r.hovered {
-                        pal.border_strong
                     } else {
-                        pal.border
+                        pal.border.lerp(pal.border_strong, hov)
                     };
-                    p.fill(r.rect, Corner::Radius(11.0), tp.bg);
-                    p.stroke(r.rect, Corner::Radius(11.0), if active { 2.0 } else { 1.0 }, border_col);
+                    p.fill(draw_r, Corner::Radius(11.0), tp.bg);
+                    p.stroke(draw_r, Corner::Radius(11.0), if active { 2.0 } else { 1.0 + hov * 0.5 }, border_col);
 
                     // Mini UI preview inside swatch: sidebar + 2 mini tiles + accent chip
-                    let inner = r.rect.shrink(8.0);
+                    let inner = draw_r.shrink(8.0);
                     let mini_sb = Rect::from_min_size(inner.min, vec2(22.0, 44.0));
                     p.fill(mini_sb, Corner::Radius(5.0), tp.sidebar);
                     p.stroke(mini_sb, Corner::Radius(5.0), 1.0, tp.border);
@@ -394,10 +394,11 @@ fn draw_update_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         if let UpdateStatus::Downloading { downloaded, total, .. } = &status {
             ui.space(4.0);
             let frac = if *total > 0 { (*downloaded as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.15 };
+            let smooth_frac = animate_seeded(ui.ctx, Id::new("upd_dl_bar"), frac, Tuning::new(0.28, 0.95));
             let bar = ui.allocate(vec2(iw, 6.0));
             ui.painter().fill(bar, Corner::Radius(3.0), pal.raised);
             ui.painter().fill(
-                Rect::from_min_size(bar.min, vec2(bar.width() * frac, 6.0)),
+                Rect::from_min_size(bar.min, vec2(bar.width() * smooth_frac, 6.0)),
                 Corner::Radius(3.0),
                 pal.accent,
             );

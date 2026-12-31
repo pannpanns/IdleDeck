@@ -143,10 +143,28 @@ impl DeskApp {
             || self.session_modal.open
             || self.install_apk.open
     }
+
+    fn current_view_key(&self) -> u32 {
+        let tab_num = match self.tab {
+            Tab::LiveGrid => 1,
+            Tab::Slots => 2,
+            Tab::Automation => 3,
+            Tab::Performance => 4,
+            Tab::AdbScrcpy => 5,
+        };
+        if let Some(slot_id) = self.focused_slot {
+            1000 + (slot_id.unsigned_abs() & 0xFFFF)
+        } else {
+            tab_num
+        }
+    }
 }
 
 impl App for DeskApp {
     fn setup(&mut self, ctx: &mut Context) {
+        self.last_view_key = self.current_view_key();
+        self.view_anim = Spring::new(0.0);
+        self.startup_anim = Spring::new(0.0);
         let waker = ctx.waker();
         let wake_fn: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             if let Some(w) = &waker {
@@ -187,6 +205,11 @@ impl App for DeskApp {
         if let Some(dev) = self.config.active_device().cloned() {
             self.send_action(ControllerAction::ConnectDevice(dev));
         }
+    }
+
+    fn sleep(&mut self, _ctx: &mut Context) {
+        self.brand_image = None;
+        self.textures.clear();
     }
 
     fn woken(&mut self, ctx: &mut Context) {
@@ -234,6 +257,23 @@ impl App for DeskApp {
             }
         }
 
+        // Smooth spring animations for startup reveal & tab/Full-View transitions
+        let view_key = self.current_view_key();
+        if view_key != self.last_view_key {
+            self.last_view_key = view_key;
+            self.view_anim = Spring::new(0.0);
+        }
+        let startup_tuning = ctx.tuning(Tuning::new(0.32, 0.94));
+        if self.startup_anim.step(1.0, startup_tuning, ctx.dt) {
+            ctx.request_repaint();
+        }
+        let view_tuning = ctx.tuning(Tuning::new(0.26, 0.92));
+        if self.view_anim.step(1.0, view_tuning, ctx.dt) {
+            ctx.request_repaint();
+        }
+        let vt = (self.view_anim.value * self.startup_anim.value).clamp(0.0, 1.0);
+        let slide_y = if self.config.reduce_motion { 0.0 } else { (1.0 - vt) * 10.0 };
+
         // Responsive Glass Sidebar / Collapsed Icon Rail
         let pad = 12.0;
         let collapsed = screen.width() < 780.0;
@@ -244,14 +284,15 @@ impl App for DeskApp {
         );
         views::draw_sidebar(self, ctx, pal, sb_rect, collapsed);
 
-        // Main Content Region
+        // Main Content Region with smooth spring entrance slide + fade
         let main_rect = Rect {
-            min: vec2(sb_rect.max.x + 14.0, screen.min.y + pad),
+            min: vec2(sb_rect.max.x + 14.0, screen.min.y + pad + slide_y),
             max: vec2((screen.max.x - pad).max(sb_rect.max.x + 120.0), (screen.max.y - pad).max(200.0)),
         };
 
         let focused = self.focused_slot;
         region(ctx, "idledeck_main", main_rect, |ui| {
+            ui.opacity = if self.config.reduce_motion { 1.0 } else { vt.max(0.05) };
             if let Some(slot_id) = focused {
                 views::full_view::draw(self, ui, pal, slot_id);
             } else {
@@ -277,7 +318,7 @@ impl App for DeskApp {
     }
 }
 
-fn load_window_icon() -> Option<WindowIcon> {
+pub(crate) fn load_window_icon() -> Option<WindowIcon> {
     const ICON_PNG: &[u8] = include_bytes!("../assets/idledeck-128.png");
     let img = image::load_from_memory(ICON_PNG).ok()?.to_rgba8();
     let (width, height) = img.dimensions();

@@ -337,8 +337,12 @@ fn draw_tiles(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 }
 
 fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, slot: &SlotSnapshot) {
-    ui.painter().fill(card_r, Corner::Radius(14.0), pal.card);
-    ui.painter().stroke(card_r, Corner::Radius(14.0), 1.0, pal.border);
+    let tile_hovered = ui.ctx.input.pointer.is_some_and(|pt| card_r.contains(pt));
+    let hov = ui.ctx.animate_bool(ui.make_id(("tile_hov", slot.slot_id)), tile_hovered, Tuning::new(0.18, 1.0));
+    let card_border = pal.border.lerp(pal.border_strong, hov);
+    let card_fill = pal.card.lerp(pal.raised, hov * 0.35);
+    ui.painter().fill(card_r, Corner::Radius(14.0), card_fill);
+    ui.painter().stroke(card_r, Corner::Radius(14.0), 1.0 + hov * 0.35, card_border);
 
     // 16:9 Stage area (supports direct scrcpy-like touch/drag/scroll when Kontrol Grid is active!)
     let stage_r = Rect::from_min_size(
