@@ -441,7 +441,7 @@ final class AplRaidTracker {
         int btnY0 = Math.min(h - 2, y1 + Math.round(h * 0.46f));
         int btnY1 = Math.min(h - 1, y1 + Math.round(h * 0.66f));
         int leftBlueHits = 0, leftRedHits = 0, leftTot = 0;
-        int rightRedHits = 0, rightTot = 0;
+        int rightBlueHits = 0, rightRedHits = 0, rightTot = 0;
         for (int y = btnY0; y <= btnY1; y += 2) {
             for (int x = Math.round(w * 0.33f); x <= Math.round(w * 0.50f); x += 4) {
                 int c = bmp.getPixel(x, y);
@@ -453,30 +453,42 @@ final class AplRaidTracker {
             for (int x = Math.round(w * 0.50f); x <= Math.round(w * 0.67f); x += 4) {
                 int c = bmp.getPixel(x, y);
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r < 115 && g > 115 && b > 175) rightBlueHits++;
                 if (r > 155 && g < 90 && b < 95) rightRedHits++;
                 rightTot++;
             }
         }
-        if (leftTot > 0 && rightTot > 0
-                && (leftBlueHits * 100 / leftTot) >= 12
-                && (rightRedHits * 100 / rightTot) >= 8) {
+        int leftBluePct = leftTot > 0 ? (leftBlueHits * 100 / leftTot) : 0;
+        int leftRedPct = leftTot > 0 ? (leftRedHits * 100 / leftTot) : 0;
+        int rightBluePct = rightTot > 0 ? (rightBlueHits * 100 / rightTot) : 0;
+        int rightRedPct = rightTot > 0 ? (rightRedHits * 100 / rightTot) : 0;
+
+        // 3a. Krampus Victory (Host: left BLUE 'LEAVE' + right RED 'STOP AUTO')
+        if (leftBluePct >= 12 && rightRedPct >= 8) {
             return new ModalDetection(RaidModalType.KRAMPUS_VICTORY, y0, y1);
         }
 
-        // 4. Standard Gear Raid Victory: Left RED 'STOP AUTO' + (headerConfirmedCleared OR full 1x1 cyan gem OR dark-purple modal interior)
-        if (leftTot > 0 && (leftRedHits * 100 / leftTot) >= 6) {
-            if (headerConfirmedCleared) {
-                return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
+        // Full 1x1 cyan scan inside reward area (small +2,244 gem = 25..40px; Krampus Card 1 gem = 150..1085px)
+        int cyan1x1 = 0;
+        for (int y = Math.min(h - 2, y1 + Math.round(h * 0.32f)); y <= Math.min(h - 1, y1 + Math.round(h * 0.52f)); y++) {
+            for (int x = Math.round(w * 0.26f); x <= Math.round(w * 0.52f); x++) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r < 115 && g > 140 && b > 195) cyan1x1++;
             }
-            int cyan1x1 = 0;
-            for (int y = Math.min(h - 2, y1 + Math.round(h * 0.32f)); y <= Math.min(h - 1, y1 + Math.round(h * 0.52f)); y++) {
-                for (int x = Math.round(w * 0.26f); x <= Math.round(w * 0.52f); x++) {
-                    int c = bmp.getPixel(x, y);
-                    int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                    if (r < 115 && g > 140 && b > 195) cyan1x1++;
-                }
-            }
-            if (cyan1x1 >= 10) {
+        }
+
+        // 3b. Krampus Victory (Party Member / Alt Account: NO red 'STOP AUTO' button — only centered BLUE 'LEAVE'!)
+        if ((leftBluePct >= 8 || rightBluePct >= 8) && cyan1x1 >= 80
+                && (headerConfirmedCleared || "KRAMPUS".equals(readRaidBossKey(bmp, y1)))) {
+            return new ModalDetection(RaidModalType.KRAMPUS_VICTORY, y0, y1);
+        }
+
+        // 4. Standard Gear Raid Victory:
+        //    - Host: Left RED 'STOP AUTO' + (headerConfirmedCleared OR cyan1x1 >= 10 OR dark-purple modal interior)
+        //    - Party Member / Alt Account: headerConfirmedCleared + cyan1x1 >= 10 (no red STOP AUTO button!)
+        if (leftRedPct >= 6) {
+            if (headerConfirmedCleared || cyan1x1 >= 10) {
                 return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
             }
             int purpHits = 0, purpTot = 0;
@@ -491,6 +503,11 @@ final class AplRaidTracker {
             if (purpTot > 0 && (purpHits * 100 / purpTot) >= 45) {
                 return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
             }
+        } else if (headerConfirmedCleared && cyan1x1 >= 10) {
+            if ("KRAMPUS".equals(readRaidBossKey(bmp, y1)) || cyan1x1 >= 120) {
+                return new ModalDetection(RaidModalType.KRAMPUS_VICTORY, y0, y1);
+            }
+            return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
         }
         return new ModalDetection(RaidModalType.NONE, y0, y1);
     }
@@ -658,26 +675,19 @@ final class AplRaidTracker {
                                 if (delta >= 100L && delta <= 5_000L) {
                                     if (acc.pendingDeltaForceExact) {
                                         if (acc.lastVerifiedKrampusGems <= 0) {
-                                            boolean agreedWithCard = (acc.pendingDeltaRun.gemsEarned == delta);
-                                            boolean agreedTwoRaids = (acc.pendingKrampusDelta == delta);
-                                            if (agreedWithCard || agreedTwoRaids) {
-                                                acc.lastVerifiedKrampusGems = delta;
-                                                acc.pendingKrampusDelta = -1L;
-                                            } else {
-                                                acc.pendingKrampusDelta = delta;
-                                            }
-                                            if (acc.pendingDeltaRun.gemsEarned == 0 || agreedTwoRaids) {
-                                                long oldEarned = acc.pendingDeltaRun.gemsEarned;
-                                                if (delta != oldEarned) {
-                                                    acc.pendingDeltaRun.gemsEarned = delta;
-                                                    if (acc.pendingDeltaDropLog != null) {
-                                                        acc.pendingDeltaDropLog.gemsEarned = delta;
-                                                    }
-                                                    acc.totalRaidGems += (delta - oldEarned);
-                                                    acc.lastRaidGems = delta;
-                                                    Log.i(TAG, "APL Raid #" + acc.pendingDeltaRun.raidNumber
-                                                            + " Gems exact HUD-delta: " + oldEarned + " -> +" + delta);
+                                            // Pixel-calibrated HUD delta is 100% exact -> lock & backfill Raid #1 immediately!
+                                            acc.lastVerifiedKrampusGems = delta;
+                                            acc.pendingKrampusDelta = -1L;
+                                            long oldEarned = acc.pendingDeltaRun.gemsEarned;
+                                            if (delta != oldEarned) {
+                                                acc.pendingDeltaRun.gemsEarned = delta;
+                                                if (acc.pendingDeltaDropLog != null) {
+                                                    acc.pendingDeltaDropLog.gemsEarned = delta;
                                                 }
+                                                acc.totalRaidGems += (delta - oldEarned);
+                                                acc.lastRaidGems = delta;
+                                                Log.i(TAG, "APL Raid #" + acc.pendingDeltaRun.raidNumber
+                                                        + " Gems exact HUD-delta locked: " + oldEarned + " -> +" + delta);
                                             }
                                         } else if (delta == acc.lastVerifiedKrampusGems) {
                                             acc.pendingKrampusDelta = -1L;
@@ -728,12 +738,15 @@ final class AplRaidTracker {
                 long earned;
                 HybridMatch match;
                 if (modalType == RaidModalType.KRAMPUS_VICTORY) {
-                    // Use exact HUD-delta-verified Krampus reward when locked (zero 4px OCR wobble!),
-                    // otherwise read Card 1 strictly and overwrite with exact HUD delta 2s after modal closes.
-                    long cardGems = readKrampusCard1Gems(bmp, modal.bannerBottomY);
-                    earned = acc.lastVerifiedKrampusGems > 0
-                            ? acc.lastVerifiedKrampusGems
-                            : Math.max(0L, cardGems);
+                    // When HUD baseline is already locked, defer Raid #1 to the 100%-exact HUD delta
+                    // (avoids 4px Card 1 OCR typos like 2499/1699 vs true 2409/1800!), then reuse locked value!
+                    if (acc.lastVerifiedKrampusGems > 0) {
+                        earned = acc.lastVerifiedKrampusGems;
+                    } else if (acc.blueGems >= 0) {
+                        earned = 0L;
+                    } else {
+                        earned = Math.max(0L, readKrampusCard1Gems(bmp, modal.bannerBottomY));
+                    }
                     match = parseKrampusReward(bmp, modal.bannerBottomY);
                 } else {
                     long baseRaidGems = readRaidClearedGems(bmp, modal.bannerBottomY);
