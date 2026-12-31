@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod apl_icons;
 mod i18n;
 mod modals;
 #[cfg(windows)]
@@ -286,6 +287,7 @@ impl App for DeskApp {
 
     fn sleep(&mut self, _ctx: &mut Context) {
         self.brand_image = None;
+        self.apl_icons.clear();
         self.textures.clear();
     }
 

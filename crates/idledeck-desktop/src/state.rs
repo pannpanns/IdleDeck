@@ -106,6 +106,8 @@ pub struct DeskApp {
     pub hold_stop: HoldState,
 
     pub brand_image: Option<ImageId>,
+    pub apl_icons: HashMap<&'static str, ImageId>,
+    pub edit_grid_layout: bool,
 
     // Live GPU textures keyed by slot_id + latest CPU RGBA snapshot for OCR scanning
     pub textures: HashMap<i32, FrameSlotTexture>,
@@ -190,6 +192,8 @@ impl DeskApp {
             keyboard_input: String::new(),
             hold_stop: HoldState::default(),
             brand_image: None,
+            apl_icons: HashMap::new(),
+            edit_grid_layout: false,
             textures: HashMap::new(),
             latest_frames_rgba: HashMap::new(),
             last_touch_coords: None,

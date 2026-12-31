@@ -141,6 +141,49 @@ final class LiveTexture extends TextureView implements TextureView.SurfaceTextur
         setTransform(transform);
     }
 
+    android.graphics.Bitmap captureCroppedBitmap(int maxDimLimit) {
+        if (!ready || !isAvailable() || w <= 0 || h <= 0) return null;
+        // Refresh content rect in raw (w x h) buffer coordinates before grabbing bitmap
+        RectF crop = new RectF(0, 0, w, h);
+        Display screen = displays.getDisplay(display);
+        if (screen != null && screen.isValid()) {
+            Point size = new Point();
+            screen.getRealSize(size);
+            if (size.x > 0 && size.y > 0) {
+                float scale = Math.min((float) w / size.x, (float) h / size.y);
+                crop.inset((w - size.x * scale) * 0.5f, (h - size.y * scale) * 0.5f);
+            }
+        } else if (content.width() > 1f && content.height() > 1f) {
+            crop.set(content);
+        }
+        // Request the raw SurfaceTexture buffer at its native (w x h) size so TextureView.getBitmap does NOT squash it
+        android.graphics.Bitmap raw = getBitmap(w, h);
+        if (raw == null) return null;
+        try {
+            int cx = Math.max(0, Math.min(w - 1, Math.round(crop.left)));
+            int cy = Math.max(0, Math.min(h - 1, Math.round(crop.top)));
+            int cw = Math.max(1, Math.min(w - cx, Math.round(crop.width())));
+            int ch = Math.max(1, Math.min(h - cy, Math.round(crop.height())));
+            android.graphics.Bitmap cropped = raw;
+            if (cx != 0 || cy != 0 || cw != w || ch != h) {
+                cropped = android.graphics.Bitmap.createBitmap(raw, cx, cy, cw, ch);
+                raw.recycle();
+            }
+            if (maxDimLimit > 0 && Math.max(cropped.getWidth(), cropped.getHeight()) > maxDimLimit) {
+                float s = (float) maxDimLimit / (float) Math.max(cropped.getWidth(), cropped.getHeight());
+                int nw = Math.max(1, Math.round(cropped.getWidth() * s));
+                int nh = Math.max(1, Math.round(cropped.getHeight() * s));
+                android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(cropped, nw, nh, true);
+                cropped.recycle();
+                return scaled;
+            }
+            return cropped;
+        } catch (Throwable ex) {
+            if (!raw.isRecycled()) raw.recycle();
+            return null;
+        }
+    }
+
     android.graphics.Rect captureBounds(int expected) {
         if (!ready || !isAvailable() || display != expected || !isShown() || getWidth()<1 || getHeight()<1) return null;
         RectF area = new RectF(content);

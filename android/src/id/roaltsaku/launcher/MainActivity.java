@@ -431,13 +431,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 try {
                     if (!isDestroyed() && t.image != null && t.image.isAvailable()) {
-                        int vw = t.image.getWidth();
-                        int vh = t.image.getHeight();
-                        if (vw > 0 && vh > 0) {
-                            int capW = maxWidth > 0 ? Math.min(vw, maxWidth) : vw;
-                            int capH = Math.max(1, Math.round((float) vh * capW / (float) vw));
-                            holder[0] = t.image.getBitmap(capW, capH);
-                        }
+                        holder[0] = t.image.captureCroppedBitmap(maxWidth);
                     }
                 } catch (Throwable ignored) {
                 } finally {
