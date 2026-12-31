@@ -1,13 +1,95 @@
-# IdleDeck Desktop
+# IdleDeck
 
-Native Rust Windows controller untuk mengelola multi-instance Android **IdleDeck** (Live Grid, Full View mouse/keyboard interaktif, Anti-AFK, Discord Webhook HD, Auto Trim, USB/ADB + `scrcpy` launcher, dan Terminal ADB bawaan).
+Native Rust Windows desktop controller and Android companion app for running, monitoring, and remotely controlling multi-instance Roblox sessions (up to 5 virtual displays) over local Wi-Fi or **Tailscale**, without requiring USB cables or `scrcpy`.
 
-## Fitur Utama
-- **Native GPU UI (`rust-glass` / `wgpu` DX12)**: ringan, modern, tanpa bloat Electron.
-- **5 Varian Tema Resmi**: `Modern Black Glass`, `True Black OLED`, `Graphite Slate`, `Forest Moss`, dan `Paper Light`.
-- **Live Grid & Full View Interaktif**: pantau 5 slot sekaligus, rename 1-klik (`Cloner (nama akun)`), tombol tahan 1,2 detik `Stop Semua`, dan klik/drag/ketik langsung ke layar virtual HP via Wi-Fi atau **Tailscale** (tanpa `scrcpy`).
-- **USB & ADB (`scrcpy`) + Terminal Interaktif**: scan perangkat kabel/wireless ADB, 1-klik buka/stop `scrcpy` (`-S`, `-w`, `--no-audio`), `Start Shizuku`, `Wireless 5555`, `Install APK`, dan konsol ADB langsung di dalam aplikasi.
-- **Mode Simulator Offline**: uji seluruh antarmuka dan alur klik di laptop sebelum menyambungkan ke HP asli.
+## Downloads
 
-## Build Otomatis (GitHub Actions)
-Setiap `push` ke branch `main` (atau klik **Run workflow** di tab **Actions**) otomatis menjalankan `cargo test --workspace` dan membangun `IdleDeck-Desktop-windows-x64.exe` yang siap diunduh di bagian **Artifacts**.
+Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest):
+
+| Platform | File | Notes |
+| :--- | :--- | :--- |
+| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.6.0/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
+| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.6.0/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
+| **Android (10+ / API 29+)** | [IdleDeck-Android-1.0.1.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.6.0/IdleDeck-Android-1.0.1.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required). |
+
+## Key Features
+
+- **Live Grid & Full View**: Monitor up to 5 virtual Roblox displays at once, rename accounts cleanly (`Slot (AccountName)`), trigger `Fit All` / `Join All` / `Recover`, hold `Stop All` (1.2s safety hold), and control any slot directly with mouse drag, scroll, and keyboard input.
+- **Live Phone Screen (`Ctrl+2`)**: Mirror and control the phone's full main screen (`Display 0`, portrait or landscape) remotely over Wi-Fi or Tailscale with `Back` / `Home` / `Recents` / `Notif` / `Wake` controls and 1-click shortcuts (`Update Roblox (Play Store)`, `IdleDeck`, `Tailscale`, `Shizuku`, `Phone Settings`).
+- **Automation & Monitoring**: Built-in Anti-AFK (Jump or Safe Tap), Auto-Reconnect, RAM Auto-Trim, Custom FPS Cap (`5-120`), real-time CPU/Battery temperature telemetry, and HD Discord Webhook reports.
+- **Bundled USB & ADB (`scrcpy`)**: Built-in `scrcpy` + `ADB` binaries with auto-refreshing device detection and an interactive ADB terminal (no manual path configuration required).
+- **5 Matched Themes & Bilingual UI**: `Modern Black Glass`, `True Black OLED`, `Graphite Slate`, `Forest Moss`, and `Paper Light`, plus instant switching between **English** (default) and **Bahasa Indonesia**.
+- **Built-in Auto-Updater**: Check and install new Windows releases directly from **Settings -> Updates**.
+
+---
+
+## How to Use
+
+### 1. Set Up Your Android Phone
+
+1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.0.1.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
+2. **Install & Start Shizuku (No Root Required)**:
+   - Install [Shizuku](https://shizuku.rikka.app/guide/setup/) on your phone.
+   - Enable **Developer Options** and **Wireless Debugging** (Android 11+), then pair and start Shizuku (or start it via USB ADB on Android 10).
+3. **Grant Shizuku Permission**:
+   - Open **IdleDeck** on your phone and grant Shizuku permission when prompted.
+   - The top status line will change to `Shizuku Ready`.
+4. **Sign In to Roblox (and Optional Cloners)**:
+   - Sign in to your primary Roblox app. IdleDeck never asks for or stores your Roblox password.
+   - For additional slots (up to 5 total), you may enable your phone's built-in **Dual Apps** feature or add optional cloner apps via **Slots -> + Clone App**.
+5. **Start the Remote Server**:
+   - Open **Settings -> Remote** inside IdleDeck Android.
+   - Tap **Start Remote Server**.
+   - Note your **Local Wi-Fi IP** (for same-network control) or **Tailscale IP** (for remote control from anywhere), the **WebSocket Port** (default `8765`), and the **6-digit Security PIN**.
+
+### 2. Set Up IdleDeck Desktop on Windows
+
+1. Download and run `IdleDeck-Setup-windows-x64.exe` (or run the portable `.exe`).
+2. Click **Add Phone Device** in the left sidebar.
+3. Choose **Tailscale** or **Local Wi-Fi**, give the device a name, and enter:
+   - **Host / IP**: The IP shown in IdleDeck Android (**Settings -> Remote**).
+   - **Port**: `8765` (default).
+   - **Security PIN**: The 6-digit PIN shown in IdleDeck Android.
+4. Click **Test & Save**, then **Connect**.
+
+### 3. Remote Control from Anywhere with Tailscale (Free)
+
+If your laptop and phone are on different networks (for example, controlling your home phone while away):
+
+1. Install **Tailscale** on both your [Windows PC](https://tailscale.com/download/windows) and your Android phone (Google Play Store), and sign in with the same account.
+2. Turn Tailscale **On** on both devices.
+3. In **IdleDeck Android -> Settings -> Remote**, tap **Refresh IPs** to view your `100.x.x.x` Tailscale IP, then use that IP in IdleDeck Desktop.
+
+> **Important Tip if Roblox Shows "Connection Error" While Tailscale Is Active:**
+> If your Android phone uses a custom **Private DNS** (such as `dns.adguard-dns.com`), Android can conflict with Tailscale's VPN DNS and block domain resolution for games. Fix this in one of two ways:
+> - **Recommended**: Open the **Tailscale** app on Android -> **Settings -> Split Tunneling** -> exclude **Roblox** (and any cloner apps), and turn off **Use Tailscale DNS**. Roblox traffic goes straight over Wi-Fi with zero VPN overhead while IdleDeck stays reachable over Tailscale.
+> - **Alternative**: In Android **Settings -> Private DNS**, switch from a custom hostname to **Automatic** or **Off**.
+
+### 4. Daily Controls in IdleDeck Desktop
+
+- **Live Grid (`Ctrl+1`)**: Click **Fit All** to open your slots into virtual displays, click any slot title to rename it, click directly inside a tile to tap/drag, or click **Full View** for full-screen mouse & keyboard control.
+- **Phone Screen (`Ctrl+2`)**: View and operate the entire phone screen remotely (ideal for updating Roblox in Play Store, checking Tailscale/Shizuku, or changing phone settings without `scrcpy`).
+- **Automation (`Ctrl+4`)**: Configure Anti-AFK intervals (`Off / 3m / 5m / 10m / 15m`) and HD Discord Webhook reports.
+- **Performance (`Ctrl+5`)**: Set custom FPS limits, Auto-Trim RAM intervals, and stream quality (`540p` to `Ultra HD`).
+- **USB & ADB (`Ctrl+6`)**: Launch bundled `scrcpy`, install APKs, or run ADB commands directly from the built-in terminal.
+- **Settings (`Ctrl+7`)**: Switch between 5 themes, check for desktop updates, or toggle language (**English** / **Bahasa Indonesia**).
+
+---
+
+## Privacy & Security
+
+- IdleDeck never collects Roblox credentials or sends telemetry to external servers.
+- All desktop-to-phone communication runs directly between your devices over your local Wi-Fi or your private Tailscale network and requires the 6-digit PIN configured on your phone.
+- Screenshots are captured and transmitted only while you actively view a live stream or when you explicitly enable Discord Webhook reporting.
+
+## Building from Source
+
+- **Desktop (Windows / Rust 2024)**:
+  ```powershell
+  cargo test --workspace
+  cargo build --release -p idledeck-desktop
+  ```
+- **Android (JDK 11+ & Android SDK 35 / Build-Tools 36.0.0)**:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File android\build.ps1
+  ```
