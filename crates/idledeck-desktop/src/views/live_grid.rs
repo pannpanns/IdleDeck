@@ -9,7 +9,7 @@ use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
 use crate::widgets::{
-    BtnVariant, deck_button, grid_columns, hold_stop_button, label_styled, label_wrapped, paint_dot,
+    BtnVariant, deck_button, grid_columns, hold_stop_button, label_styled, label_wrapped, matte_card, paint_dot,
 };
 
 pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
@@ -32,6 +32,8 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     draw_toolbar(app, ui, pal);
     ui.space(12.0);
     draw_tiles(app, ui, pal);
+    ui.space(14.0);
+    draw_bottom_log_card(app, ui, pal);
 }
 
 fn draw_onboarding(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
@@ -563,6 +565,131 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
             ui.add_enabled(slot.on_vd, |ui| {
                 if deck_button(ui, pal, "Full view", fv_var, Some(76.0), 32.0, None).clicked {
                     app.open_full_view(slot.slot_id);
+                }
+            });
+        });
+    });
+}
+
+fn draw_bottom_log_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+    let lang = app.lang();
+    let total_w = ui.available_width();
+    let total_mib = app.engine.total_ram_kib as f64 / 1024.0;
+    let ram_badge = if total_mib >= 1024.0 {
+        format!("RAM: {:.2} GiB", total_mib / 1024.0)
+    } else if total_mib > 0.0 {
+        format!("RAM: {:.0} MiB", total_mib)
+    } else {
+        "RAM: —".into()
+    };
+    let trim_badge = if app.engine.trim_seconds > 0 {
+        format!("Auto Trim: {}s", app.engine.trim_seconds)
+    } else {
+        tr(lang, "Auto Trim: Off", "Auto Trim: Mati").into()
+    };
+
+    matte_card(ui, pal, total_w, 14.0, |ui| {
+        let iw = ui.available_width();
+        let hdr = ui.allocate(vec2(iw, 34.0));
+        let hdr_id = ui.make_id("grid_log_hdr");
+        ui.in_rect(hdr_id, hdr, |ui| {
+            ui.horizontal(|ui| {
+                label_styled(
+                    ui,
+                    tr(lang, "Live Activity Log", "Log Aktivitas Live"),
+                    14.0,
+                    Weight::Bold,
+                    pal.text,
+                );
+                ui.space(8.0);
+                label_styled(ui, &format!("{ram_badge}  ·  {trim_badge}"), 11.5, Weight::Medium, pal.muted);
+
+                let btns_w = 114.0 + 96.0 + 8.0;
+                let spacer = (ui.available_width() - btns_w).max(12.0);
+                ui.space(spacer);
+
+                if deck_button(
+                    ui,
+                    pal,
+                    tr(lang, "Trim Now", "Trim RAM"),
+                    BtnVariant::Primary,
+                    Some(114.0),
+                    32.0,
+                    Some(Icon::Flash),
+                )
+                .clicked
+                {
+                    app.send_cmd(ClientMessage::TrimAll);
+                    ui.ctx.toast(
+                        Some(Icon::Check),
+                        tr(lang, "RAM Trim sent to all active slots", "Perintah Trim RAM dikirim ke semua slot aktif"),
+                    );
+                }
+
+                if deck_button(
+                    ui,
+                    pal,
+                    tr(lang, "Copy Log", "Salin Log"),
+                    BtnVariant::Secondary,
+                    Some(96.0),
+                    32.0,
+                    Some(Icon::Copy),
+                )
+                .clicked
+                {
+                    let all = app.engine.history.join("\n");
+                    if all.is_empty() {
+                        ui.ctx.toast(Some(Icon::Info), tr(lang, "No logs to copy yet", "Belum ada log untuk disalin"));
+                    } else {
+                        ui.ctx.copy_text(all);
+                        ui.ctx.toast(Some(Icon::Check), tr(lang, "Logs copied to clipboard", "Log disalin ke clipboard"));
+                    }
+                }
+            });
+        });
+
+        ui.space(8.0);
+        let box_h = 164.0;
+        let log_rect = ui.allocate(vec2(iw, box_h));
+        ui.painter().fill(log_rect, Corner::Radius(10.0), pal.input);
+        ui.painter().stroke(log_rect, Corner::Radius(10.0), 1.0, pal.border);
+
+        let logs = app.engine.history.clone();
+        ui.in_rect("grid_log_box", log_rect.shrink(10.0), |ui| {
+            ScrollArea::new().id("grid_logs_scroll").height(box_h - 20.0).show(ui, |ui| {
+                if logs.is_empty() {
+                    label_wrapped(
+                        ui,
+                        tr(
+                            lang,
+                            "No activity logs yet. Click Trim Now or Fit All to see live RAM trims, recovery, reconnect, and webhook events here.",
+                            "Belum ada catatan aktivitas. Klik Trim RAM atau Fit All untuk melihat log trim RAM, pulih, reconnect, dan webhook secara live di sini.",
+                        ),
+                        12.0,
+                        Weight::Regular,
+                        pal.faint,
+                    );
+                } else {
+                    let line_w = ui.available_width().max(80.0);
+                    let st = TextStyle::new(11.5).mono().wrap(line_w);
+                    for line in &logs {
+                        let low = line.to_ascii_lowercase();
+                        let col = if low.contains("fail") || low.contains("gagal") || low.contains("error") {
+                            pal.danger
+                        } else if low.contains("trim")
+                            || low.contains("sent")
+                            || low.contains("active")
+                            || low.contains("terkirim")
+                            || low.contains("selesai")
+                        {
+                            pal.success
+                        } else {
+                            pal.secondary
+                        };
+                        let l = ui.layout_text(line, &st);
+                        let r = ui.allocate(vec2(line_w, l.size.y));
+                        ui.painter().text(r.min, &l, col);
+                    }
                 }
             });
         });
