@@ -225,7 +225,7 @@ final class AplRaidTracker {
         final Map<String, Integer> items = new LinkedHashMap<>();
         final List<RaidRun> raidRuns = new ArrayList<>();
 
-        // Transient temporal-stability filter, HUD drift resync, & post-raid HUD delta backfill
+        // Transient temporal-stability filter, HUD drift resync, & exact post-raid HUD delta verification
         long pendingGems = -1L;
         int pendingCount = 0;
         long lastHudResyncMs = 0L;
@@ -233,6 +233,8 @@ final class AplRaidTracker {
         DropLog pendingDeltaDropLog = null;
         long pendingDeltaBaseGems = -1L;
         long pendingDeltaAtMs = 0L;
+        boolean pendingDeltaForceExact = false;
+        long lastVerifiedKrampusGems = -1L;
     }
 
     private final Object lock = new Object();
@@ -598,6 +600,17 @@ final class AplRaidTracker {
                     acc.pendingGems = -1L;
                     acc.pendingCount = 0;
                     acc.lastScanHms = ts;
+                    if (acc.pendingDeltaRun != null && acc.pendingDeltaBaseGems >= 0
+                            && (nowMs - acc.pendingDeltaAtMs) <= 22_000L) {
+                        long delta = hudGems - acc.pendingDeltaBaseGems;
+                        if (acc.pendingDeltaForceExact && delta >= 100L && delta <= 12_000L) {
+                            acc.lastVerifiedKrampusGems = delta;
+                        }
+                        acc.pendingDeltaRun = null;
+                        acc.pendingDeltaDropLog = null;
+                        acc.pendingDeltaBaseGems = -1L;
+                        acc.pendingDeltaForceExact = false;
+                    }
                 } else {
                     // Anti-glitch 2-frame EXACT consensus: rejects any 1-frame OCR typo like 20,007,361 -> 20,000,000!
                     boolean plausible = isPlausibleGemChange(acc.blueGems, hudGems);
@@ -617,24 +630,34 @@ final class AplRaidTracker {
                         changed = (hudGems != prevGems);
                         if (changed) {
                             Log.i(TAG, "APL Gems sync slot=" + slotId + " " + prevGems + " -> " + hudGems);
-                            // Post-raid HUD delta backfill: captures exact Krampus +2,400 (or any boost/VIP)
-                            // even when 4px Krampus Card 1 digits were too small to OCR cleanly on 640x360!
-                            if (acc.pendingDeltaRun != null && acc.pendingDeltaRun.gemsEarned == 0
+                            // Exact post-raid HUD delta verification:
+                            // For Krampus (no gear auto-salvage), newHudGems - preRaidBaseGems is 100% exact
+                            // (eliminates 4px OCR wobble like 2,224/2,042/2,446/4,244 -> exact 2,244!).
+                            if (acc.pendingDeltaRun != null
                                     && acc.pendingDeltaBaseGems >= 0
                                     && (nowMs - acc.pendingDeltaAtMs) <= 22_000L) {
                                 long delta = hudGems - acc.pendingDeltaBaseGems;
-                                if (delta >= 100L && delta <= 25_000L) {
-                                    acc.pendingDeltaRun.gemsEarned = delta;
-                                    if (acc.pendingDeltaDropLog != null) {
-                                        acc.pendingDeltaDropLog.gemsEarned = delta;
+                                if (delta >= 100L && delta <= 12_000L
+                                        && (acc.pendingDeltaForceExact || acc.pendingDeltaRun.gemsEarned == 0)) {
+                                    long oldEarned = acc.pendingDeltaRun.gemsEarned;
+                                    if (delta != oldEarned) {
+                                        acc.pendingDeltaRun.gemsEarned = delta;
+                                        if (acc.pendingDeltaDropLog != null) {
+                                            acc.pendingDeltaDropLog.gemsEarned = delta;
+                                        }
+                                        acc.totalRaidGems += (delta - oldEarned);
+                                        acc.lastRaidGems = delta;
+                                        Log.i(TAG, "APL Raid #" + acc.pendingDeltaRun.raidNumber
+                                                + " Gems exact HUD-delta: " + oldEarned + " -> +" + delta);
                                     }
-                                    acc.totalRaidGems += delta;
-                                    acc.lastRaidGems = delta;
-                                    Log.i(TAG, "APL Raid #" + acc.pendingDeltaRun.raidNumber + " Gems backfilled via HUD delta: +" + delta);
+                                    if (acc.pendingDeltaForceExact) {
+                                        acc.lastVerifiedKrampusGems = delta;
+                                    }
                                 }
                                 acc.pendingDeltaRun = null;
                                 acc.pendingDeltaDropLog = null;
                                 acc.pendingDeltaBaseGems = -1L;
+                                acc.pendingDeltaForceExact = false;
                             }
                         }
                     }
@@ -652,7 +675,12 @@ final class AplRaidTracker {
                 long earned;
                 HybridMatch match;
                 if (modalType == RaidModalType.KRAMPUS_VICTORY) {
-                    earned = Math.max(0L, readKrampusCard1Gems(bmp, modal.bannerBottomY));
+                    // Use exact HUD-delta-verified Krampus reward when locked (zero 4px OCR wobble!),
+                    // otherwise read Card 1 strictly and overwrite with exact HUD delta 2s after modal closes.
+                    long cardGems = readKrampusCard1Gems(bmp, modal.bannerBottomY);
+                    earned = acc.lastVerifiedKrampusGems > 0
+                            ? acc.lastVerifiedKrampusGems
+                            : Math.max(0L, cardGems);
                     match = parseKrampusReward(bmp, modal.bannerBottomY);
                 } else {
                     long baseRaidGems = readRaidClearedGems(bmp, modal.bannerBottomY);
@@ -670,6 +698,7 @@ final class AplRaidTracker {
                     // Edge transition false -> true: immediately log new raid!
                     ps.inPopup = true;
                     ps.lastTriggerMs = nowMs;
+                    long preRaidBaseGems = acc.blueGems;
 
                     acc.raidClears++;
                     if (earned > 0) {
@@ -721,15 +750,18 @@ final class AplRaidTracker {
                     ps.activeItemQty = matchedQty;
                     ps.bestHybridScore = matchScore;
                     ps.rareAlertSent = false;
-                    if (earned == 0 && acc.blueGems >= 0) {
+                    boolean isKrampus = (modalType == RaidModalType.KRAMPUS_VICTORY);
+                    if ((isKrampus || earned == 0) && preRaidBaseGems >= 0) {
                         acc.pendingDeltaRun = run;
                         acc.pendingDeltaDropLog = dl;
-                        acc.pendingDeltaBaseGems = acc.blueGems;
+                        acc.pendingDeltaBaseGems = preRaidBaseGems;
                         acc.pendingDeltaAtMs = nowMs;
+                        acc.pendingDeltaForceExact = isKrampus;
                     } else {
                         acc.pendingDeltaRun = null;
                         acc.pendingDeltaDropLog = null;
                         acc.pendingDeltaBaseGems = -1L;
+                        acc.pendingDeltaForceExact = false;
                     }
                     maybeSendRareDropAlertLocked(acc, run, ps);
 
@@ -743,15 +775,14 @@ final class AplRaidTracker {
                     changed = false;
                 } else if (ps.inPopup && ps.activeRun != null) {
                     // Multi-frame confirmation while the SAME RAID CLEARED! modal stays visible:
-                    // rescues frame-1 animation blur without double-counting!
+                    // Only fill Gems if frame-1 missed (gemsEarned == 0), never wobble an already-good value!
                     boolean upgraded = false;
-                    if (earned > ps.activeRun.gemsEarned && (ps.activeRun.gemsEarned == 0 || earned <= ps.activeRun.gemsEarned + 250)) {
-                        long deltaG = earned - ps.activeRun.gemsEarned;
+                    if (ps.activeRun.gemsEarned == 0 && earned > 0) {
                         ps.activeRun.gemsEarned = earned;
                         if (ps.activeDropLog != null) ps.activeDropLog.gemsEarned = earned;
-                        acc.totalRaidGems += deltaG;
+                        acc.totalRaidGems += earned;
                         acc.lastRaidGems = earned;
-                        if (acc.blueGems >= 0) acc.blueGems += deltaG;
+                        if (acc.blueGems >= 0) acc.blueGems += earned;
                         upgraded = true;
                     }
                     if (matchedItem != null && matchedQty > 0
@@ -870,6 +901,11 @@ final class AplRaidTracker {
                 acc.lastRaidGems = -1L;
                 acc.items.clear();
                 acc.raidRuns.clear();
+                acc.pendingDeltaRun = null;
+                acc.pendingDeltaDropLog = null;
+                acc.pendingDeltaBaseGems = -1L;
+                acc.pendingDeltaForceExact = false;
+                acc.lastVerifiedKrampusGems = -1L;
             }
             dropLog.clear();
             popupStates.clear();
@@ -1169,8 +1205,8 @@ final class AplRaidTracker {
         int x1 = Math.min(w - 1, bx1 + Math.round(w * 0.145f));
         int y0 = Math.max(0, by0 - 1);
         int y1 = Math.min(h - 1, by1 + Math.max(5, h / 72));
-        // Use cyanMode=true + expectLeadingPlus=true so leading '+' NEVER turns +2,244 into 22,244!
-        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, true, 0.48f, 0.56f, 4, false, true, true);
+        // Use cyanMode=true + expectLeadingPlus=true + rejectOnBadDigit=true for crisp exact +2,244!
+        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, true, 0.48f, 0.58f, 4, true, true, true);
         return (v >= 50 && v <= 12000) ? v : -1L;
     }
 
@@ -1209,17 +1245,36 @@ final class AplRaidTracker {
     }
 
     /**
-     * Reads "+2,400 GEMS" (or +200/+600/+1,500) strictly inside Card 1 (x=25.2%..36.2%) of the
-     * Krampus 4-card RAID CLEARED! screen, isolating the exact bright white text row band.
+     * Reads "+2,244 GEMS" / "+2,400 GEMS" from Card 1 of BOTH 3-card AND 4-card Krampus RAID CLEARED!
+     * Dynamically centers on Card 1's giant cyan Blue Gem icon (x=24%..45%, y=bannerBottomY+20%..34%),
+     * and enforces strict per-digit confidence so blurry 4px digits defer cleanly to exact HUD delta!
      */
     private long readKrampusCard1Gems(Bitmap bmp, int bannerBottomY) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        int x0 = Math.round(w * 0.252f);
-        int x1 = Math.round(w * 0.362f);
+        int gy0 = Math.min(h - 6, bannerBottomY + Math.round(h * 0.20f));
+        int gy1 = Math.min(h - 1, bannerBottomY + Math.round(h * 0.34f));
+        int gxMin = Math.round(w * 0.24f);
+        int gxMax = Math.round(w * 0.45f);
+        long sumX = 0L;
+        int cnt = 0;
+        for (int y = gy0; y <= gy1; y++) {
+            for (int x = gxMin; x <= gxMax; x++) {
+                int c = bmp.getPixel(x, y);
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r < 115 && g > 140 && b > 195) {
+                    sumX += x;
+                    cnt++;
+                }
+            }
+        }
+        int cx = (cnt >= 20) ? (int) (sumX / cnt) : Math.round(w * 0.305f);
+        int halfW = Math.round(w * 0.068f);
+        int x0 = Math.max(Math.round(w * 0.24f), cx - halfW);
+        int x1 = Math.min(Math.round(w * 0.46f), cx + halfW);
         int yStart = Math.min(h - 6, bannerBottomY + Math.round(h * 0.31f));
         int yEnd = Math.min(h - 1, bannerBottomY + Math.round(h * 0.42f));
         int[] band = findWhiteTextBand(bmp, x0, yStart, x1, yEnd);
-        long v = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.42f, 0.54f, 3, false, false, true);
+        long v = readPixelDigitsStrict(bmp, x0, band[0], x1, band[1], true, 0.45f, 0.62f, 4, true, false, true);
         if (v >= 50 && v <= 12000) return v;
         return -1L;
     }
