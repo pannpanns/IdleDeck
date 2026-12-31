@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 
@@ -20,6 +20,7 @@ futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 base64 = "0.22"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.dev.package."*"]
 opt-level = 2
@@ -28,3 +29,4 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+panic = "abort"

@@ -237,13 +237,56 @@ pub fn segmented_row(
     picked
 }
 
-/// Paints a bordered matte container card and runs inner UI with clean padding.
-pub fn matte_card(ui: &mut Ui, pal: Palette, width: f32, height: f32, radius: f32, f: impl FnOnce(&mut Ui)) {
-    let rect = ui.allocate(vec2(width, height));
+/// Paints a bordered matte container card that automatically measures its exact content
+/// height so inner buttons, toggles, and captions never spill outside the border.
+pub fn matte_card(ui: &mut Ui, pal: Palette, width: f32, radius: f32, f: impl FnOnce(&mut Ui)) {
+    let id = ui.next_id();
+    let h_key = id.with("card_h");
+    let pad = 18.0;
+    let prev_h = ui.ctx.try_get::<f32>(h_key).unwrap_or(120.0);
+    let start = ui.next_pos();
+    let rect = Rect::from_min_size(start, vec2(width, prev_h));
     ui.painter().fill(rect, Corner::Radius(radius), pal.card);
     ui.painter().stroke(rect, Corner::Radius(radius), 1.0, pal.border);
+
+    let inner = Rect::from_min_size(
+        start + vec2(pad, pad),
+        vec2((width - pad * 2.0).max(20.0), 1.0e5),
+    );
+    let (_, used) = ui.in_rect_sized(id, inner, f);
+    let needed_h = (used.y + pad * 2.0).max(56.0);
+    if (needed_h - prev_h).abs() > 0.5 {
+        ui.ctx.set(h_key, needed_h);
+        ui.ctx.request_relayout();
+    }
+    ui.allocate(vec2(width, needed_h));
+}
+
+/// Top-aligned 2-column layout (unlike `Ui::horizontal`, both columns always start at the exact same top Y).
+pub fn two_columns_top(
+    ui: &mut Ui,
+    total_w: f32,
+    left_frac: f32,
+    gap: f32,
+    left_fn: impl FnOnce(&mut Ui, f32),
+    right_fn: impl FnOnce(&mut Ui, f32),
+) {
     let id = ui.next_id();
-    ui.in_rect(id, rect.shrink(16.0), f);
+    let left_w = ((total_w - gap) * left_frac).floor().max(240.0);
+    let right_w = (total_w - gap - left_w).floor().max(240.0);
+    let start = ui.next_pos();
+
+    let (_, used_l) = ui.in_rect_sized(
+        id.with("col_l"),
+        Rect::from_min_size(start, vec2(left_w, 1.0e5)),
+        |ui| left_fn(ui, left_w),
+    );
+    let (_, used_r) = ui.in_rect_sized(
+        id.with("col_r"),
+        Rect::from_min_size(start + vec2(left_w + gap, 0.0), vec2(right_w, 1.0e5)),
+        |ui| right_fn(ui, right_w),
+    );
+    ui.allocate(vec2(total_w, used_l.y.max(used_r.y)));
 }
 
 /// Paints a crisp status dot (only for real live/offline state, zero glow or pulse).

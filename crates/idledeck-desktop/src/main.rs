@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod modals;
+#[cfg(windows)]
+mod setup;
 mod state;
 mod theme;
 mod views;
@@ -97,14 +99,20 @@ impl DeskApp {
                 }
                 AdbEvent::Line(line) => {
                     self.adb_console.push(line);
-                    if self.adb_console.len() > 400 {
-                        let excess = self.adb_console.len() - 400;
+                    if self.adb_console.len() > 250 {
+                        let excess = self.adb_console.len() - 250;
                         self.adb_console.drain(0..excess);
                     }
                 }
                 AdbEvent::ScrcpyState { running, summary, .. } => {
                     self.scrcpy_running = running;
                     self.scrcpy_summary = summary;
+                }
+                AdbEvent::BinariesReady { adb_path, scrcpy_path, bundled } => {
+                    self.config.scrcpy.adb_path = adb_path;
+                    self.config.scrcpy.scrcpy_path = scrcpy_path;
+                    self.bundled_scrcpy_ready = bundled;
+                    self.save_config(ctx);
                 }
                 AdbEvent::Toast { message, is_error } => {
                     let ic = if is_error { Icon::Warning } else { Icon::Check };
@@ -151,6 +159,7 @@ impl DeskApp {
             Tab::Automation => 3,
             Tab::Performance => 4,
             Tab::AdbScrcpy => 5,
+            Tab::Settings => 6,
         };
         if let Some(slot_id) = self.focused_slot {
             1000 + (slot_id.unsigned_abs() & 0xFFFF)
@@ -162,6 +171,8 @@ impl DeskApp {
 
 impl App for DeskApp {
     fn setup(&mut self, ctx: &mut Context) {
+        // Reduced glass render-target cost cuts GPU/VRAM overhead cleanly like Rustify
+        ctx.quality = Quality::Reduced;
         self.last_view_key = self.current_view_key();
         self.view_anim = Spring::new(0.0);
         self.startup_anim = Spring::new(0.0);
@@ -181,6 +192,7 @@ impl App for DeskApp {
         let adb_tx = AdbWorker::spawn(
             self.config.scrcpy.adb_path.clone(),
             self.config.scrcpy.scrcpy_path.clone(),
+            bundled_scrcpy_zip(),
             adb_ev_tx,
             Arc::clone(&wake_fn),
         );
@@ -247,6 +259,8 @@ impl App for DeskApp {
                     Some(Tab::Performance)
                 } else if ctx.input.take_key(Key::Char('5')) {
                     Some(Tab::AdbScrcpy)
+                } else if ctx.input.take_key(Key::Char('6')) {
+                    Some(Tab::Settings)
                 } else {
                     None
                 };
@@ -303,6 +317,7 @@ impl App for DeskApp {
                         Tab::Automation => views::automation::draw(ui, self, pal),
                         Tab::Performance => views::performance::draw(ui, self, pal),
                         Tab::AdbScrcpy => views::adb_scrcpy::draw(ui, self, pal),
+                        Tab::Settings => views::settings::draw(ui, self, pal),
                     });
                 });
             }
@@ -318,6 +333,17 @@ impl App for DeskApp {
     }
 }
 
+fn bundled_scrcpy_zip() -> Option<&'static [u8]> {
+    #[cfg(bundled_scrcpy)]
+    {
+        Some(include_bytes!("../assets/scrcpy-win64.zip"))
+    }
+    #[cfg(not(bundled_scrcpy))]
+    {
+        None
+    }
+}
+
 pub(crate) fn load_window_icon() -> Option<WindowIcon> {
     const ICON_PNG: &[u8] = include_bytes!("../assets/idledeck-128.png");
     let img = image::load_from_memory(ICON_PNG).ok()?.to_rgba8();
@@ -330,11 +356,17 @@ pub(crate) fn load_window_icon() -> Option<WindowIcon> {
 }
 
 fn main() -> Result<(), String> {
+    #[cfg(windows)]
+    if let Some(res) = setup::startup() {
+        return res;
+    }
+
     let opts = Options {
         title: "IdleDeck Desktop".into(),
         app_id: "idledeck.desktop".into(),
         size: (1280.0, 800.0),
         min_size: (680.0, 480.0),
+        low_power: true,
         icon: load_window_icon(),
         title_bar_follows_theme: true,
         ..Options::default()

@@ -168,18 +168,22 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
 
     let kb_id = ui.make_id("fv_keyboard_bar");
     let mut text_field_focused = false;
+    // Detect Enter BEFORE single-line TextEdit consumes Key::Enter and clears focus
+    let enter_hit = app.kb_input_focused && ui.ctx.input.key(Key::Enter);
+    let mut kb_field_id = None;
     ui.in_rect(kb_id, kb_r.shrink2(vec2(10.0, 9.0)), |ui| {
         ui.horizontal(|ui| {
             let btns_w = 72.0 + 112.0 + 70.0 + 74.0 + 4.0 * 8.0;
             let field_w = (ui.available_width() - btns_w).max(160.0);
             let field = ui.add(
                 TextEdit::new(&mut app.keyboard_input)
-                    .hint("Ketik teks atau username untuk dikirim ke slot ini...")
+                    .hint("Ketik teks atau username lalu Enter untuk dikirim ke slot ini...")
                     .width(field_w)
                     .corner(9.0),
             );
-            text_field_focused = field.focused;
-            let enter_hit = field.focused && ui.ctx.input.take_key(Key::Enter);
+            kb_field_id = Some(field.id);
+            text_field_focused = field.focused || enter_hit;
+            app.kb_input_focused = field.focused;
 
             if deck_button(ui, pal, "Kirim", BtnVariant::Secondary, Some(72.0), 36.0, None).clicked
                 && !app.keyboard_input.trim().is_empty()
@@ -192,6 +196,12 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             {
                 let txt = std::mem::take(&mut app.keyboard_input);
                 app.send_cmd(ClientMessage::SendInput { slot_id, command: format!("typeenter:{txt}") });
+                if enter_hit
+                    && let Some(id) = kb_field_id
+                {
+                    ui.ctx.set_focus(Some(id));
+                    app.kb_input_focused = true;
+                }
             }
             if deck_button(ui, pal, "Space", BtnVariant::Secondary, Some(70.0), 36.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id, command: "key:62".into() });

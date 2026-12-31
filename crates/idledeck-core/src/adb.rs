@@ -36,6 +36,7 @@ pub enum AdbEvent {
     DevicesUpdated(Vec<AdbDevice>),
     Line(ConsoleLine),
     ScrcpyState { running: bool, pid: Option<u32>, summary: String },
+    BinariesReady { adb_path: String, scrcpy_path: String, bundled: bool },
     Toast { message: String, is_error: bool },
 }
 
@@ -117,6 +118,7 @@ pub struct AdbWorker {
     adb_path: String,
     scrcpy_path: String,
     scrcpy_child: Option<Child>,
+    last_devices: Vec<AdbDevice>,
     ev_tx: mpsc::UnboundedSender<AdbEvent>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
@@ -125,6 +127,7 @@ impl AdbWorker {
     pub fn spawn(
         adb_path: String,
         scrcpy_path: String,
+        bundled_zip: Option<&'static [u8]>,
         ev_tx: mpsc::UnboundedSender<AdbEvent>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> mpsc::UnboundedSender<AdbRequest> {
@@ -134,12 +137,59 @@ impl AdbWorker {
                 adb_path,
                 scrcpy_path,
                 scrcpy_child: None,
+                last_devices: Vec::new(),
                 ev_tx,
                 wake,
             };
-            worker.scan_devices().await;
-            while let Some(req) = req_rx.recv().await {
-                worker.handle(req).await;
+
+            // Extract bundled scrcpy + adb lazily on a blocking thread (zero startup lag!)
+            if let Some(zip_bytes) = bundled_zip {
+                let res = tokio::task::spawn_blocking(move || {
+                    crate::config::ensure_bundled_scrcpy_extracted(zip_bytes)
+                })
+                .await;
+                if let Ok(Ok((adb_p, scrcpy_p))) = res {
+                    let adb_s = adb_p.to_string_lossy().into_owned();
+                    let scr_s = scrcpy_p.to_string_lossy().into_owned();
+                    let use_adb = worker.adb_path.trim().is_empty()
+                        || worker.adb_path.eq_ignore_ascii_case("adb")
+                        || worker.adb_path.eq_ignore_ascii_case("adb.exe")
+                        || !std::path::Path::new(&worker.adb_path).exists();
+                    let use_scr = worker.scrcpy_path.trim().is_empty()
+                        || worker.scrcpy_path.eq_ignore_ascii_case("scrcpy")
+                        || worker.scrcpy_path.eq_ignore_ascii_case("scrcpy.exe")
+                        || !std::path::Path::new(&worker.scrcpy_path).exists();
+                    if use_adb {
+                        worker.adb_path = adb_s.clone();
+                    }
+                    if use_scr {
+                        worker.scrcpy_path = scr_s.clone();
+                    }
+                    worker.emit(AdbEvent::BinariesReady {
+                        adb_path: worker.adb_path.clone(),
+                        scrcpy_path: worker.scrcpy_path.clone(),
+                        bundled: true,
+                    });
+                }
+            }
+
+            worker.scan_devices_quiet().await;
+
+            // Background auto-refresh every 3s so USB plug-in / adb connect is detected automatically
+            let mut poll_tick = tokio::time::interval(std::time::Duration::from_secs(3));
+            poll_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+            loop {
+                tokio::select! {
+                    maybe_req = req_rx.recv() => {
+                        let Some(req) = maybe_req else { break; };
+                        worker.handle(req).await;
+                    }
+                    _ = poll_tick.tick() => {
+                        worker.poll_scrcpy_child();
+                        worker.scan_devices_quiet().await;
+                    }
+                }
             }
             worker.stop_scrcpy().await;
         });
@@ -185,7 +235,7 @@ impl AdbWorker {
         }
     }
 
-    async fn scan_devices(&self) {
+    async fn scan_devices(&mut self) {
         self.line(ConsoleKind::Command, "$ adb devices -l");
         let args = vec!["devices".into(), "-l".into()];
         match self.run_adb_capture(&args).await {
@@ -201,12 +251,40 @@ impl AdbWorker {
                 if list.is_empty() {
                     self.line(ConsoleKind::Output, "Belum ada perangkat ADB terdeteksi.");
                 }
+                self.last_devices = list.clone();
                 self.emit(AdbEvent::DevicesUpdated(list));
             }
             Err(e) => {
                 self.line(ConsoleKind::Error, e);
+                self.last_devices.clear();
                 self.emit(AdbEvent::DevicesUpdated(Vec::new()));
             }
+        }
+    }
+
+    /// Silent background scan that updates the UI immediately whenever USB/Wireless devices change,
+    /// without spamming the interactive terminal log.
+    async fn scan_devices_quiet(&mut self) {
+        let args = vec!["devices".into(), "-l".into()];
+        if let Ok(out) = self.run_adb_capture(&args).await {
+            let list = parse_adb_devices(&out);
+            if list != self.last_devices {
+                self.last_devices = list.clone();
+                self.emit(AdbEvent::DevicesUpdated(list));
+            }
+        }
+    }
+
+    fn poll_scrcpy_child(&mut self) {
+        if let Some(child) = self.scrcpy_child.as_mut()
+            && let Ok(Some(_)) = child.try_wait()
+        {
+            self.scrcpy_child = None;
+            self.emit(AdbEvent::ScrcpyState {
+                running: false,
+                pid: None,
+                summary: "Tidak berjalan".into(),
+            });
         }
     }
 
@@ -224,17 +302,7 @@ impl AdbWorker {
     }
 
     async fn handle(&mut self, req: AdbRequest) {
-        // Check if scrcpy exited on its own
-        if let Some(child) = self.scrcpy_child.as_mut()
-            && let Ok(Some(_)) = child.try_wait()
-        {
-            self.scrcpy_child = None;
-            self.emit(AdbEvent::ScrcpyState {
-                running: false,
-                pid: None,
-                summary: "Tidak berjalan".into(),
-            });
-        }
+        self.poll_scrcpy_child();
 
         match req {
             AdbRequest::UpdateBinaries { adb_path, scrcpy_path } => {
@@ -408,11 +476,16 @@ impl AdbWorker {
                     tokens.remove(0);
                 }
                 let mut args = Vec::new();
+                let first_tok = tokens.first().map(|s| s.as_str()).unwrap_or("");
+                let triggers_rescan = matches!(
+                    first_tok,
+                    "connect" | "disconnect" | "pair" | "tcpip" | "usb" | "devices" | "kill-server" | "start-server"
+                );
                 let has_serial_flag = tokens.iter().any(|t| t == "-s");
                 if !has_serial_flag
                     && let Some(ser) = serial
                     && !ser.is_empty()
-                    && tokens.first().is_some_and(|t| !matches!(t.as_str(), "devices" | "connect" | "disconnect" | "kill-server" | "start-server"))
+                    && !matches!(first_tok, "devices" | "connect" | "disconnect" | "pair" | "kill-server" | "start-server")
                 {
                     args.push("-s".into());
                     args.push(ser);
@@ -427,6 +500,9 @@ impl AdbWorker {
                             for l in out.lines().take(120) {
                                 self.line(ConsoleKind::Output, l);
                             }
+                        }
+                        if triggers_rescan {
+                            self.scan_devices_quiet().await;
                         }
                     }
                     Err(e) => {

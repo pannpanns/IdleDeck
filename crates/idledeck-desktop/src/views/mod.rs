@@ -5,6 +5,7 @@ pub mod automation;
 pub mod full_view;
 pub mod live_grid;
 pub mod performance;
+pub mod settings;
 pub mod slots;
 
 use idledeck_core::client::ConnectionPhase;
@@ -54,8 +55,9 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         (Tab::LiveGrid, Icon::Grid, "Live Grid"),
         (Tab::Slots, Icon::User, "Slot & Akun"),
         (Tab::Automation, Icon::Repeat, "Otomasi"),
-        (Tab::Performance, Icon::Sliders, "Performa & Tema"),
+        (Tab::Performance, Icon::Sliders, "Performa"),
         (Tab::AdbScrcpy, Icon::Flash, "USB & ADB (scrcpy)"),
+        (Tab::Settings, Icon::Palette, "Tema & Update"),
     ];
     let w = ui.available_width();
     let list_origin = ui.next_pos();
@@ -204,13 +206,14 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     ui.painter().fill(div, 0.0, pal.border);
     ui.space(10.0);
 
-    // 5 Real Navigation Items with smooth sliding spring active indicator
+    // 6 Real Navigation Items with smooth sliding spring active indicator
     let nav_items = [
         (Tab::LiveGrid, Icon::Grid, "Live Grid"),
         (Tab::Slots, Icon::User, "Slot & Akun"),
         (Tab::Automation, Icon::Repeat, "Otomasi"),
-        (Tab::Performance, Icon::Sliders, "Performa & Tema"),
+        (Tab::Performance, Icon::Sliders, "Performa"),
         (Tab::AdbScrcpy, Icon::Flash, "USB & ADB (scrcpy)"),
+        (Tab::Settings, Icon::Palette, "Tema & Update"),
     ];
     let nav_origin = ui.next_pos();
     let item_h = 38.0;
@@ -292,7 +295,7 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             ui.ctx.cursor = Cursor::Pointer;
         }
         if ur.clicked {
-            app.tab = Tab::Performance;
+            app.tab = Tab::Settings;
             app.close_full_view();
         }
         let lay = ui.layout_text(&lbl, &TextStyle::new(11.5).weight(Weight::Semibold));

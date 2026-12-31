@@ -334,16 +334,9 @@ fn launch_windows_self_replace(downloaded_exe: PathBuf) -> Result<(), String> {
             .is_some_and(|n| n.to_ascii_lowercase().contains("setup"));
 
         if is_setup {
-            // Inno Setup silent upgrade: cleanly updates installed IdleDeck and relaunches automatically
+            // Native single-file IdleDeck Setup silent upgrade: replaces IdleDeck.exe cleanly and relaunches
             std::process::Command::new(&downloaded_exe)
-                .args([
-                    "/VERYSILENT",
-                    "/SUPPRESSMSGBOXES",
-                    "/NORESTART",
-                    "/SP-",
-                    "/CLOSEAPPLICATIONS",
-                    "/RESTARTAPPLICATIONS",
-                ])
+                .arg("--silent-install")
                 .spawn()
                 .map_err(|e| format!("Gagal menjalankan installer update: {e}"))?;
             return Ok(());

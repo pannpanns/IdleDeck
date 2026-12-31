@@ -3,3 +3,5 @@
 *.pdb
 .DS_Store
 Thumbs.db
+
+crates/idledeck-desktop/assets/scrcpy-win64.zip

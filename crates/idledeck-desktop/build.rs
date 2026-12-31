@@ -1,8 +1,14 @@
 //! Embeds the IdleDeck .ico app icon and PerMonitorV2 HiDPI manifest into IdleDeck.exe on Windows.
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(bundled_scrcpy)");
     println!("cargo:rerun-if-changed=assets/idledeck.ico");
     println!("cargo:rerun-if-changed=assets/idledeck.manifest");
+    println!("cargo:rerun-if-changed=assets/scrcpy-win64.zip");
+
+    if std::path::Path::new("assets/scrcpy-win64.zip").exists() {
+        println!("cargo:rustc-cfg=bundled_scrcpy");
+    }
 
     #[cfg(target_os = "windows")]
     {

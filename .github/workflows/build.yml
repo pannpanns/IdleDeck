@@ -29,26 +29,30 @@ jobs:
       - name: Run workspace unit tests
         run: cargo test --workspace
 
-      - name: Build release binary (IdleDeck.exe)
+      - name: Download official scrcpy + ADB bundle (Windows x64)
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Genymobile/scrcpy/releases/latest" -Headers @{ "User-Agent" = "IdleDeck-CI" }
+          $asset = $rel.assets | Where-Object { $_.name -match '^scrcpy-win64-v.*\.zip$' } | Select-Object -First 1
+          if (-not $asset) { throw "Could not find scrcpy-win64 zip asset in latest Genymobile/scrcpy release" }
+          Write-Host "Downloading $($asset.name) ($($asset.size) bytes)..."
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "crates\idledeck-desktop\assets\scrcpy-win64.zip"
+          Get-Item "crates\idledeck-desktop\assets\scrcpy-win64.zip" | Select-Object Name, Length
+
+      - name: Build release binary (IdleDeck.exe with embedded scrcpy + ADB)
         run: cargo build --release -p idledeck-desktop
 
-      - name: Prepare portable binary & build Windows Setup Installer (Inno Setup)
+      - name: Package single-file Setup & Portable executables (Rustify-style)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/IdleDeck.exe dist/IdleDeck-Portable-windows-x64.exe
-
-          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          if (-not $ver) { $ver = "0.3.0" }
-          Write-Host "Building Inno Setup Installer for IdleDeck v$ver ..."
-
-          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
-          }
-          & $iscc "/DMyAppVersion=$ver" "installer\IdleDeck.iss"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
+          $portable = "dist\IdleDeck-Portable-windows-x64.exe"
+          $setup = "dist\IdleDeck-Setup-windows-x64.exe"
+          Copy-Item "target\release\IdleDeck.exe" $portable -Force
+          Copy-Item $portable $setup -Force
+          # Appends 17-byte trailer so Setup launches the native single-file installer UI
+          # and strips it on install, leaving ONLY IdleDeck.exe in the install folder.
+          [IO.File]::AppendAllText($setup, "IdleDeck.Setup.v1", [Text.Encoding]::ASCII)
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Upload Windows installer & portable artifacts

@@ -19,6 +19,7 @@ pub enum Tab {
     Automation,
     Performance,
     AdbScrcpy,
+    Settings,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -113,6 +114,10 @@ pub struct DeskApp {
     pub selected_adb_serial: Option<String>,
     pub adb_console: Vec<ConsoleLine>,
     pub adb_cmd_input: String,
+    pub adb_input_focused: bool,
+    pub kb_input_focused: bool,
+    pub bundled_scrcpy_ready: bool,
+    pub show_manual_paths: bool,
     pub scrcpy_running: bool,
     pub scrcpy_summary: String,
 
@@ -139,10 +144,13 @@ pub struct DeskApp {
 impl DeskApp {
     pub fn new() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
             .enable_all()
             .build()
             .expect("Failed to initialize Tokio runtime");
         let config = AppConfig::load();
+        let bundled_dir = idledeck_core::config::bundled_scrcpy_dir();
+        let bundled_ready = bundled_dir.join("adb.exe").exists() && bundled_dir.join("scrcpy.exe").exists();
         Self {
             runtime,
             config,
@@ -166,6 +174,10 @@ impl DeskApp {
             selected_adb_serial: None,
             adb_console: Vec::new(),
             adb_cmd_input: String::new(),
+            adb_input_focused: false,
+            kb_input_focused: false,
+            bundled_scrcpy_ready: bundled_ready,
+            show_manual_paths: false,
             scrcpy_running: false,
             scrcpy_summary: "Tidak berjalan".into(),
             switcher_open: false,

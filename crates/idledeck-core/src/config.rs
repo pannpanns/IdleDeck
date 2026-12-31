@@ -187,6 +187,8 @@ pub struct ScrcpySettings {
     pub last_apk_path: String,
     pub clean_install: bool,
     pub auto_start_shizuku: bool,
+    /// Tracks migration from v0.3 defaults so scrcpy flags default cleanly to unchecked.
+    pub scrcpy_flags_v4: bool,
 }
 
 impl Default for ScrcpySettings {
@@ -195,12 +197,13 @@ impl Default for ScrcpySettings {
             adb_path: detect_default_bin("adb.exe", &[r"D:\AndroidSDK\platform-tools\adb.exe"]),
             scrcpy_path: detect_default_bin("scrcpy.exe", &[r"C:\Tools\scrcpy\scrcpy.exe"]),
             preset: ScrcpyPreset::Balanced,
-            turn_screen_off: true,
-            stay_awake: true,
-            no_audio: true,
+            turn_screen_off: false,
+            stay_awake: false,
+            no_audio: false,
             last_apk_path: String::new(),
             clean_install: true,
             auto_start_shizuku: true,
+            scrcpy_flags_v4: true,
         }
     }
 }
@@ -255,9 +258,39 @@ impl AppConfig {
     }
 
     pub fn load_from(path: &PathBuf) -> Self {
-        match std::fs::read_to_string(path) {
+        let mut cfg: Self = match std::fs::read_to_string(path) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
             Err(_) => Self::default(),
+        };
+        if !cfg.scrcpy.scrcpy_flags_v4 {
+            cfg.scrcpy.turn_screen_off = false;
+            cfg.scrcpy.stay_awake = false;
+            cfg.scrcpy.no_audio = false;
+            cfg.scrcpy.scrcpy_flags_v4 = true;
+        }
+        cfg.resolve_bundled_tools();
+        cfg
+    }
+
+    /// Resolves `adb_path` and `scrcpy_path` to bundled `%LOCALAPPDATA%\IdleDeck\tools\scrcpy`
+    /// whenever bundled binaries exist and the configured path is default or missing.
+    pub fn resolve_bundled_tools(&mut self) {
+        let dir = bundled_scrcpy_dir();
+        let bundled_adb = dir.join("adb.exe");
+        let bundled_scrcpy = dir.join("scrcpy.exe");
+        let needs_adb = self.scrcpy.adb_path.trim().is_empty()
+            || self.scrcpy.adb_path.eq_ignore_ascii_case("adb")
+            || self.scrcpy.adb_path.eq_ignore_ascii_case("adb.exe")
+            || !std::path::Path::new(&self.scrcpy.adb_path).exists();
+        if needs_adb && bundled_adb.exists() {
+            self.scrcpy.adb_path = bundled_adb.to_string_lossy().into_owned();
+        }
+        let needs_scrcpy = self.scrcpy.scrcpy_path.trim().is_empty()
+            || self.scrcpy.scrcpy_path.eq_ignore_ascii_case("scrcpy")
+            || self.scrcpy.scrcpy_path.eq_ignore_ascii_case("scrcpy.exe")
+            || !std::path::Path::new(&self.scrcpy.scrcpy_path).exists();
+        if needs_scrcpy && bundled_scrcpy.exists() {
+            self.scrcpy.scrcpy_path = bundled_scrcpy.to_string_lossy().into_owned();
         }
     }
 
@@ -308,7 +341,58 @@ impl AppConfig {
     }
 }
 
+/// Folder in LocalAppData where embedded scrcpy + adb binaries are extracted once,
+/// keeping the `Programs\IdleDeck` install folder to a single clean `IdleDeck.exe`.
+pub fn bundled_scrcpy_dir() -> PathBuf {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local).join("IdleDeck").join("tools").join("scrcpy");
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return PathBuf::from(appdata).join("IdleDeck").join("tools").join("scrcpy");
+    }
+    PathBuf::from("tools").join("scrcpy")
+}
+
+/// Extracts an embedded official `scrcpy-win64.zip` archive into `bundled_scrcpy_dir()`
+/// if `scrcpy.exe` or `adb.exe` is not already extracted.
+pub fn ensure_bundled_scrcpy_extracted(zip_bytes: &[u8]) -> Result<(PathBuf, PathBuf), String> {
+    let dir = bundled_scrcpy_dir();
+    let adb = dir.join("adb.exe");
+    let scrcpy = dir.join("scrcpy.exe");
+    if adb.exists() && scrcpy.exists() {
+        return Ok((adb, scrcpy));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Gagal membuat folder tools scrcpy: {e}"))?;
+    let cursor = std::io::Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(cursor)
+        .map_err(|e| format!("Gagal membaca paket scrcpy bawaan: {e}"))?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| format!("Gagal ekstrak entry scrcpy: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        // Flatten the top-level `scrcpy-win64-vX.Y/` folder inside the official zip
+        let Some(fname) = std::path::Path::new(entry.name()).file_name() else {
+            continue;
+        };
+        let out_path = dir.join(fname);
+        let mut out_file = std::fs::File::create(&out_path)
+            .map_err(|e| format!("Gagal menulis {}: {e}", out_path.display()))?;
+        std::io::copy(&mut entry, &mut out_file)
+            .map_err(|e| format!("Gagal menyalin {}: {e}", out_path.display()))?;
+    }
+    if adb.exists() && scrcpy.exists() {
+        Ok((adb, scrcpy))
+    } else {
+        Err("Paket scrcpy bawaan tidak berisi adb.exe dan scrcpy.exe".into())
+    }
+}
+
 fn detect_default_bin(name: &str, fallbacks: &[&str]) -> String {
+    let bundled = bundled_scrcpy_dir().join(name);
+    if bundled.exists() {
+        return bundled.to_string_lossy().into_owned();
+    }
     for p in fallbacks {
         if std::path::Path::new(p).exists() {
             return (*p).to_string();

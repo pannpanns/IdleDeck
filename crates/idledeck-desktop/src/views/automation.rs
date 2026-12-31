@@ -42,8 +42,8 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
         ui.space(12.0);
     }
 
-    // Card 1: Anti-AFK
-    matte_card(ui, pal, content_w, 246.0, 14.0, |ui| {
+    // Card 1: Anti-AFK (auto-sizing height — zero clipped buttons!)
+    matte_card(ui, pal, content_w, 14.0, |ui| {
         let inner_w = ui.available_width();
         ui.horizontal(|ui| {
             label_styled(ui, "Anti-AFK", 15.0, Weight::Bold, pal.text);
@@ -151,8 +151,8 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
 
     ui.space(14.0);
 
-    // Card 2: Discord Webhook HD
-    matte_card(ui, pal, content_w, 266.0, 14.0, |ui| {
+    // Card 2: Discord Webhook HD (auto-sizing height — zero clipped status dot!)
+    matte_card(ui, pal, content_w, 14.0, |ui| {
         let inner_w = ui.available_width();
         label_styled(ui, "Discord Webhook (Screenshot HD)", 15.0, Weight::Bold, pal.text);
         label_wrapped(
