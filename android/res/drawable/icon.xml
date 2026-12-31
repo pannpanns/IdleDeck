@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer dark canvas -->
+    <path
+        android:fillColor="#09090B"
+        android:pathData="M0,0H108V108H0Z" />
+    <!-- Squircle card base -->
+    <path
+        android:fillColor="#111318"
+        android:strokeColor="#222630"
+        android:strokeWidth="1.5"
+        android:pathData="M24,14H84Q94,14 94,24V84Q94,94 84,94H24Q14,94 14,84V24Q14,14 24,14Z" />
+    <!-- Emerald green dot of 'i' -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M34.5,27.5A5.5,5.5 0 1,1 34.49,27.5Z" />
+    <!-- White stem of 'i' -->
+    <path
+        android:fillColor="#F4F4F5"
+        android:pathData="M30,42Q30,40 32,40H37Q39,40 39,42V76Q39,78 37,78H32Q30,78 30,76Z" />
+    <!-- White geometric 'D' -->
+    <path
+        android:fillColor="#F4F4F5"
+        android:fillType="evenOdd"
+        android:pathData="M48,30H64C76,30 83,39 83,54C83,69 76,78 64,78H48Q46,78 46,76V32Q46,30 48,30ZM55,39V69H63C70.5,69 74,63.5 74,54C74,44.5 70.5,39 63,39H55Z" />
+</vector>

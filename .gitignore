@@ -5,3 +5,7 @@
 Thumbs.db
 
 crates/idledeck-desktop/assets/scrcpy-win64.zip
+android/build/
+android/outputs/
+android/local.p12
+android/password.txt
