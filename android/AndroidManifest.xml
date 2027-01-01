@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="id.roaltsaku.launcher"
-    android:versionCode="101"
-    android:versionName="1.1.15">
+    android:versionCode="103"
+    android:versionName="1.1.17">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
 
@@ -19,6 +19,16 @@
         <package android:name="com.roblox.client" />
         <package android:name="com.excelliance.multiaccounts" />
         <package android:name="com.multiverseapp" />
+        <package android:name="top.niunaijun.blackboxa64" />
+        <package android:name="top.niunaijun.blackboxb64" />
+        <package android:name="top.niunaijun.blackboxc64" />
+        <package android:name="top.niunaijun.blackboxd64" />
+        <package android:name="top.niunaijun.blackboxe64" />
+        <package android:name="top.niunaijun.blackboxf64" />
+        <package android:name="top.niunaijun.blackboxg64" />
+        <package android:name="top.niunaijun.blackboxh64" />
+        <package android:name="top.niunaijun.blackboxi64" />
+        <package android:name="top.niunaijun.blackboxj64" />
         <package android:name="multi.parallel.dualspace.cloner" />
     </queries>
 

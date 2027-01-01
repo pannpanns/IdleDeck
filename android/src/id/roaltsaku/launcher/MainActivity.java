@@ -688,15 +688,16 @@ public class MainActivity extends Activity {
                 if (!p.isEmpty()) customPackages.add(p);
             }
         } catch (Exception ignored) {}
-        // One-time cloner lock: Utama + XSpace + BlackBox64 + NewBlackbox + Multiverse Utama (drops laggy Multi Parallel & Multiverse XSpace)
-        if (!prefs.getBoolean("locked_blackbox_duo_mv_v4", false)) {
+        // One-time cloner lock: Utama + BlackBox64 10-Pack (blackboxa64..blackboxj64)
+        // Replaces MIUI XSpace, Multiverse, Multi Parallel, and black-screen NewBlackbox with uniform BlackBox64 clones.
+        if (!prefs.getBoolean("locked_bb64_10pack_v6", false)) {
             customPackages.remove(MP);
-            customPackages.add("top.niunaijun.blackboxa64");
-            customPackages.add("top.niunaijun.blackboxa");
-            customPackages.add(MULTI);
+            customPackages.remove(MULTI);
+            customPackages.remove("top.niunaijun.blackboxa");
+            for (String bp : BB64_PACK) customPackages.add(bp);
             prefs.edit()
                     .putString(KEY_CUSTOM_PKGS, customPackagesJsonArray().toString())
-                    .putBoolean("locked_blackbox_duo_mv_v4", true)
+                    .putBoolean("locked_bb64_10pack_v6", true)
                     .apply();
         }
     }
@@ -1253,14 +1254,32 @@ public class MainActivity extends Activity {
     private static final String SHIZUKU_APP = "moe.shizuku.privileged.api";
     private static final String GAME = "com.roblox.client";
     private static final String MP = "multi.parallel.dualspace.cloner";
+    private static final String BB64 = "top.niunaijun.blackboxa64";
+    private static final String[] BB64_PACK = {
+            "top.niunaijun.blackboxa64", "top.niunaijun.blackboxb64", "top.niunaijun.blackboxc64",
+            "top.niunaijun.blackboxd64", "top.niunaijun.blackboxe64", "top.niunaijun.blackboxf64",
+            "top.niunaijun.blackboxg64", "top.niunaijun.blackboxh64", "top.niunaijun.blackboxi64",
+            "top.niunaijun.blackboxj64"
+    };
+    private static final String BB64_URL = "https://github.com/pannpanns/IdleDeck/releases/latest";
     private static final String MULTI = "com.multiverseapp";
     private LinearLayout setupCard;
     private boolean setupExpanded, connectionIssue, storeVisit;
     private String setupFingerprint = "";
     private final Map<String,Integer> appStates = new HashMap<>();
 
+    private static boolean isBlackBoxPkg(String pkg) {
+        if (pkg == null) return false;
+        for (String bp : BB64_PACK) if (bp.equals(pkg)) return true;
+        return false;
+    }
+
     private void inspectApps() {
-        for (String pkg : new String[]{SHIZUKU_APP, GAME, MP, MULTI}) {
+        List<String> toCheck = new ArrayList<>();
+        toCheck.add(SHIZUKU_APP);
+        toCheck.add(GAME);
+        for (String bp : BB64_PACK) toCheck.add(bp);
+        for (String pkg : toCheck) {
             int state;
             try {
                 ApplicationInfo info = getPackageManager().getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS);
@@ -1283,6 +1302,10 @@ public class MainActivity extends Activity {
         int state = appStates.getOrDefault(pkg, -1);
         try {
             if (state == 0) {
+                if (isBlackBoxPkg(pkg)) {
+                    openLink(BB64_URL);
+                    return;
+                }
                 startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=" + pkg))
                         .setPackage("com.android.vending"));
             } else {
@@ -1292,7 +1315,7 @@ public class MainActivity extends Activity {
                 startActivity(launch);
             }
         } catch (RuntimeException unavailable) {
-            openLink("https://play.google.com/store/apps/details?id=" + pkg);
+            openLink(isBlackBoxPkg(pkg) ? BB64_URL : "https://play.google.com/store/apps/details?id=" + pkg);
         }
     }
 
@@ -1315,17 +1338,33 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String displayStateLabel(String raw) {
+        if ("Terhubung".equals(raw)) return I18n.tr("Connected", "Terhubung");
+        if ("Terpasang".equals(raw)) return I18n.tr("Installed", "Terpasang");
+        if ("Belum terpasang".equals(raw)) return I18n.tr("Not installed", "Belum terpasang");
+        if ("Belum berjalan".equals(raw)) return I18n.tr("Not running", "Belum berjalan");
+        if ("Perlu izin".equals(raw)) return I18n.tr("Permission required", "Perlu izin");
+        if ("Perlu mode ADB".equals(raw)) return I18n.tr("ADB mode required", "Perlu mode ADB");
+        if ("Belum terhubung".equals(raw)) return I18n.tr("Not connected", "Belum terhubung");
+        if ("Dinonaktifkan".equals(raw)) return I18n.tr("Disabled", "Dinonaktifkan");
+        if ("Belum terverifikasi".equals(raw)) return I18n.tr("Unverified", "Belum terverifikasi");
+        return raw;
+    }
+
     private void setupItem(String name, String pkg, String state, String note, String action, Runnable run) {
         LinearLayout row = makeRow(setupCard, 13);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
         makeSectionTitle(col, name);
-        boolean ok = "Terhubung".equals(state) || "Terpasang".equals(state) || state.startsWith("Terdaftar");
-        TextView label = makeMutedNote(col, state, 2);
+        String shown = displayStateLabel(state);
+        boolean ok = "Terhubung".equals(state) || "Connected".equals(shown)
+                || "Terpasang".equals(state) || "Installed".equals(shown)
+                || shown.startsWith("Terdaftar") || shown.startsWith("Registered");
+        TextView label = makeMutedNote(col, shown, 2);
         label.setTextColor(ok ? theme.success : theme.accent);
         int installed = appStates.getOrDefault(pkg, -1);
-        String button = installed == 0 ? "Pasang" : installed != 1 ? "Periksa" : action;
+        String button = installed == 0 ? I18n.tr("Install", "Pasang") : installed != 1 ? I18n.tr("Check", "Periksa") : action;
         compactButton(row, button, !ok, 99, installed == 1 ? run : () -> openAppOrStore(pkg));
         if (!note.isEmpty()) makeMutedNote(setupCard, note, 4);
     }
@@ -1337,9 +1376,9 @@ public class MainActivity extends Activity {
         if (installed && added) status = count > 0
                 ? I18n.tr("Registered in IdleDeck", "Terdaftar di IdleDeck")
                 : I18n.tr("Waiting for slot scan", "Menunggu pemeriksaan slot");
-        if (installed && !added) status = "Terpasang · belum dipilih";
+        if (installed && !added) status = I18n.tr("Installed · not selected", "Terpasang · belum dipilih");
         boolean add = !added && connected;
-        setupItem(title, pkg, status, guide, add ? "Tambahkan" : "Buka", () -> {
+        setupItem(title, pkg, status, guide, add ? I18n.tr("Add", "Tambahkan") : I18n.tr("Open", "Buka"), () -> {
             if (!add) { openAppOrStore(pkg); return; }
             customPackages.add(pkg);
             saveCustomPackages();
@@ -1355,23 +1394,19 @@ public class MainActivity extends Activity {
         String step = manager ? shizukuStep() : packageState(SHIZUKU_APP);
         boolean connected = "Terhubung".equals(step);
         JSONArray rows = connected && lastState != null ? lastState.optJSONArray("slots") : null;
-        int total = rows == null ? 0 : rows.length(), mp = 0, mv = 0;
-        boolean dualGame = false, dualMv = false;
+        int total = rows == null ? 0 : rows.length(), bbInstalled = 0, bbActive = 0;
+        for (String bp : BB64_PACK) {
+            if (appStates.getOrDefault(bp, 0) == 1) bbInstalled++;
+        }
         for (int i = 0; i < total; i++) {
             JSONObject s = rows.optJSONObject(i);
             if (s == null) continue;
-            String pkg = s.optString("pkg");
-            boolean second = s.optInt("androidUserId") == 999;
-            if (MP.equals(pkg)) mp++;
-            if (GAME.equals(pkg) && second) dualGame = true;
-            if (MULTI.equals(pkg)) { mv++; dualMv |= second; }
+            if (isBlackBoxPkg(s.optString("pkg"))) bbActive++;
         }
         boolean ready = game && connected;
-        boolean missingOptional = (customPackages.contains(MP) && appStates.get(MP) != 1)
-                || (customPackages.contains(MULTI) && appStates.get(MULTI) != 1);
-        boolean expanded = setupExpanded || !ready || missingOptional || !prefs.getBoolean("setup_seen", false);
-        String key = appStates.toString() + step + customPackages + "/" + total + "/" + mp + "/" + mv
-                + dualGame + dualMv + expanded + (rows != null);
+        boolean expanded = setupExpanded || !ready || !prefs.getBoolean("setup_seen", false);
+        String key = appStates.toString() + step + customPackages + "/" + total + "/" + bbInstalled + "/" + bbActive
+                + expanded + (rows != null);
         if (key.equals(setupFingerprint)) return;
         setupFingerprint = key;
         setupCard.removeAllViews();
@@ -1384,9 +1419,9 @@ public class MainActivity extends Activity {
                 : I18n.tr("Set up IdleDeck", "Siapkan IdleDeck"));
         makeMutedNote(caption, ready
                 ? (rows == null ? I18n.tr("Scanning slots…", "Memeriksa slot…")
-                        : total + I18n.tr(" slots detected · max 5", " slot terdeteksi · maks. 5"))
+                        : total + I18n.tr(" slots detected · BlackBox64 pack ready", " slot terdeteksi · paket BlackBox64 siap"))
                 : (game ? 1 : 0) + (connected ? 1 : 0) + I18n.tr(" of 2 requirements ready", " dari 2 syarat siap"), 2);
-        if (ready && !missingOptional) compactButton(head, expanded
+        if (ready) compactButton(head, expanded
                 ? I18n.tr("Compact", "Ringkas") : I18n.tr("Guide", "Panduan"), false, 94, () -> {
             prefs.edit().putBoolean("setup_seen", true).apply();
             setupExpanded = !expanded;
@@ -1422,17 +1457,24 @@ public class MainActivity extends Activity {
                 theme.secondaryText, 0, 44, () -> selectTab(GRID));
         makeMutedNote(setupCard, I18n.tr("In Live Grid, tap Fit clone for a single slot or Fit All for all slots. Tap Full view to control.",
                 "Di Live Grid, ketuk Fit clone untuk satu slot atau Fit All untuk semua. Ketuk Full view untuk mengontrolnya."), 10);
-        makeSectionTitle(makeRow(setupCard, 18), I18n.tr("Optional clone slots", "Slot tambahan · opsional"));
-        makeMutedNote(setupCard, I18n.tr("Once Shizuku is connected, add an optional cloner and sign in to each clone. Total slots depend on device RAM.",
-                "Setelah Shizuku terhubung, pilih Tambahkan lalu buka untuk membuat klon Roblox. Jumlah slot bergantung pada RAM HP."), 4);
-        optionalApp("Multi Parallel", MP, I18n.tr("Create one Roblox clone and open it once.", "Buat satu klon Roblox dan buka sekali."), connected, mp);
-        optionalApp("Multiverse", MULTI, I18n.tr("Choose Add App -> Roblox -> Clone into Multiverse.", "Pilih Add App -> Roblox -> Clone into Multiverse."), connected, mv);
-        makeSectionTitle(makeRow(setupCard, 16), I18n.tr("Built-in Dual Apps", "Aplikasi ganda bawaan"));
-        makeMutedNote(setupCard, rows == null ? I18n.tr("Connect Shizuku to check Dual App slots.", "Hubungkan Shizuku untuk memeriksa slot tambahan.")
-                : "XSpace · Roblox " + (dualGame ? I18n.tr("ready", "ada") : I18n.tr("not detected", "belum terdeteksi"))
-                + " · Multiverse " + (dualMv ? I18n.tr("ready", "ada") : I18n.tr("not detected", "belum terdeteksi")), 5);
-        makeMutedNote(setupCard, I18n.tr("Enable Dual Apps in device Settings if supported, then tap Re-check. IdleDeck does not create work profiles.",
-                "Jika tersedia, aktifkan Aplikasi ganda di Setelan HP lalu pilih Cek ulang. IdleDeck tidak membuat profil kerja."), 5);
+        makeSectionTitle(makeRow(setupCard, 18), I18n.tr("BlackBox64 Clone Pack (" + bbInstalled + " / 10 installed)",
+                "Paket Clone BlackBox64 (" + bbInstalled + " / 10 terpasang)"));
+        makeMutedNote(setupCard, I18n.tr(
+                "All clone slots use uniform, ad-free BlackBox64 APKs on Owner (u0) — no MIUI Dual Apps (XSpace), no Multiverse, and no Work Profiles. Install as many BlackBox64-01..10 APKs as your phone RAM supports, open each one -> tap + -> Roblox -> sign in once, then tap Re-check.",
+                "Semua slot klon memakai paket BlackBox64 seragam tanpa iklan di Owner (u0) — tanpa Dual Apps (XSpace), tanpa Multiverse, dan tanpa Profil Kerja. Pasang BlackBox64-01..10 sesuai RAM HP, buka masing-masing -> ketuk + -> Roblox -> login sekali, lalu ketuk Cek ulang."), 4);
+        makeActionButton(makeRow(setupCard, 8), I18n.tr("Download BlackBox64 10-Pack (GitHub)", "Unduh Paket 10 BlackBox64 (GitHub)"),
+                theme.cardAlt, theme.textPrimary, theme.border, 42, () -> openLink(BB64_URL));
+        for (int idx = 0; idx < BB64_PACK.length; idx++) {
+            String bp = BB64_PACK[idx];
+            if (appStates.getOrDefault(bp, 0) != 1) continue;
+            optionalApp("BlackBox " + (idx + 1), bp, "", connected, bbActive);
+        }
+        if (bbInstalled == 0) {
+            optionalApp("BlackBox 1", BB64,
+                    I18n.tr("Install BlackBox64-01.apk (and 02..10 as needed) from GitHub Releases.",
+                            "Pasang BlackBox64-01.apk (dan 02..10 sesuai kebutuhan) dari GitHub Releases."),
+                    connected, 0);
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             makeActionButton(makeRow(setupCard, 14), I18n.tr("Enable control notifications (optional)", "Aktifkan notifikasi kontrol (opsional)"), theme.cardAlt,
                     theme.textPrimary, theme.border, 46, () -> {
@@ -2782,7 +2824,7 @@ public class MainActivity extends Activity {
     private void bindQueue() {
         if (queueRemote != null && queueRemote.isBinderAlive()) return;
         queueArgs = new Shizuku.UserServiceArgs(new ComponentName(this, FitQueue.class))
-                .daemon(true).processNameSuffix("fitqueue").version(2);
+                .daemon(true).processNameSuffix("fitqueue").version(3);
         try { Shizuku.bindUserService(queueArgs, queueConn); }
         catch (Throwable e) { showBatch("Fit All belum terhubung"); }
     }
@@ -3150,7 +3192,7 @@ public class MainActivity extends Activity {
         checkAfter = 0;
         handler.removeCallbacks(guardTick);
         handler.post(guardTick);
-        hintGuard("Join All dimulai (Utama & XSpace: VIP · Cloner & Multiverse: Username)");
+        hintGuard("Join All dimulai (Utama: VIP · BlackBox64: Username)");
     }
 
     private void guardDialog(){
@@ -3186,7 +3228,7 @@ public class MainActivity extends Activity {
         box.addView(userField);
 
         AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Pulihkan Sesi & Auto-Join")
-            .setMessage("Alur otomatis setelah Fit All atau saat Roblox tertutup karena RAM rendah:\n• Utama & XSpace → join via Link VIP\n• Cloner & Multiverse → cari Username (lalu cadangan teman online bila kosong/offline).")
+            .setMessage("Alur otomatis setelah Fit All atau saat Roblox tertutup karena RAM rendah:\n• Utama → join via Link VIP\n• BlackBox64 → cari Username (lalu cadangan teman online bila kosong/offline).")
             .setView(box).setPositiveButton("Aktifkan",null).setNegativeButton("Matikan",(d,w)->disableGuard())
             .setNeutralButton("Tutup",null).show();
         editingGuard=true;dlg.setOnDismissListener(d->editingGuard=false);
@@ -3889,7 +3931,7 @@ public class MainActivity extends Activity {
                             JSONArray arr = new JSONArray(finalRes);
                             if (arr.length() == 0) {
                                 showMessage("Belum Ada App Klon",
-                                        "Pasang aplikasi kloningan Roblox (mis. hasil App Cloner, Multi Parallel, atau Parallel Space) terlebih dahulu, lalu ketuk + App Klon lagi.");
+                                        "Pasang paket BlackBox64 (BlackBox64-01..10.apk dari GitHub Releases) terlebih dahulu, lalu ketuk Cek ulang.");
                                 return;
                             }
                             final String[] pkgs = new String[arr.length()];

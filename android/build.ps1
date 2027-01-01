@@ -38,7 +38,7 @@ $resZip = Join-Path $buildDir 'res.zip'
 $baseApk = Join-Path $buildDir 'base.apk'
 $appJar = Join-Path $buildDir 'app.jar'
 $alignedApk = Join-Path $buildDir 'aligned.apk'
-$outApk = Join-Path $outDir 'IdleDeck-Android-1.1.15.apk'
+$outApk = Join-Path $outDir 'IdleDeck-Android-1.1.17.apk'
 
 # 1. Compile & link Android resources
 Invoke-BuildStep 'aapt2.exe' @('compile', '--dir', 'res', '-o', $resZip)

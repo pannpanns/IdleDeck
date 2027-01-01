@@ -10,7 +10,8 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 | :--- | :--- | :--- |
 | **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.3/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
 | **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.3/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
-| **Android (10+ / API 29+)** | [IdleDeck-Android-1.1.15.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.3/IdleDeck-Android-1.1.15.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required) and includes lightweight BlackBox64 + NewBlackbox + Multiverse Utama 5-slot support, multi-account Host + Party-Member raid tracking, pixel-calibrated 0–9 HUD Gems OCR, and Discord Webhook tracking. |
+| **Android (10+ / API 29+)** | [IdleDeck-Android-1.1.17.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.3/IdleDeck-Android-1.1.17.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required) and includes uniform **BlackBox64 10-Pack** support (up to 12 slots, no XSpace/Multiverse/Work Profiles), updated setup guide, multi-account Host + Party-Member raid tracking, pixel-calibrated 0–9 HUD Gems OCR, and Discord Webhook tracking. |
+| **BlackBox64 Clone 10-Pack** | [IdleDeck-BlackBox64-10Pack.zip](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.3/IdleDeck-BlackBox64-10Pack.zip) | Optional lightweight ad-free cloner pack (`BlackBox64-01.apk` through `BlackBox64-10.apk`). Install as many clones as your phone's RAM supports for uniform, fast `Fit All` auto-mapping. |
 
 ## Key Features
 
@@ -27,16 +28,16 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 ### 1. Set Up Your Android Phone
 
-1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.1.15.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
+1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.1.17.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
 2. **Install & Start Shizuku (No Root Required)**:
    - Install [Shizuku](https://shizuku.rikka.app/guide/setup/) on your phone.
    - Enable **Developer Options** and **Wireless Debugging** (Android 11+), then pair and start Shizuku (or start it via USB ADB on Android 10).
 3. **Grant Shizuku Permission**:
    - Open **IdleDeck** on your phone and grant Shizuku permission when prompted.
    - The top status line will change to `Shizuku Ready`.
-4. **Sign In to Roblox (and Optional Cloners)**:
-   - Sign in to your primary Roblox app. IdleDeck never asks for or stores your Roblox password.
-   - For additional slots (up to 5 total), you may enable your phone's built-in **Dual Apps** feature or add optional cloner apps via **Slots -> + Clone App**.
+4. **Sign In to Roblox (and BlackBox64 Clones)**:
+   - Sign in to your primary Roblox app (`Utama`). IdleDeck never asks for or stores your Roblox password.
+   - For additional slots (up to 10 clones, no XSpace/Multiverse/Work Profiles needed), download `IdleDeck-BlackBox64-10Pack.zip` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest), install as many `BlackBox64-01.apk` .. `BlackBox64-10.apk` APKs as your phone's RAM supports, open each BlackBox -> tap `+` -> add **Roblox** -> sign in once, then tap **Re-check** in IdleDeck.
 5. **Start the Remote Server**:
    - Open **Settings -> Remote** inside IdleDeck Android.
    - Tap **Start Remote Server**.

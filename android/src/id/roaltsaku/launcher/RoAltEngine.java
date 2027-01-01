@@ -393,8 +393,15 @@ public class RoAltEngine extends Binder {
     private static final String BB64 = "top.niunaijun.blackboxa64";
     private static final String BB = "top.niunaijun.blackboxa";
 
+    private static int blackBoxIndex(String pkg) {
+        if (pkg == null || pkg.length() != 25) return -1;
+        if (!pkg.startsWith("top.niunaijun.blackbox") || !pkg.endsWith("64")) return -1;
+        char c = pkg.charAt(22);
+        return (c >= 'a' && c <= 'j') ? (c - 'a') + 1 : -1;
+    }
+
     private static boolean isBlackBox(String pkg) {
-        return BB64.equals(pkg) || BB.equals(pkg);
+        return blackBoxIndex(pkg) > 0 || BB.equals(pkg);
     }
 
     private String defaultSlotName(int userId, String pkg) {
@@ -406,7 +413,8 @@ public class RoAltEngine extends Binder {
         if ("multi.parallel.dualspace.cloner".equals(pkg)) {
             return userId == 999 ? "Multi Parallel (XSpace)" : "Multi Parallel";
         }
-        if (BB64.equals(pkg)) return userId == 999 ? "BlackBox64 (XSpace)" : "BlackBox64";
+        int bbIdx = blackBoxIndex(pkg);
+        if (bbIdx > 0) return "BlackBox " + bbIdx;
         if (BB.equals(pkg)) return userId == 999 ? "BlackBox (XSpace)" : "BlackBox";
         if (MV.equals(pkg)) return userId == 999 ? "Multiverse (XSpace)" : "Multiverse (Utama)";
         if ("com.excelliance.multiaccounts".equals(pkg)) {
@@ -506,6 +514,8 @@ public class RoAltEngine extends Binder {
             // 2. Add user-selected custom clone/container apps on Owner, MIUI XSpace, and Work Profile
             if (uid == 0 || uid == 999 || isRunning) {
                 for (String cp : customPackages) {
+                    // BlackBox64 hardcodes user 0 inside registerReceiver hook and crashes on uid != 0 (XSpace).
+                    if (isBlackBox(cp) && uid != 0) continue;
                     if (installedForUser.contains(cp)) {
                         String k = slotKey(uid, cp);
                         if (seenKeys.add(k)) {
@@ -516,6 +526,20 @@ public class RoAltEngine extends Binder {
                     }
                 }
             }
+        }
+
+        boolean hasBlackBoxPack = false;
+        for (SlotInfo s : found) {
+            if (blackBoxIndex(s.pkg) > 0 && s.userId == 0) { hasBlackBoxPack = true; break; }
+        }
+        if (hasBlackBoxPack) {
+            // Replace MIUI XSpace (u999) slots when BlackBox64 clones are active so Fit All stays uniform with zero chooser popups.
+            List<SlotInfo> filtered = new ArrayList<>();
+            for (SlotInfo s : found) {
+                if (s.userId == 999) continue;
+                filtered.add(s);
+            }
+            found = filtered;
         }
 
         Collections.sort(found, new Comparator<SlotInfo>() {
@@ -529,13 +553,14 @@ public class RoAltEngine extends Binder {
 
             private int slotOrder(SlotInfo s) {
                 if (s.userId == 0 && ROBLOX_PKG.equals(s.pkg)) return 0;
-                if (s.userId == 999 && ROBLOX_PKG.equals(s.pkg)) return 1;
-                if (BB64.equals(s.pkg)) return s.userId == 0 ? 2 : 7;
-                if (BB.equals(s.pkg)) return s.userId == 0 ? 3 : 8;
-                if (MV.equals(s.pkg) || "com.excelliance.multiaccounts".equals(s.pkg)) return s.userId == 0 ? 4 : 9;
-                if ("multi.parallel.dualspace.cloner".equals(s.pkg)) return s.userId == 0 ? 5 : 6;
-                if (s.userId == 0) return 10;
-                return 11 + s.userId;
+                int bbIdx = blackBoxIndex(s.pkg);
+                if (bbIdx > 0 && s.userId == 0) return bbIdx; // 1..10
+                if (s.userId == 999 && ROBLOX_PKG.equals(s.pkg)) return 11;
+                if (MV.equals(s.pkg) || "com.excelliance.multiaccounts".equals(s.pkg)) return s.userId == 0 ? 12 : 13;
+                if (BB.equals(s.pkg)) return s.userId == 0 ? 14 : 15;
+                if ("multi.parallel.dualspace.cloner".equals(s.pkg)) return s.userId == 0 ? 16 : 17;
+                if (s.userId == 0) return 20;
+                return 21 + s.userId;
             }
         });
 
@@ -888,7 +913,7 @@ public class RoAltEngine extends Binder {
                     int uid = Integer.parseInt(m1.group(2));
                     int tid = Integer.parseInt(m1.group(3));
                     SlotInfo slot = slotByKey.get(slotKey(uid, pkg));
-                    if (slot != null && !MV.equals(pkg) && slot.taskId < 0) {
+                    if (slot != null && !MV.equals(pkg) && !isBlackBox(pkg) && slot.taskId < 0) {
                         slot.taskId = tid;
                         slot.displayId = currentDisplay;
                     }
@@ -909,6 +934,7 @@ public class RoAltEngine extends Binder {
                     if (MV.equals(pkg) && (!cls.contains(".engine.stubs.") || cls.endsWith(".A000"))) continue;
                     if (isBlackBox(pkg) && !cls.contains(".proxy.ProxyActivity")) continue;
                     if (slot != null && tid > 0) {
+                        if (isBlackBox(pkg)) slot.hasRoblox = true;
                         boolean isVirtualStub = cls.contains("StubActivity") || cls.contains("Virtual") || cls.contains("Proxy");
                         if (isVirtualStub || slot.taskId < 0) {
                             if ("multi.parallel.dualspace.cloner".equals(pkg) && slot.taskId > tid) continue;
@@ -954,8 +980,8 @@ public class RoAltEngine extends Binder {
                     if (owner != null && !owner.equals(pkg)) continue;
                     SlotInfo slot = slotByKey.get(slotKey(uid, pkg));
                     if (slot != null) {
-                        if (guest || ROBLOX_PKG.equals(pkg)) slot.hasRoblox = true;
-                        boolean isCloneChild = guest || suffix != null && suffix.matches(":p\\d+");
+                        boolean isCloneChild = guest || (suffix != null && suffix.matches(":p\\d+"));
+                        if (guest || ROBLOX_PKG.equals(pkg) || (isBlackBox(pkg) && isCloneChild)) slot.hasRoblox = true;
                         if (isCloneChild) {
                             slot.pid = pid;
                             preferredPidSlots.add(slot.slotId);
@@ -2438,6 +2464,7 @@ public class RoAltEngine extends Binder {
         parser.setInput(new java.io.StringReader(xml.substring(start, end + 12)));
         boolean mv = MV.equals(slot.pkg);
         String label = mv ? "Multiverse App Cloner" : slot.pkg.equals(ROBLOX_PKG) ? "Roblox" :
+                isBlackBox(slot.pkg) ? defaultSlotName(slot.userId, slot.pkg) :
                 (slot.pkg.equals("multi.parallel.dualspace.cloner") ? "Multi Parallel" : "Multiple Accounts");
         boolean verified = !chooser;
         String id = "android.miui:id/app" + (slot.userId == 999 ? "2" : "1");
