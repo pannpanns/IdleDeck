@@ -1000,15 +1000,11 @@ fn draw_right_log_panel(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col_w: f32
         ui.painter().stroke(log_rect, Corner::Radius(10.0), 1.0, pal.border);
 
         let logs = app.engine.history.clone();
-        let log_key = (logs.len(), logs.last().cloned().unwrap_or_default());
-        let jumped = log_key != app.grid_log_seen_key;
-        app.grid_log_seen_key = log_key;
         ui.in_rect("grid_log_box", log_rect.shrink(10.0), |ui| {
             let line_w = ui.available_width().max(80.0);
             let st = TextStyle::new(11.0).mono().wrap(line_w);
             let mut laid_out = Vec::with_capacity(logs.len());
-            let mut total_h = 0.0f32;
-            for (i, line) in logs.iter().enumerate() {
+            for line in &logs {
                 let low = line.to_ascii_lowercase();
                 let col = if low.contains("fail") || low.contains("gagal") || low.contains("error") {
                     pal.danger
@@ -1025,16 +1021,12 @@ fn draw_right_log_panel(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col_w: f32
                     pal.secondary
                 };
                 let l = ui.layout_text(line, &st);
-                if i > 0 {
-                    total_h += ui.spacing;
-                }
-                total_h += l.size.y + 2.0;
                 laid_out.push((l, col));
             }
+            // engine.history is newest-first, so keep natural top alignment (newest entry stays at top).
             ScrollArea::new()
                 .id("grid_logs_scroll")
                 .height((box_h - 20.0).max(80.0))
-                .follow_bottom(total_h, jumped)
                 .show(ui, |ui| {
                     if laid_out.is_empty() {
                         label_wrapped(
