@@ -1,6 +1,6 @@
 # IdleDeck
 
-Native Rust Windows desktop controller and Android companion app for running, monitoring, and remotely controlling multi-instance Roblox sessions (up to 5 virtual displays) over local Wi-Fi or **Tailscale**, without requiring USB cables or `scrcpy`.
+Native Rust Windows desktop controller and Android companion app for running, monitoring, and remotely controlling multi-instance Roblox sessions (up to 12 virtual displays) over local Wi-Fi or **Tailscale**, without requiring USB cables or `scrcpy`.
 
 ## Downloads
 
@@ -8,14 +8,14 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 | Platform | File | Notes |
 | :--- | :--- | :--- |
-| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.3/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
-| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.3/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
-| **Android (10+ / API 29+)** | [IdleDeck-Android-1.1.17.apk](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.3/IdleDeck-Android-1.1.17.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required) and includes uniform **BlackBox64 10-Pack** support (up to 12 slots, no XSpace/Multiverse/Work Profiles), updated setup guide, multi-account Host + Party-Member raid tracking, pixel-calibrated 0–9 HUD Gems OCR, and Discord Webhook tracking. |
-| **BlackBox64 Clone 10-Pack** | [IdleDeck-BlackBox64-10Pack.zip](https://github.com/pannpanns/IdleDeck/releases/download/v0.12.3/IdleDeck-BlackBox64-10Pack.zip) | Optional lightweight ad-free cloner pack (`BlackBox64-01.apk` through `BlackBox64-10.apk`). Install as many clones as your phone's RAM supports for uniform, fast `Fit All` auto-mapping. |
+| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.0.0/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
+| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.0.0/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
+| **Android (10+ / API 29+)** | [IdleDeck-Android-1.0.0.apk](https://github.com/pannpanns/IdleDeck/releases/download/v1.0.0/IdleDeck-Android-1.0.0.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required) and includes uniform **BlackBox64 10-Pack** support (up to 12 slots, no XSpace/Multiverse/Work Profiles), updated setup guide, multi-account Host + Party-Member raid tracking, pixel-calibrated 0–9 HUD Gems OCR, and Discord Webhook tracking. |
+| **BlackBox64 Clone 10-Pack** | [IdleDeck-BlackBox64-10Pack.zip](https://github.com/pannpanns/IdleDeck/releases/download/v1.0.0/IdleDeck-BlackBox64-10Pack.zip) | Optional lightweight ad-free cloner pack (`BlackBox64-01.apk` through `BlackBox64-10.apk`). Install as many clones as your phone's RAM supports for uniform, fast `Fit All` auto-mapping. |
 
 ## Key Features
 
-- **Live Grid & Full View**: Monitor up to 5 virtual Roblox displays at once, rename accounts cleanly (`Slot (AccountName)`), trigger `Fit All` / `Join All` / `Recover`, hold `Stop All` (1.2s safety hold), and control any slot directly with mouse drag, scroll, and keyboard input.
+- **Live Grid & Full View**: Monitor up to 12 virtual Roblox displays at once, rename accounts cleanly (`Slot (AccountName)`), trigger `Fit All` / `Join All` / `Recover`, hold `Stop All` (1.2s safety hold), and control any slot directly with mouse drag, scroll, and keyboard input.
 - **Live Phone Screen (`Ctrl+2`)**: Mirror and control the phone's full main screen (`Display 0`, portrait or landscape) remotely over Wi-Fi or Tailscale with `Back` / `Home` / `Recents` / `Notif` / `Wake` controls and 1-click shortcuts (`Update Roblox (Play Store)`, `IdleDeck`, `Tailscale`, `Shizuku`, `Phone Settings`).
 - **Inventory & Gems (`Ctrl+3`)**: Per-account **Anime Pixel Legends** tracker with top-right Blue/Pink Gems OCR detection, session gain tracking, and a complete Raid Drops catalog (**Arsenal Horror**, **Siege Golem**, **Owl Empress**, **Krampus**, and **Special/Retired** raids) separated per account.
 - **Bundled USB & ADB (`scrcpy`)**: Built-in `scrcpy` + `ADB` binaries with auto-refreshing device detection and an interactive ADB terminal (no manual path configuration required).
@@ -28,7 +28,7 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 ### 1. Set Up Your Android Phone
 
-1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.1.17.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
+1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.0.0.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
 2. **Install & Start Shizuku (No Root Required)**:
    - Install [Shizuku](https://shizuku.rikka.app/guide/setup/) on your phone.
    - Enable **Developer Options** and **Wireless Debugging** (Android 11+), then pair and start Shizuku (or start it via USB ADB on Android 10).
