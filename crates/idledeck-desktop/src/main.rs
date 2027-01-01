@@ -43,7 +43,8 @@ impl DeskApp {
         for ev in ctrl_events {
             match ev {
                 ControllerEvent::PhaseChanged(phase) => {
-                    let just_connected = matches!(phase, ConnectionPhase::Connected { .. });
+                    let was_connected = matches!(self.phase, ConnectionPhase::Connected { .. });
+                    let just_connected = !was_connected && matches!(phase, ConnectionPhase::Connected { .. });
                     if matches!(phase, ConnectionPhase::Disconnected) {
                         for (_, tex) in self.textures.drain() {
                             ctx.remove_image(tex.image_id);
@@ -80,13 +81,31 @@ impl DeskApp {
                 self.trim_input_draft = state.trim_seconds.to_string();
                 self.synced_engine_once = true;
             }
+            let mut store_changed = false;
             if let Some(synced) = &state.apl_tracker {
-                let changed = self.apl_store.sync_from_phone(synced);
-                self.apl_phone_synced = true;
-                if changed {
-                    let snap = self.apl_store.clone();
-                    self.runtime.spawn_blocking(move || snap.save());
+                if self.apl_store.sync_from_phone(synced) {
+                    store_changed = true;
                 }
+                self.apl_phone_synced = true;
+            }
+            if !state.slots.is_empty() {
+                let live_slots: Vec<(i32, &str)> = state
+                    .slots
+                    .iter()
+                    .map(|s| (s.slot_id, s.display_title()))
+                    .collect();
+                if self.apl_store.retain_live_slots(&live_slots) {
+                    store_changed = true;
+                }
+                if let Some(sel) = self.apl_selected_slot
+                    && !state.slots.iter().any(|s| s.slot_id == sel)
+                {
+                    self.apl_selected_slot = None;
+                }
+            }
+            if store_changed {
+                let snap = self.apl_store.clone();
+                self.runtime.spawn_blocking(move || snap.save());
             }
             self.engine = *state;
         }

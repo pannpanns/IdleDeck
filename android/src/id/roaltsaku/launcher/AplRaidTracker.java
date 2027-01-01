@@ -307,6 +307,43 @@ final class AplRaidTracker {
         }
     }
 
+    /** Keeps phone-side Inventory & Gems synced strictly to currently active Live Grid slots. */
+    void syncActiveSlots(Map<Integer, String> activeNames) {
+        if (activeNames == null || activeNames.isEmpty()) return;
+        synchronized (lock) {
+            boolean changed = false;
+            java.util.Iterator<Integer> it = accounts.keySet().iterator();
+            while (it.hasNext()) {
+                int sid = it.next();
+                if (!activeNames.containsKey(sid)) {
+                    it.remove();
+                    popupStates.remove(sid);
+                    changed = true;
+                }
+            }
+            java.util.Iterator<DropLog> dlIt = dropLog.iterator();
+            while (dlIt.hasNext()) {
+                if (!activeNames.containsKey(dlIt.next().slotId)) {
+                    dlIt.remove();
+                    changed = true;
+                }
+            }
+            for (Map.Entry<Integer, String> e : activeNames.entrySet()) {
+                int sid = e.getKey();
+                String name = e.getValue() != null ? e.getValue().trim() : ("Slot " + sid);
+                AccountData cur = accounts.get(sid);
+                if (cur == null) {
+                    ensureAccountLocked(sid, name);
+                    changed = true;
+                } else if (!name.isEmpty() && !name.equals(cur.accountName)) {
+                    cur.accountName = name;
+                    changed = true;
+                }
+            }
+            if (changed) saveLocked();
+        }
+    }
+
     boolean isRaidClearedPopup(Bitmap bmp) {
         return detectRaidModal(bmp).type != RaidModalType.NONE;
     }
@@ -980,15 +1017,21 @@ final class AplRaidTracker {
         }
     }
 
-    void setWebhookConfig(String url, boolean alertRare, int intervalMin) {
+    boolean setWebhookConfig(String url, boolean alertRare, int intervalMin) {
         synchronized (lock) {
-            this.webhookUrl = url != null ? url.trim() : "";
+            String nextUrl = url != null ? url.trim() : "";
+            int nextInt = Math.max(0, Math.min(intervalMin, 180));
+            boolean changed = !nextUrl.equals(this.webhookUrl)
+                    || alertRare != this.webhookAlertRare
+                    || nextInt != this.webhookIntervalMin;
+            this.webhookUrl = nextUrl;
             this.webhookAlertRare = alertRare;
-            this.webhookIntervalMin = Math.max(0, Math.min(intervalMin, 180));
+            this.webhookIntervalMin = nextInt;
             if (this.webhookIntervalMin > 0 && this.lastPeriodicWebhookMs == 0L) {
                 this.lastPeriodicWebhookMs = SystemClock.elapsedRealtime();
             }
-            saveLocked();
+            if (changed) saveLocked();
+            return changed;
         }
     }
 

@@ -45,9 +45,20 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     let lang = app.lang();
     let total_w = ui.available_width().max(420.0);
 
-    // Sync any connected slots into apl_store so every account appears cleanly by alias
-    for slot in &app.engine.slots {
-        app.apl_store.ensure_account(slot.slot_id, slot.display_title());
+    // Auto-sync Inventory & Gems strictly to active Live Grid slots
+    if !app.engine.slots.is_empty() {
+        let live_slots: Vec<(i32, &str)> = app
+            .engine
+            .slots
+            .iter()
+            .map(|s| (s.slot_id, s.display_title()))
+            .collect();
+        app.apl_store.retain_live_slots(&live_slots);
+        if let Some(sel) = app.apl_selected_slot
+            && !app.engine.slots.iter().any(|s| s.slot_id == sel)
+        {
+            app.apl_selected_slot = None;
+        }
     }
 
     // Header Row (right buttons pinned cleanly)
@@ -149,11 +160,10 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     draw_summary_strip(ui, app, pal, total_w);
     ui.space(12.0);
 
-    // Clean Account Switcher Bar ("All Accounts" + short clean account names only)
-    let account_list: Vec<(i32, String)> = app
-        .apl_store
-        .accounts
-        .values()
+    // Clean Account Switcher Bar ("All Accounts" + active Live Grid slots in exact Live Grid order, auto-wrapping!)
+    let ordered_accounts = ordered_live_accounts(app);
+    let account_list: Vec<(i32, String)> = ordered_accounts
+        .iter()
         .map(|a| (a.slot_id, clean_account_name(&a.account_name)))
         .collect();
 
@@ -163,7 +173,6 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
         for (_, name) in &account_list {
             tab_labels.push(name.clone());
         }
-        let label_refs: Vec<&str> = tab_labels.iter().map(|s| s.as_str()).collect();
         let cur_idx = match app.apl_selected_slot {
             None => 0,
             Some(sid) => account_list
@@ -172,7 +181,7 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
                 .map(|p| p + 1)
                 .unwrap_or(0),
         };
-        if let Some(picked) = segmented_row(ui, pal, &label_refs, cur_idx, total_w, 36.0) {
+        if let Some(picked) = draw_wrapping_account_tabs(ui, pal, &tab_labels, cur_idx, total_w) {
             if picked == 0 {
                 app.apl_selected_slot = None;
             } else if let Some((sid, _)) = account_list.get(picked - 1) {
@@ -355,7 +364,7 @@ fn draw_summary_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, total_w: f32) {
 
 fn draw_all_accounts_list(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
     let lang = app.lang();
-    let accounts: Vec<_> = app.apl_store.accounts.values().cloned().collect();
+    let accounts = ordered_live_accounts(app);
     if accounts.is_empty() {
         matte_card(ui, pal, col_w, 14.0, |ui| {
             label_styled(
@@ -824,9 +833,13 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
             let b_sub = gems_delta
                 .map(|d| format!("{} {}", tr(lang, "Session", "Sesi"), format_signed_commas(d)))
                 .unwrap_or_else(|| tr(lang, "Synced from phone", "Sinkron dari HP").into());
-            let l_lbl = ui.layout_text("TOTAL GEMS", &TextStyle::new(9.5).weight(Weight::Bold));
-            let l_val = ui.layout_text(&b_val, &TextStyle::new(17.5).weight(Weight::Bold));
-            let l_sub = ui.layout_text(&b_sub, &TextStyle::new(10.0).weight(Weight::Medium));
+            let max_tw = (half_w - 58.0).max(40.0);
+            let s_lbl = TextStyle::new(9.5).weight(Weight::Bold);
+            let s_val = TextStyle::new(17.5).weight(Weight::Bold);
+            let s_sub = TextStyle::new(10.0).weight(Weight::Medium);
+            let l_lbl = ui.layout_text(&truncate_text(ui, "TOTAL GEMS", &s_lbl, max_tw), &s_lbl);
+            let l_val = ui.layout_text(&truncate_text(ui, &b_val, &s_val, max_tw), &s_val);
+            let l_sub = ui.layout_text(&truncate_text(ui, &b_sub, &s_sub, max_tw), &s_sub);
             let mut p = ui.painter();
             p.fill(total_box, Corner::Radius(11.0), pal.input);
             p.stroke(total_box, Corner::Radius(11.0), 1.0, Color::hex(0x38BDF8).fade(0.45));
@@ -867,9 +880,13 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
             } else {
                 tr(lang, "Waiting for RAID CLEARED!", "Menunggu RAID CLEARED!").into()
             };
-            let l_lbl = ui.layout_text(tr(lang, "RAID GEMS EARNED", "GEMS DARI RAID"), &TextStyle::new(9.5).weight(Weight::Bold));
-            let l_val = ui.layout_text(&r_val, &TextStyle::new(17.5).weight(Weight::Bold));
-            let l_sub = ui.layout_text(&r_sub, &TextStyle::new(10.0).weight(Weight::Medium));
+            let max_tw = (half_w - 58.0).max(40.0);
+            let s_lbl = TextStyle::new(9.5).weight(Weight::Bold);
+            let s_val = TextStyle::new(17.5).weight(Weight::Bold);
+            let s_sub = TextStyle::new(10.0).weight(Weight::Medium);
+            let l_lbl = ui.layout_text(&truncate_text(ui, tr(lang, "RAID GEMS EARNED", "GEMS DARI RAID"), &s_lbl, max_tw), &s_lbl);
+            let l_val = ui.layout_text(&truncate_text(ui, &r_val, &s_val, max_tw), &s_val);
+            let l_sub = ui.layout_text(&truncate_text(ui, &r_sub, &s_sub, max_tw), &s_sub);
             let mut p = ui.painter();
             p.fill(raid_box, Corner::Radius(11.0), pal.input);
             p.stroke(raid_box, Corner::Radius(11.0), 1.0, pal.success.fade(0.45));
@@ -977,9 +994,9 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
             ui.painter().text_centered(empty_r, &ml, pal.faint, 1.0);
         } else {
             let gap = 8.0;
-            let cols = ((iw + gap) / 92.0).floor().clamp(2.0, 6.0) as usize;
-            let tile_w = ((iw - gap * (cols as f32 - 1.0)) / cols as f32).max(74.0);
-            let tile_h = 104.0;
+            let cols = ((iw + gap) / 96.0).floor().clamp(2.0, 6.0) as usize;
+            let tile_w = ((iw - gap * (cols as f32 - 1.0)) / cols as f32).max(80.0);
+            let tile_h = 114.0;
 
             let mut idx = 0usize;
             while idx < obtained.len() {
@@ -996,27 +1013,32 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
                     let name = def.map(|d| d.name).unwrap_or(item_id.as_str());
                     let badge_txt = format!("×{count}");
 
-                    let name_l = ui.layout_text(name, &TextStyle::new(10.0).weight(Weight::Semibold).wrap(tile_w - 10.0));
-                    let badge_l = ui.layout_text(&badge_txt, &TextStyle::new(10.5).weight(Weight::Bold));
+                    let name_l = ui.layout_text(name, &TextStyle::new(10.0).weight(Weight::Semibold).wrap(tile_w - 12.0));
+                    let badge_st = TextStyle::new(10.0).weight(Weight::Bold);
+                    let badge_clipped = truncate_text(ui, &badge_txt, &badge_st, (tile_w - 18.0).max(26.0));
+                    let badge_l = ui.layout_text(&badge_clipped, &badge_st);
 
                     ui.painter().fill(card_r, Corner::Radius(10.0), pal.input);
                     ui.painter().stroke(card_r, Corner::Radius(10.0), 1.3, rar_col.fade(0.75));
 
-                    let ic_sz = 48.0;
+                    // Clean top-right count pill with guaranteed separation above the icon box
+                    let bw = (badge_l.size.x + 12.0).clamp(26.0, tile_w - 10.0);
+                    let badge_r = Rect::from_min_size(vec2(card_r.max.x - bw - 5.0, card_r.min.y + 5.0), vec2(bw, 17.0));
+                    {
+                        let mut p = ui.painter();
+                        p.fill(badge_r, Corner::Radius(6.0), rar_col);
+                        p.text_centered(badge_r, &badge_l, Color::hex(0x090D16), 1.0);
+                    }
+
+                    let ic_sz = 44.0;
                     let ic_r = Rect::from_min_size(
-                        vec2(card_r.center().x - ic_sz * 0.5, card_r.min.y + 10.0),
+                        vec2(card_r.center().x - ic_sz * 0.5, card_r.min.y + 27.0),
                         vec2(ic_sz, ic_sz),
                     );
                     draw_item_icon_box(ui, app, pal, ic_r, item_id, name, rar_col);
 
-                    let bw = (badge_l.size.x + 10.0).max(24.0);
-                    let badge_r = Rect::from_min_size(vec2(card_r.max.x - bw - 5.0, card_r.min.y + 5.0), vec2(bw, 18.0));
-                    let mut p = ui.painter();
-                    p.fill(badge_r, Corner::Radius(6.0), rar_col);
-                    p.text_centered(badge_r, &badge_l, Color::hex(0x090D16), 1.0);
-
                     let nx = card_r.min.x + ((tile_w - name_l.size.x) * 0.5).max(5.0);
-                    p.text(vec2(nx, ic_r.max.y + 6.0), &name_l, pal.text);
+                    ui.painter().text(vec2(nx.round(), (ic_r.max.y + 6.0).round()), &name_l, pal.text);
                 }
                 idx += row_n;
                 if idx < obtained.len() {
@@ -1172,22 +1194,134 @@ fn draw_inline_icon(ui: &mut Ui, app: &DeskApp, key: &str, size: f32, fallback_c
     }
 }
 
+/// Returns tracked accounts ordered strictly like Live Grid slots (auto-detected from phone).
+fn ordered_live_accounts(app: &DeskApp) -> Vec<idledeck_core::apl_tracker::AccountInventory> {
+    if !app.engine.slots.is_empty() {
+        let mut out = Vec::with_capacity(app.engine.slots.len());
+        for slot in &app.engine.slots {
+            if let Some(acc) = app.apl_store.accounts.get(&slot.slot_id) {
+                let mut cloned = acc.clone();
+                cloned.account_name = slot.display_title().to_string();
+                out.push(cloned);
+            }
+        }
+        return out;
+    }
+    app.apl_store.accounts.values().cloned().collect()
+}
+
+/// Multi-row wrapping account switcher bar so 6..12+ Live Grid accounts never clip or collide.
+fn draw_wrapping_account_tabs(
+    ui: &mut Ui,
+    pal: Palette,
+    labels: &[String],
+    selected: usize,
+    total_w: f32,
+) -> Option<usize> {
+    let pad_x = 12.0;
+    let gap_x = 6.0;
+    let gap_y = 6.0;
+    let pill_h = 30.0;
+    let inner_pad = 5.0;
+    let inner_w = (total_w - inner_pad * 2.0).max(160.0);
+    let st_sel = TextStyle::new(12.0).weight(Weight::Bold);
+    let st_def = TextStyle::new(12.0).weight(Weight::Medium);
+
+    // Pre-lay out tabs into wrapped rows
+    let mut rows: Vec<Vec<(usize, String, f32)>> = vec![Vec::new()];
+    let mut row_x = 0.0f32;
+    for (idx, lbl) in labels.iter().enumerate() {
+        let st = if idx == selected { &st_sel } else { &st_def };
+        let clipped = truncate_text(ui, lbl, st, (inner_w - pad_x * 2.0).max(60.0));
+        let measured = ui.layout_text(&clipped, st);
+        let w = (measured.size.x + pad_x * 2.0).clamp(58.0, inner_w);
+        if !rows.last().unwrap().is_empty() && row_x + gap_x + w > inner_w {
+            rows.push(Vec::new());
+            row_x = 0.0;
+        }
+        if !rows.last().unwrap().is_empty() {
+            row_x += gap_x;
+        }
+        rows.last_mut().unwrap().push((idx, clipped, w));
+        row_x += w;
+    }
+
+    let box_h = inner_pad * 2.0 + rows.len() as f32 * pill_h + (rows.len().saturating_sub(1) as f32) * gap_y;
+    let outer = ui.allocate(vec2(total_w, box_h));
+    {
+        let mut p = ui.painter();
+        p.fill(outer, Corner::Radius(11.0), pal.card);
+        p.stroke(outer, Corner::Radius(11.0), 1.0, pal.border);
+    }
+
+    let mut picked = None;
+    let mut y = outer.min.y + inner_pad;
+    for row in &rows {
+        let mut x = outer.min.x + inner_pad;
+        for (idx, lbl, w) in row {
+            let r = Rect::from_min_size(vec2(x, y), vec2(*w, pill_h));
+            let id = ui.make_id(("inv_acc_tab", *idx));
+            let resp = ui.interact(id, r, Sense::Click);
+            if resp.hovered {
+                ui.ctx.cursor = Cursor::Pointer;
+            }
+            if resp.clicked {
+                picked = Some(*idx);
+            }
+            let active = *idx == selected;
+            let st = if active { &st_sel } else { &st_def };
+            let lay = ui.layout_text(lbl, st);
+            let mut p = ui.painter();
+            if active {
+                p.fill(r, Corner::Radius(8.0), pal.accent);
+            } else if resp.hovered {
+                p.fill(r, Corner::Radius(8.0), pal.raised);
+            }
+            p.text_centered(
+                r,
+                &lay,
+                if active { pal.accent_text } else { pal.muted },
+                1.0,
+            );
+            x += *w + gap_x;
+        }
+        y += pill_h + gap_y;
+    }
+    picked
+}
+
 fn draw_mini_loot_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, obtained: &[(String, u32)], max_w: f32) {
-    let chip_w = 56.0;
     let chip_h = 34.0;
     let gap = 6.0;
-    let per_row = ((max_w + gap) / (chip_w + gap)).floor().max(2.0) as usize;
-    let mut i = 0usize;
-    while i < obtained.len() {
-        let n = (obtained.len() - i).min(per_row);
+    let cnt_st = TextStyle::new(11.0).weight(Weight::Bold);
+
+    // Dynamically measure each chip width so large counts like ×575 or ×2833 never overflow the pill border!
+    let mut rows: Vec<Vec<(usize, f32)>> = vec![Vec::new()];
+    let mut cur_x = 0.0f32;
+    for (idx, (_, count)) in obtained.iter().enumerate() {
+        let cnt_l = ui.layout_text(&format!("×{count}"), &cnt_st);
+        let chip_w = (36.0 + cnt_l.size.x + 10.0).clamp(60.0, max_w);
+        if !rows.last().unwrap().is_empty() && cur_x + gap + chip_w > max_w {
+            rows.push(Vec::new());
+            cur_x = 0.0;
+        }
+        if !rows.last().unwrap().is_empty() {
+            cur_x += gap;
+        }
+        rows.last_mut().unwrap().push((idx, chip_w));
+        cur_x += chip_w;
+    }
+
+    for (ri, row) in rows.iter().enumerate() {
         let row_r = ui.allocate(vec2(max_w, chip_h));
-        for c in 0..n {
-            let (item_id, count) = &obtained[i + c];
-            let r = Rect::from_min_size(vec2(row_r.min.x + c as f32 * (chip_w + gap), row_r.min.y), vec2(chip_w, chip_h));
+        let mut cx = row_r.min.x;
+        for &(idx, chip_w) in row {
+            let (item_id, count) = &obtained[idx];
+            let r = Rect::from_min_size(vec2(cx, row_r.min.y), vec2(chip_w, chip_h));
             let def = find_item_def(item_id);
             let rar_col = def.map(|d| rarity_color(d.rarity)).unwrap_or(pal.border);
             let name = def.map(|d| d.name).unwrap_or(item_id.as_str());
-            let cnt_l = ui.layout_text(&format!("×{count}"), &TextStyle::new(11.0).weight(Weight::Bold));
+            let cnt_l = ui.layout_text(&format!("×{count}"), &cnt_st);
             ui.painter().fill(r, Corner::Radius(8.0), pal.input);
             ui.painter().stroke(r, Corner::Radius(8.0), 1.0, rar_col.fade(0.65));
             draw_item_icon_box(
@@ -1200,10 +1334,10 @@ fn draw_mini_loot_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, obtained: &[(S
                 rar_col,
             );
             ui.painter()
-                .text(vec2(r.min.x + 33.0, r.center().y - cnt_l.size.y * 0.5), &cnt_l, pal.text);
+                .text(vec2((r.min.x + 35.0).round(), (r.center().y - cnt_l.size.y * 0.5).round()), &cnt_l, pal.text);
+            cx += chip_w + gap;
         }
-        i += n;
-        if i < obtained.len() {
+        if ri + 1 < rows.len() {
             ui.space(gap);
         }
     }

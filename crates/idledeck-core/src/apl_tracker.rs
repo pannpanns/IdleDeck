@@ -475,6 +475,39 @@ impl AplInventoryStore {
         changed
     }
 
+    /// Syncs tracked accounts strictly to the active Live Grid slots so stale/removed slots
+    /// (old XSpace, Work Profile, Multiverse, etc.) never clutter Inventory & Gems.
+    pub fn retain_live_slots(&mut self, live_slots: &[(i32, &str)]) -> bool {
+        if live_slots.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        let active_ids: std::collections::HashSet<i32> = live_slots.iter().map(|(id, _)| *id).collect();
+        let before_acc = self.accounts.len();
+        self.accounts.retain(|sid, _| active_ids.contains(sid));
+        if self.accounts.len() != before_acc {
+            changed = true;
+        }
+        let before_log = self.drop_log.len();
+        self.drop_log.retain(|d| active_ids.contains(&d.slot_id));
+        if self.drop_log.len() != before_log {
+            changed = true;
+        }
+        for &(sid, name) in live_slots {
+            let trimmed = name.trim();
+            if let Some(existing) = self.accounts.get_mut(&sid) {
+                if !trimmed.is_empty() && existing.account_name != trimmed {
+                    existing.account_name = trimmed.to_string();
+                    changed = true;
+                }
+            } else {
+                self.ensure_account(sid, trimmed);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn total_blue_gems(&self) -> u64 {
         self.accounts.values().filter_map(|a| a.blue_gems).sum()
     }

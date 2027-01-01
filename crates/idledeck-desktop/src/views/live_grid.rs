@@ -615,7 +615,7 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
             slot.ram_mib()
         )
     } else if !slot.status_text.is_empty() {
-        slot.status_text.clone()
+        localize_slot_status(lang, &slot.status_text)
     } else {
         tr(lang, "Stopped", "Belum dibuka").into()
     };
@@ -687,6 +687,25 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
             });
         });
     });
+}
+
+fn localize_slot_status(lang: idledeck_core::config::Language, raw: &str) -> String {
+    match raw.trim() {
+        "Belum dibuka" => tr(lang, "Stopped", "Belum dibuka").into(),
+        "Latar belakang" => tr(lang, "Background", "Latar belakang").into(),
+        "Membuka…" | "Membuka..." => tr(lang, "Launching...", "Membuka…").into(),
+        other => other.to_string(),
+    }
+}
+
+fn item_monogram_short(name: &str) -> String {
+    let mut out = String::new();
+    for word in name.split_whitespace().take(2) {
+        if let Some(ch) = word.chars().next() {
+            out.push(ch.to_ascii_uppercase());
+        }
+    }
+    if out.is_empty() { "IT".into() } else { out }
 }
 
 fn clean_short_name(raw: &str) -> String {
@@ -768,8 +787,11 @@ fn draw_compact_gems_loot_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col
         let right_pill = Rect::from_min_size(row.min + vec2(pw + gap, 0.0), vec2(pw, 52.0));
 
         {
-            let l1 = ui.layout_text("TOTAL GEMS", &TextStyle::new(9.5).weight(Weight::Bold));
-            let l2 = ui.layout_text(&total_gems_str, &TextStyle::new(14.5).weight(Weight::Bold));
+            let max_lw = (pw - 42.0).max(40.0);
+            let s1 = TextStyle::new(9.5).weight(Weight::Bold);
+            let s2 = TextStyle::new(14.0).weight(Weight::Bold);
+            let l1 = ui.layout_text(&truncate_text(ui, "TOTAL GEMS", &s1, max_lw), &s1);
+            let l2 = ui.layout_text(&truncate_text(ui, &total_gems_str, &s2, max_lw), &s2);
             let mut p = ui.painter();
             p.fill(left_pill, Corner::Radius(10.0), pal.input);
             p.stroke(left_pill, Corner::Radius(10.0), 1.0, Color::hex(0x38BDF8).fade(0.45));
@@ -790,8 +812,11 @@ fn draw_compact_gems_loot_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col
         }
 
         {
-            let l1 = ui.layout_text(&format!("RAID · {raid_sub}"), &TextStyle::new(9.5).weight(Weight::Bold));
-            let l2 = ui.layout_text(&raid_str, &TextStyle::new(14.5).weight(Weight::Bold));
+            let max_rw = (pw - 20.0).max(40.0);
+            let s1 = TextStyle::new(9.5).weight(Weight::Bold);
+            let s2 = TextStyle::new(14.0).weight(Weight::Bold);
+            let l1 = ui.layout_text(&truncate_text(ui, &format!("RAID · {raid_sub}"), &s1, max_rw), &s1);
+            let l2 = ui.layout_text(&truncate_text(ui, &raid_str, &s2, max_rw), &s2);
             let mut p = ui.painter();
             p.fill(right_pill, Corner::Radius(10.0), pal.input);
             p.stroke(right_pill, Corner::Radius(10.0), 1.0, pal.success.fade(0.45));
@@ -799,18 +824,31 @@ fn draw_compact_gems_loot_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col
             p.text(vec2((right_pill.min.x + 10.0).round(), (right_pill.min.y + 24.0).round()), &l2, pal.text);
         }
 
-        // Compact per-account rows (shows live Gems + mini raid drop icons without leaving Live Grid!)
-        let tracked: Vec<_> = app
-            .apl_store
-            .accounts
-            .values()
-            .filter(|a| a.blue_gems.is_some() || a.raid_clears > 0 || !a.items.is_empty())
-            .cloned()
-            .collect();
+        // Compact per-account rows synced strictly to Live Grid slots!
+        let tracked: Vec<_> = if !app.engine.slots.is_empty() {
+            app.engine
+                .slots
+                .iter()
+                .filter_map(|slot| {
+                    app.apl_store.accounts.get(&slot.slot_id).map(|a| {
+                        let mut c = a.clone();
+                        c.account_name = slot.display_title().to_string();
+                        c
+                    })
+                })
+                .collect()
+        } else {
+            app.apl_store
+                .accounts
+                .values()
+                .filter(|a| a.blue_gems.is_some() || a.raid_clears > 0 || !a.items.is_empty())
+                .cloned()
+                .collect()
+        };
 
         if !tracked.is_empty() {
             ui.space(8.0);
-            for acc in tracked.iter().take(5) {
+            for acc in tracked.iter().take(8) {
                 let short = clean_short_name(&acc.account_name);
                 let g_txt = acc.blue_gems.map(format_commas).unwrap_or_else(|| "—".into());
                 let mut drops: Vec<(&str, u32)> = acc
@@ -845,26 +883,33 @@ fn draw_compact_gems_loot_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col
                     let mut cx = r.min.x + 8.0;
                     let cy = r.min.y + 26.0;
                     for (item_id, cnt) in drops.iter().take(5) {
-                        if cx + 46.0 > r.max.x - 4.0 {
+                        let def = find_item_def(item_id);
+                        let rar_col = def.map(|d| rarity_accent(d.rarity)).unwrap_or(pal.border);
+                        let item_name = def.map(|d| d.name).unwrap_or(*item_id);
+                        let cl = ui.layout_text(&format!("×{cnt}"), &TextStyle::new(10.0).weight(Weight::Bold));
+                        let chip_w = (26.0 + cl.size.x + 8.0).max(48.0);
+                        if cx + chip_w > r.max.x - 4.0 {
                             break;
                         }
-                        let chip = Rect::from_min_size(vec2(cx, cy), vec2(44.0, 22.0));
-                        let rar_col = find_item_def(item_id).map(|d| rarity_accent(d.rarity)).unwrap_or(pal.border);
-                        let cl = ui.layout_text(&format!("×{cnt}"), &TextStyle::new(10.0).weight(Weight::Bold));
+                        let chip = Rect::from_min_size(vec2(cx, cy), vec2(chip_w, 22.0));
+                        let ic_r = Rect::from_min_size(chip.min + vec2(3.0, 2.0), vec2(18.0, 18.0));
+                        let mono_l = if !app.apl_icons.contains_key(*item_id) {
+                            Some(ui.layout_text(&item_monogram_short(item_name), &TextStyle::new(8.5).weight(Weight::Bold)))
+                        } else {
+                            None
+                        };
                         let mut p = ui.painter();
                         p.fill(chip, Corner::Radius(6.0), pal.card);
                         p.stroke(chip, Corner::Radius(6.0), 1.0, rar_col.fade(0.7));
                         if let Some(&img_id) = app.apl_icons.get(*item_id) {
-                            p.image(
-                                Rect::from_min_size(chip.min + vec2(3.0, 2.0), vec2(18.0, 18.0)),
-                                Corner::Radius(3.0),
-                                img_id,
-                                rect(0.0, 0.0, 1.0, 1.0),
-                                Color::WHITE,
-                            );
+                            p.image(ic_r, Corner::Radius(3.0), img_id, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
+                        } else if let Some(ml) = &mono_l {
+                            p.fill(ic_r, Corner::Radius(4.0), pal.raised);
+                            p.stroke(ic_r, Corner::Radius(4.0), 1.0, rar_col.fade(0.6));
+                            p.text_centered(ic_r, ml, rar_col, 1.0);
                         }
-                        p.text(vec2((chip.min.x + 23.0).round(), (chip.center().y - cl.size.y * 0.5).round()), &cl, pal.text);
-                        cx += 48.0;
+                        p.text(vec2((chip.min.x + 24.0).round(), (chip.center().y - cl.size.y * 0.5).round()), &cl, pal.text);
+                        cx += chip_w + 5.0;
                     }
                 }
                 ui.space(5.0);

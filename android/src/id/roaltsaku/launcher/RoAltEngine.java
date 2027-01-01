@@ -282,8 +282,10 @@ public class RoAltEngine extends Binder {
                     int mins = Integer.parseInt(rest.substring(0, c1).trim());
                     boolean alert = "1".equals(rest.substring(c1 + 1, c2).trim());
                     String url = rest.substring(c2 + 1).trim();
-                    aplTracker.setWebhookConfig(url, alert, mins);
-                    record("APL webhook synced (alert=" + (alert ? "ON" : "OFF") + ", interval=" + mins + "m)");
+                    boolean changed = aplTracker.setWebhookConfig(url, alert, mins);
+                    if (changed) {
+                        record("APL webhook synced (alert=" + (alert ? "ON" : "OFF") + ", interval=" + mins + "m)");
+                    }
                 } catch (Exception ignored) {}
             }
         } else if (p.equals("wh_send")) {
@@ -2864,8 +2866,12 @@ public class RoAltEngine extends Binder {
         JSONArray histArr = new JSONArray();
         for (String h : history) histArr.put(h);
         root.put("history", histArr);
+        java.util.LinkedHashMap<Integer, String> activeNames = new java.util.LinkedHashMap<>();
         for (SlotInfo s : slots) {
-            aplTracker.syncAccountName(s.slotId, displayNameFor(s.slotId));
+            activeNames.put(s.slotId, displayNameFor(s.slotId));
+        }
+        if (!activeNames.isEmpty()) {
+            aplTracker.syncActiveSlots(activeNames);
         }
         root.put("aplTracker", aplTracker.toJson());
         return root.toString();
