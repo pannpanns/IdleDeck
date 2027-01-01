@@ -531,9 +531,9 @@ public class RoAltEngine extends Binder {
                 if (s.userId == 0 && ROBLOX_PKG.equals(s.pkg)) return 0;
                 if (s.userId == 999 && ROBLOX_PKG.equals(s.pkg)) return 1;
                 if (BB64.equals(s.pkg)) return s.userId == 0 ? 2 : 7;
-                if (MV.equals(s.pkg) || "com.excelliance.multiaccounts".equals(s.pkg)) return s.userId == 0 ? 3 : 4;
+                if (BB.equals(s.pkg)) return s.userId == 0 ? 3 : 8;
+                if (MV.equals(s.pkg) || "com.excelliance.multiaccounts".equals(s.pkg)) return s.userId == 0 ? 4 : 9;
                 if ("multi.parallel.dualspace.cloner".equals(s.pkg)) return s.userId == 0 ? 5 : 6;
-                if (BB.equals(s.pkg)) return s.userId == 0 ? 8 : 9;
                 if (s.userId == 0) return 10;
                 return 11 + s.userId;
             }
