@@ -688,15 +688,15 @@ public class MainActivity extends Activity {
                 if (!p.isEmpty()) customPackages.add(p);
             }
         } catch (Exception ignored) {}
-        // One-time lightweight cloner lock: remove heavy Multiverse and lock to Multi Parallel + BlackBox64 + NewBlackbox
-        if (!prefs.getBoolean("locked_blackbox_lite_v2", false)) {
-            customPackages.remove(MULTI);
-            customPackages.add(MP);
+        // One-time cloner lock: replace laggy Multi Parallel with lightweight BlackBox64 while keeping Multiverse!
+        if (!prefs.getBoolean("locked_blackbox_keep_mv_v3", false)) {
+            customPackages.remove(MP);
+            customPackages.remove("top.niunaijun.blackboxa");
             customPackages.add("top.niunaijun.blackboxa64");
-            customPackages.add("top.niunaijun.blackboxa");
+            customPackages.add(MULTI);
             prefs.edit()
                     .putString(KEY_CUSTOM_PKGS, customPackagesJsonArray().toString())
-                    .putBoolean("locked_blackbox_lite_v2", true)
+                    .putBoolean("locked_blackbox_keep_mv_v3", true)
                     .apply();
         }
     }
