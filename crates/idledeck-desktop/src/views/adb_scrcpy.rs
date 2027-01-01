@@ -445,6 +445,7 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
             }
             if deck_button(ui, pal, "Clear", BtnVariant::Ghost, None, 28.0, None).clicked {
                 app.adb_console.clear();
+                app.adb_console_seq = app.adb_console_seq.wrapping_add(1);
             }
         });
 
@@ -482,36 +483,51 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
         ui.painter().stroke(term_rect, Corner::Radius(10.0), 1.0, pal.border);
 
         let lines = app.adb_console.clone();
+        let jumped = app.adb_console_seq != app.adb_console_seen_seq;
+        app.adb_console_seen_seq = app.adb_console_seq;
         ui.in_rect("adb_console_inner", term_rect.shrink(10.0), |ui| {
-            ScrollArea::new().id("adb_console_scroll").height(term_h - 20.0).show(ui, |ui| {
-                if lines.is_empty() {
-                    label_wrapped(
-                        ui,
-                        tr(
-                            lang,
-                            "Ready for ADB commands. Type a command and press Enter (e.g. adb connect 192.168.1.50, devices -l, shell dumpsys battery).",
-                            "Siap menjalankan perintah ADB. Ketik perintah lalu tekan Enter (mis. adb connect 192.168.1.50, devices -l, shell dumpsys battery).",
-                        ),
-                        11.5,
-                        Weight::Regular,
-                        pal.faint,
-                    );
-                } else {
-                    let lw = ui.available_width().max(80.0);
-                    let st = TextStyle::new(11.5).mono().wrap(lw);
-                    for entry in &lines {
-                        let col = match entry.kind {
-                            ConsoleKind::Error => pal.danger,
-                            ConsoleKind::Success => pal.success,
-                            ConsoleKind::Command => pal.accent,
-                            ConsoleKind::Output => pal.secondary,
-                        };
-                        let l = ui.layout_text(&entry.text, &st);
-                        let r = ui.allocate(vec2(lw, l.size.y));
-                        ui.painter().text(r.min, &l, col);
-                    }
+            let lw = ui.available_width().max(80.0);
+            let st = TextStyle::new(11.5).mono().wrap(lw);
+            let mut laid_out = Vec::with_capacity(lines.len());
+            let mut total_h = 0.0f32;
+            for (i, entry) in lines.iter().enumerate() {
+                let col = match entry.kind {
+                    ConsoleKind::Error => pal.danger,
+                    ConsoleKind::Success => pal.success,
+                    ConsoleKind::Command => pal.accent,
+                    ConsoleKind::Output => pal.secondary,
+                };
+                let l = ui.layout_text(&entry.text, &st);
+                if i > 0 {
+                    total_h += ui.spacing;
                 }
-            });
+                total_h += l.size.y;
+                laid_out.push((l, col));
+            }
+            ScrollArea::new()
+                .id("adb_console_scroll")
+                .height(term_h - 20.0)
+                .follow_bottom(total_h, jumped)
+                .show(ui, |ui| {
+                    if laid_out.is_empty() {
+                        label_wrapped(
+                            ui,
+                            tr(
+                                lang,
+                                "Ready for ADB commands. Type a command and press Enter (e.g. adb connect 192.168.1.50, devices -l, shell dumpsys battery).",
+                                "Siap menjalankan perintah ADB. Ketik perintah lalu tekan Enter (mis. adb connect 192.168.1.50, devices -l, shell dumpsys battery).",
+                            ),
+                            11.5,
+                            Weight::Regular,
+                            pal.faint,
+                        );
+                    } else {
+                        for (l, col) in &laid_out {
+                            let r = ui.allocate(vec2(lw, l.size.y));
+                            ui.painter().text(r.min, l, *col);
+                        }
+                    }
+                });
         });
 
         ui.space(8.0);

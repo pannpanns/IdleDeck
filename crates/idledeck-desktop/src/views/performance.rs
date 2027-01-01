@@ -351,37 +351,53 @@ fn draw_log_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32, box
         ui.painter().stroke(log_rect, Corner::Radius(10.0), 1.0, pal.border);
 
         let logs = app.engine.history.clone();
+        let log_key = (logs.len(), logs.last().cloned().unwrap_or_default());
+        let jumped = log_key != app.perf_log_seen_key;
+        app.perf_log_seen_key = log_key;
         ui.in_rect("perf_log_box", log_rect.shrink(10.0), |ui| {
-            ScrollArea::new().id("perf_logs_scroll").height(box_h - 20.0).show(ui, |ui| {
-                if logs.is_empty() {
-                    label_wrapped(
-                        ui,
-                        tr(
-                            lang,
-                            "No activity logs yet. Recovery, Auto-Reconnect, RAM Trim, and Webhook events from your phone appear here live.",
-                            "Belum ada catatan aktivitas dari HP. Log Pulih, Reconnect, Trim RAM, dan Webhook akan tampil real-time di sini.",
-                        ),
-                        12.0,
-                        Weight::Regular,
-                        pal.faint,
-                    );
+            let line_w = ui.available_width().max(80.0);
+            let st = TextStyle::new(11.5).mono().wrap(line_w);
+            let mut laid_out = Vec::with_capacity(logs.len());
+            let mut total_h = 0.0f32;
+            for (i, line) in logs.iter().enumerate() {
+                let col = if line.contains("fail") || line.contains("gagal") || line.contains("error") {
+                    pal.danger
+                } else if line.contains("sent") || line.contains("active") || line.contains("terkirim") || line.contains("selesai") {
+                    pal.success
                 } else {
-                    let line_w = ui.available_width().max(80.0);
-                    let st = TextStyle::new(11.5).mono().wrap(line_w);
-                    for line in &logs {
-                        let col = if line.contains("fail") || line.contains("gagal") || line.contains("error") {
-                            pal.danger
-                        } else if line.contains("sent") || line.contains("active") || line.contains("terkirim") || line.contains("selesai") {
-                            pal.success
-                        } else {
-                            pal.secondary
-                        };
-                        let l = ui.layout_text(line, &st);
-                        let r = ui.allocate(vec2(line_w, l.size.y));
-                        ui.painter().text(r.min, &l, col);
-                    }
+                    pal.secondary
+                };
+                let l = ui.layout_text(line, &st);
+                if i > 0 {
+                    total_h += ui.spacing;
                 }
-            });
+                total_h += l.size.y;
+                laid_out.push((l, col));
+            }
+            ScrollArea::new()
+                .id("perf_logs_scroll")
+                .height(box_h - 20.0)
+                .follow_bottom(total_h, jumped)
+                .show(ui, |ui| {
+                    if laid_out.is_empty() {
+                        label_wrapped(
+                            ui,
+                            tr(
+                                lang,
+                                "No activity logs yet. Recovery, Auto-Reconnect, RAM Trim, and Webhook events from your phone appear here live.",
+                                "Belum ada catatan aktivitas dari HP. Log Pulih, Reconnect, Trim RAM, dan Webhook akan tampil real-time di sini.",
+                            ),
+                            12.0,
+                            Weight::Regular,
+                            pal.faint,
+                        );
+                    } else {
+                        for (l, col) in &laid_out {
+                            let r = ui.allocate(vec2(line_w, l.size.y));
+                            ui.painter().text(r.min, l, *col);
+                        }
+                    }
+                });
         });
     });
 }

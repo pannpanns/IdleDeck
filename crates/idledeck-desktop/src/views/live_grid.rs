@@ -950,45 +950,61 @@ fn draw_right_log_panel(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col_w: f32
         ui.painter().stroke(log_rect, Corner::Radius(10.0), 1.0, pal.border);
 
         let logs = app.engine.history.clone();
+        let log_key = (logs.len(), logs.last().cloned().unwrap_or_default());
+        let jumped = log_key != app.grid_log_seen_key;
+        app.grid_log_seen_key = log_key;
         ui.in_rect("grid_log_box", log_rect.shrink(10.0), |ui| {
-            ScrollArea::new().id("grid_logs_scroll").height((box_h - 20.0).max(80.0)).show(ui, |ui| {
-                if logs.is_empty() {
-                    label_wrapped(
-                        ui,
-                        tr(
-                            lang,
-                            "No activity logs yet. Click Trim Now or Fit All to see live RAM trims, raid clears, recovery, reconnect, and webhook events here.",
-                            "Belum ada catatan aktivitas. Klik Trim RAM atau Fit All untuk melihat log trim RAM, raid clear, pulih, reconnect, dan webhook di sini.",
-                        ),
-                        11.5,
-                        Weight::Regular,
-                        pal.faint,
-                    );
+            let line_w = ui.available_width().max(80.0);
+            let st = TextStyle::new(11.0).mono().wrap(line_w);
+            let mut laid_out = Vec::with_capacity(logs.len());
+            let mut total_h = 0.0f32;
+            for (i, line) in logs.iter().enumerate() {
+                let low = line.to_ascii_lowercase();
+                let col = if low.contains("fail") || low.contains("gagal") || low.contains("error") {
+                    pal.danger
+                } else if low.contains("apl raid") || low.contains("gems") {
+                    Color::hex(0x38BDF8)
+                } else if low.contains("trim")
+                    || low.contains("sent")
+                    || low.contains("active")
+                    || low.contains("terkirim")
+                    || low.contains("selesai")
+                {
+                    pal.success
                 } else {
-                    let line_w = ui.available_width().max(80.0);
-                    let st = TextStyle::new(11.0).mono().wrap(line_w);
-                    for line in &logs {
-                        let low = line.to_ascii_lowercase();
-                        let col = if low.contains("fail") || low.contains("gagal") || low.contains("error") {
-                            pal.danger
-                        } else if low.contains("apl raid") || low.contains("gems") {
-                            Color::hex(0x38BDF8)
-                        } else if low.contains("trim")
-                            || low.contains("sent")
-                            || low.contains("active")
-                            || low.contains("terkirim")
-                            || low.contains("selesai")
-                        {
-                            pal.success
-                        } else {
-                            pal.secondary
-                        };
-                        let l = ui.layout_text(line, &st);
-                        let r = ui.allocate(vec2(line_w, l.size.y + 2.0));
-                        ui.painter().text(r.min, &l, col);
-                    }
+                    pal.secondary
+                };
+                let l = ui.layout_text(line, &st);
+                if i > 0 {
+                    total_h += ui.spacing;
                 }
-            });
+                total_h += l.size.y + 2.0;
+                laid_out.push((l, col));
+            }
+            ScrollArea::new()
+                .id("grid_logs_scroll")
+                .height((box_h - 20.0).max(80.0))
+                .follow_bottom(total_h, jumped)
+                .show(ui, |ui| {
+                    if laid_out.is_empty() {
+                        label_wrapped(
+                            ui,
+                            tr(
+                                lang,
+                                "No activity logs yet. Click Trim Now or Fit All to see live RAM trims, raid clears, recovery, reconnect, and webhook events here.",
+                                "Belum ada catatan aktivitas. Klik Trim RAM atau Fit All untuk melihat log trim RAM, raid clear, pulih, reconnect, dan webhook di sini.",
+                            ),
+                            11.5,
+                            Weight::Regular,
+                            pal.faint,
+                        );
+                    } else {
+                        for (l, col) in &laid_out {
+                            let r = ui.allocate(vec2(line_w, l.size.y + 2.0));
+                            ui.painter().text(r.min, l, *col);
+                        }
+                    }
+                });
         });
     });
 }

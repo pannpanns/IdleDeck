@@ -151,6 +151,7 @@ impl DeskApp {
                         let excess = self.adb_console.len() - 250;
                         self.adb_console.drain(0..excess);
                     }
+                    self.adb_console_seq = self.adb_console_seq.wrapping_add(1);
                 }
                 AdbEvent::ScrcpyState { running, summary, .. } => {
                     self.scrcpy_running = running;

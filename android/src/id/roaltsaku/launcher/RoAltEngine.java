@@ -298,7 +298,7 @@ public class RoAltEngine extends Binder {
     }
 
     private static int computeSlotId(int userId, String pkg) {
-        if (ROBLOX_PKG.equals(pkg) && (userId == 0 || userId == 999)) {
+        if (ROBLOX_PKG.equals(pkg)) {
             return userId;
         }
         return 10000 + ((userId + ":" + pkg).hashCode() & 0x0FFFFFFF);
@@ -390,6 +390,12 @@ public class RoAltEngine extends Binder {
     }
 
     private static final String MV = "com.multiverseapp";
+    private static final String BB64 = "top.niunaijun.blackboxa64";
+    private static final String BB = "top.niunaijun.blackboxa";
+
+    private static boolean isBlackBox(String pkg) {
+        return BB64.equals(pkg) || BB.equals(pkg);
+    }
 
     private String defaultSlotName(int userId, String pkg) {
         if (ROBLOX_PKG.equals(pkg)) {
@@ -397,6 +403,11 @@ public class RoAltEngine extends Binder {
             if (userId == 999) return "XSpace";
             return "Roblox u" + userId;
         }
+        if ("multi.parallel.dualspace.cloner".equals(pkg)) {
+            return userId == 999 ? "Multi Parallel (XSpace)" : "Multi Parallel";
+        }
+        if (BB64.equals(pkg)) return userId == 999 ? "BlackBox64 (XSpace)" : "BlackBox64";
+        if (BB.equals(pkg)) return userId == 999 ? "BlackBox (XSpace)" : "BlackBox";
         if (MV.equals(pkg)) return userId == 999 ? "Multiverse (XSpace)" : "Multiverse (Utama)";
         if ("com.excelliance.multiaccounts".equals(pkg)) {
             return userId == 999 ? "MA (XSpace)" : "MA (Utama)";
@@ -492,8 +503,8 @@ public class RoAltEngine extends Binder {
                 }
             }
 
-            // 2. Add user-selected custom clone/container apps on Owner and MIUI XSpace
-            if (uid == 0 || uid == 999) {
+            // 2. Add user-selected custom clone/container apps on Owner, MIUI XSpace, and Work Profile
+            if (uid == 0 || uid == 999 || isRunning) {
                 for (String cp : customPackages) {
                     if (installedForUser.contains(cp)) {
                         String k = slotKey(uid, cp);
@@ -519,19 +530,15 @@ public class RoAltEngine extends Binder {
             private int slotOrder(SlotInfo s) {
                 if (s.userId == 0 && ROBLOX_PKG.equals(s.pkg)) return 0;
                 if (s.userId == 999 && ROBLOX_PKG.equals(s.pkg)) return 1;
-                if ("multi.parallel.dualspace.cloner".equals(s.pkg)) return s.userId == 0 ? 2 : 3;
-                if (MV.equals(s.pkg) || "com.excelliance.multiaccounts".equals(s.pkg)) return s.userId == 0 ? 4 : 5;
-                if (s.userId == 0) return 6;
-                return 3 + s.userId;
+                if ("multi.parallel.dualspace.cloner".equals(s.pkg)) return s.userId == 0 ? 2 : 6;
+                if (BB64.equals(s.pkg)) return s.userId == 0 ? 3 : 7;
+                if (BB.equals(s.pkg)) return s.userId == 0 ? 4 : 8;
+                if (MV.equals(s.pkg) || "com.excelliance.multiaccounts".equals(s.pkg)) return s.userId == 0 ? 9 : 10;
+                if (s.userId == 0) return 11;
+                return 12 + s.userId;
             }
         });
 
-        // Prefer XSpace for Multi Parallel, retaining the owner copy as a fallback.
-        String parallel = "multi.parallel.dualspace.cloner";
-        boolean hasXSpace = false;
-        for (SlotInfo s : found)
-            if (s.userId == 999 && parallel.equals(s.pkg)) hasXSpace = true;
-        if (hasXSpace) found.removeIf(s -> s.userId == 0 && parallel.equals(s.pkg));
         if (found.size() > Protocol.MAX_SLOTS)
             found.subList(Protocol.MAX_SLOTS, found.size()).clear();
         lastDiscoverMs = now;
@@ -898,8 +905,9 @@ public class RoAltEngine extends Binder {
                     String cls = am.group(3);
                     int tid = Integer.parseInt(am.group(4));
                     SlotInfo slot = slotByKey.get(slotKey(uid, pkg));
-                    // Multiverse keeps its dashboard alive behind a separate guest task.
+                    // Multiverse & BlackBox keep their dashboard alive behind a separate guest task.
                     if (MV.equals(pkg) && (!cls.contains(".engine.stubs.") || cls.endsWith(".A000"))) continue;
+                    if (isBlackBox(pkg) && !cls.contains(".proxy.ProxyActivity")) continue;
                     if (slot != null && tid > 0) {
                         boolean isVirtualStub = cls.contains("StubActivity") || cls.contains("Virtual") || cls.contains("Proxy");
                         if (isVirtualStub || slot.taskId < 0) {
@@ -917,7 +925,9 @@ public class RoAltEngine extends Binder {
                     int uid = Integer.parseInt(rm.group(1));
                     String pkg = rm.group(2);
                     SlotInfo slot = slotByKey.get(slotKey(uid, pkg));
-                    if (slot != null && (!MV.equals(pkg) || line.contains(".engine.stubs."))) {
+                    if (slot != null
+                            && (!MV.equals(pkg) || line.contains(".engine.stubs."))
+                            && (!isBlackBox(pkg) || line.contains(".proxy.ProxyActivity"))) {
                         slot.resumed = true;
                     }
                 }
@@ -1882,7 +1892,7 @@ public class RoAltEngine extends Binder {
         long now = SystemClock.elapsedRealtime();
         for (SlotInfo s : slots) {
             if (s.slotId != fitting && s.taskId >= 0 && s.pid > 0 && s.displayId == 0 && !s.resumed
-                    && (s.hasRoblox || (!MV.equals(s.pkg) && !s.pkg.equals("multi.parallel.dualspace.cloner")))) {
+                    && (s.hasRoblox || (!MV.equals(s.pkg) && !isBlackBox(s.pkg) && !s.pkg.equals("multi.parallel.dualspace.cloner")))) {
                 Long grace = showGraceUntilMs.get(s.slotId);
                 if (grace != null && now < grace) continue;
                 hideSlot(s.slotId);
@@ -2487,9 +2497,10 @@ public class RoAltEngine extends Binder {
 
     private void beginFit(SlotInfo slot, boolean mp, boolean ma) throws Exception {
         if (fitting >= 0) throw new IOException("Tunggu slot sebelumnya selesai dibuka.");
-        if (slot.userId != 0 && slot.userId != 999) throw new IOException("Slot ini tidak mendukung Fit otomatis.");
+        if (slot.userId < 0) throw new IOException("Slot ini tidak mendukung Fit otomatis.");
         boolean mv = MV.equals(slot.pkg);
-        if ((mp || mv) && !slot.hasRoblox) {
+        boolean bb = isBlackBox(slot.pkg);
+        if ((mp || mv || bb) && !slot.hasRoblox) {
             try { cmd("/system/bin/am", "force-stop", "--user", String.valueOf(slot.userId), slot.pkg); } catch (Exception ignored) {}
             try { Thread.sleep(500); } catch (InterruptedException ignored) {}
         }
@@ -2527,6 +2538,13 @@ public class RoAltEngine extends Binder {
                         }
                         if (!top.contains(".engine.stubs.") || top.contains(".A000 ")) continue;
                     }
+                    if (bb) {
+                        if (!tapped && top.contains(".view.main.MainActivity")) {
+                            tapped = tapFitItem(slot, top, false);
+                            if (tapped) continue;
+                        }
+                        if (!top.contains(".proxy.ProxyActivity")) continue;
+                    }
                     if (ma && !tapped && !top.contains("ActivityProxy") && !top.contains("Splash")
                             && !top.contains("BlockActivity") && !top.contains("LauncherAlias")) {
                         tapped = tapFitItem(slot, top, false);
@@ -2534,15 +2552,14 @@ public class RoAltEngine extends Binder {
                     }
                     if ((mp && !top.contains("StubActivity")) || (ma && !top.contains("ActivityProxy"))) continue;
                     if (slot.pkg.equals(ROBLOX_PKG) && !top.contains("ActivityNativeMain")) continue;
-                    // Multi Parallel reuses the splash stub for ActivityNativeMain.
-                    // Moving it mid-start can create a second black task on display 0.
-                    Thread.sleep(mp ? 6500 : 650);
-                    if (mp && !foreground().contains(" u" + slot.userId + " " + slot.pkg + "/")) continue;
+                    // Multi Parallel reuses the splash stub for ActivityNativeMain; BlackBox draws in ~1.8s.
+                    Thread.sleep(mp ? 6500 : (bb ? 2200 : 650));
+                    if ((mp || bb) && !foreground().contains(" u" + slot.userId + " " + slot.pkg + "/")) continue;
                     synchronized (RoAltEngine.this) {
                         scan(false);
                         SlotInfo live = slotById.get(slot.slotId);
                         if (live == null) break;
-                        if (live.pid <= 0 || live.taskId < 0 || ((ma || mp || mv) && !live.hasRoblox)) continue;
+                        if (live.pid <= 0 || live.taskId < 0 || ((ma || mp || mv || bb) && !live.hasRoblox)) continue;
                         boolean returnToGrid = live.displayId == 0 && foreground().contains(" t" + live.taskId + "}");
                         moveSlot(live, ensureVd(live.slotId));
                         if (returnToGrid) cmd("/system/bin/am", "start", "--user", "0", "--display", "0",
@@ -2552,7 +2569,7 @@ public class RoAltEngine extends Binder {
                     }
                 }
                 record("Fit tertunda: cek pilihan aplikasi atau iklan di " + slot.defaultName);
-                if (mp || mv) {
+                if (mp || mv || bb) {
                     try { cmd("/system/bin/am", "force-stop", "--user", String.valueOf(slot.userId), slot.pkg); } catch (Exception ignored) {}
                 }
                 try {
@@ -2618,7 +2635,8 @@ public class RoAltEngine extends Binder {
                 if (slot == null) throw new IOException("Slot tidak ditemukan.");
                 boolean mp = slot.pkg.equals("multi.parallel.dualspace.cloner");
                 boolean ma = slot.pkg.equals("com.excelliance.multiaccounts");
-                if (slot.taskId >= 0 && slot.pid > 0 && (!(mp || ma || MV.equals(slot.pkg)) || slot.hasRoblox)) {
+                boolean bb = isBlackBox(slot.pkg);
+                if (slot.taskId >= 0 && slot.pid > 0 && (!(mp || ma || MV.equals(slot.pkg) || bb) || slot.hasRoblox)) {
                     moveSlot(slot, ensureVd(arg1));
                 } else {
                     beginFit(slot, mp, ma);
@@ -2756,7 +2774,8 @@ public class RoAltEngine extends Binder {
             item.put("resumed", s.resumed);
             item.put("pid", s.pid);
             item.put("fitting", fitting == s.slotId);
-            boolean knownContainer = MV.equals(s.pkg) || s.pkg.equals("com.excelliance.multiaccounts")
+            boolean knownContainer = MV.equals(s.pkg) || isBlackBox(s.pkg)
+                    || s.pkg.equals("com.excelliance.multiaccounts")
                     || s.pkg.equals("multi.parallel.dualspace.cloner");
             item.put("containerOnly", knownContainer && !s.hasRoblox);
             item.put("ramKib", readRamKibCached(s.slotId, s.pid, forceRam));
