@@ -38,6 +38,7 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 4. **Sign In to Roblox (and BlackBox64 Clones)**:
    - Sign in to your primary Roblox app (`Utama`). IdleDeck never asks for or stores your Roblox password.
    - For additional slots (up to 10 clones, no XSpace/Multiverse/Work Profiles needed), download `IdleDeck-BlackBox64-10Pack.zip` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest), install as many `BlackBox64-01.apk` .. `BlackBox64-10.apk` APKs as your phone's RAM supports, open each BlackBox -> tap `+` -> add **Roblox** -> sign in once, then tap **Re-check** in IdleDeck.
+   - *Tip*: If the **Installed App** list appears empty in a newly installed BlackBox, force-stop that BlackBox app and reopen it directly from your phone's launcher icon so it reloads the installed app list.
 5. **Start the Remote Server**:
    - Open **Settings -> Remote** inside IdleDeck Android.
    - Tap **Start Remote Server**.

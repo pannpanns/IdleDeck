@@ -1462,6 +1462,9 @@ public class MainActivity extends Activity {
         makeMutedNote(setupCard, I18n.tr(
                 "All clone slots use uniform, ad-free BlackBox64 APKs on Owner (u0) — no MIUI Dual Apps (XSpace), no Multiverse, and no Work Profiles. Install as many BlackBox64-01..10 APKs as your phone RAM supports, open each one -> tap + -> Roblox -> sign in once, then tap Re-check.",
                 "Semua slot klon memakai paket BlackBox64 seragam tanpa iklan di Owner (u0) — tanpa Dual Apps (XSpace), tanpa Multiverse, dan tanpa Profil Kerja. Pasang BlackBox64-01..10 sesuai RAM HP, buka masing-masing -> ketuk + -> Roblox -> login sekali, lalu ketuk Cek ulang."), 4);
+        makeMutedNote(setupCard, I18n.tr(
+                "Tip: If the Installed App list looks empty when opening a newly installed BlackBox, force-stop that BlackBox app and open it again from its home-screen launcher icon so it reloads the installed app list.",
+                "Tips: Jika daftar Installed App terlihat kosong saat membuka BlackBox baru, cukup tutup paksa (Force Stop) lalu buka lagi langsung dari ikon launcher di layar utama agar daftar aplikasinya dimuat ulang."), 5);
         makeActionButton(makeRow(setupCard, 8), I18n.tr("Download BlackBox64 10-Pack (GitHub)", "Unduh Paket 10 BlackBox64 (GitHub)"),
                 theme.cardAlt, theme.textPrimary, theme.border, 42, () -> openLink(BB64_URL));
         for (int idx = 0; idx < BB64_PACK.length; idx++) {
