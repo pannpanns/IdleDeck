@@ -790,8 +790,10 @@ fn draw_compact_gems_loot_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col
             let max_lw = (pw - 42.0).max(40.0);
             let s1 = TextStyle::new(9.5).weight(Weight::Bold);
             let s2 = TextStyle::new(14.0).weight(Weight::Bold);
-            let l1 = ui.layout_text(&truncate_text(ui, "TOTAL GEMS", &s1, max_lw), &s1);
-            let l2 = ui.layout_text(&truncate_text(ui, &total_gems_str, &s2, max_lw), &s2);
+            let t1 = truncate_text(ui, "TOTAL GEMS", &s1, max_lw);
+            let t2 = truncate_text(ui, &total_gems_str, &s2, max_lw);
+            let l1 = ui.layout_text(&t1, &s1);
+            let l2 = ui.layout_text(&t2, &s2);
             let mut p = ui.painter();
             p.fill(left_pill, Corner::Radius(10.0), pal.input);
             p.stroke(left_pill, Corner::Radius(10.0), 1.0, Color::hex(0x38BDF8).fade(0.45));
@@ -815,8 +817,11 @@ fn draw_compact_gems_loot_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col
             let max_rw = (pw - 20.0).max(40.0);
             let s1 = TextStyle::new(9.5).weight(Weight::Bold);
             let s2 = TextStyle::new(14.0).weight(Weight::Bold);
-            let l1 = ui.layout_text(&truncate_text(ui, &format!("RAID · {raid_sub}"), &s1, max_rw), &s1);
-            let l2 = ui.layout_text(&truncate_text(ui, &raid_str, &s2, max_rw), &s2);
+            let raid_lbl = format!("RAID · {raid_sub}");
+            let t1 = truncate_text(ui, &raid_lbl, &s1, max_rw);
+            let t2 = truncate_text(ui, &raid_str, &s2, max_rw);
+            let l1 = ui.layout_text(&t1, &s1);
+            let l2 = ui.layout_text(&t2, &s2);
             let mut p = ui.painter();
             p.fill(right_pill, Corner::Radius(10.0), pal.input);
             p.stroke(right_pill, Corner::Radius(10.0), 1.0, pal.success.fade(0.45));

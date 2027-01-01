@@ -6,6 +6,7 @@ use idledeck_core::apl_tracker::{
     APL_RAID_CATALOG, ItemRarity, RaidBoss, find_item_def, format_commas, format_signed_commas,
 };
 use idledeck_proto::ClientMessage;
+use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
 
 use crate::i18n::tr;
@@ -837,9 +838,12 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
             let s_lbl = TextStyle::new(9.5).weight(Weight::Bold);
             let s_val = TextStyle::new(17.5).weight(Weight::Bold);
             let s_sub = TextStyle::new(10.0).weight(Weight::Medium);
-            let l_lbl = ui.layout_text(&truncate_text(ui, "TOTAL GEMS", &s_lbl, max_tw), &s_lbl);
-            let l_val = ui.layout_text(&truncate_text(ui, &b_val, &s_val, max_tw), &s_val);
-            let l_sub = ui.layout_text(&truncate_text(ui, &b_sub, &s_sub, max_tw), &s_sub);
+            let t_lbl = truncate_text(ui, "TOTAL GEMS", &s_lbl, max_tw);
+            let t_val = truncate_text(ui, &b_val, &s_val, max_tw);
+            let t_sub = truncate_text(ui, &b_sub, &s_sub, max_tw);
+            let l_lbl = ui.layout_text(&t_lbl, &s_lbl);
+            let l_val = ui.layout_text(&t_val, &s_val);
+            let l_sub = ui.layout_text(&t_sub, &s_sub);
             let mut p = ui.painter();
             p.fill(total_box, Corner::Radius(11.0), pal.input);
             p.stroke(total_box, Corner::Radius(11.0), 1.0, Color::hex(0x38BDF8).fade(0.45));
@@ -884,9 +888,12 @@ fn draw_visual_loot_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, filter_s
             let s_lbl = TextStyle::new(9.5).weight(Weight::Bold);
             let s_val = TextStyle::new(17.5).weight(Weight::Bold);
             let s_sub = TextStyle::new(10.0).weight(Weight::Medium);
-            let l_lbl = ui.layout_text(&truncate_text(ui, tr(lang, "RAID GEMS EARNED", "GEMS DARI RAID"), &s_lbl, max_tw), &s_lbl);
-            let l_val = ui.layout_text(&truncate_text(ui, &r_val, &s_val, max_tw), &s_val);
-            let l_sub = ui.layout_text(&truncate_text(ui, &r_sub, &s_sub, max_tw), &s_sub);
+            let t_lbl = truncate_text(ui, tr(lang, "RAID GEMS EARNED", "GEMS DARI RAID"), &s_lbl, max_tw);
+            let t_val = truncate_text(ui, &r_val, &s_val, max_tw);
+            let t_sub = truncate_text(ui, &r_sub, &s_sub, max_tw);
+            let l_lbl = ui.layout_text(&t_lbl, &s_lbl);
+            let l_val = ui.layout_text(&t_val, &s_val);
+            let l_sub = ui.layout_text(&t_sub, &s_sub);
             let mut p = ui.painter();
             p.fill(raid_box, Corner::Radius(11.0), pal.input);
             p.stroke(raid_box, Corner::Radius(11.0), 1.0, pal.success.fade(0.45));
@@ -1280,7 +1287,7 @@ fn draw_wrapping_account_tabs(
             p.text_centered(
                 r,
                 &lay,
-                if active { pal.accent_text } else { pal.muted },
+                if active { pal.accent_ink } else { pal.muted },
                 1.0,
             );
             x += *w + gap_x;
