@@ -68,7 +68,7 @@ public class RoAltEngine extends Binder {
     private static final Pattern ACT_RECORD_PAT =
             Pattern.compile("ActivityRecord\\{[0-9a-f]+\\s+u(\\d+)\\s+([a-zA-Z0-9._]+)/([^\\s}]+)\\s+t(\\d+)\\}");
     private static final Pattern PS_PAT =
-            Pattern.compile("^(\\d+)\\s+(\\d+)\\s+([a-zA-Z0-9._]+)(:[a-zA-Z0-9._]+)?$");
+            Pattern.compile("^(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+([a-zA-Z0-9._]+)(:[a-zA-Z0-9._]+)?$");
     private static final Pattern MEM_PAT =
             Pattern.compile("TOTAL PSS:\\s+(\\d+).*TOTAL SWAP PSS:\\s+(\\d+)");
     private static final Pattern OVERLAY_DISPLAY_ID_PAT =
@@ -963,17 +963,22 @@ public class RoAltEngine extends Binder {
         }
 
         try {
-            String psOut = cmd("/system/bin/ps", "-A", "-o", "UID,PID,NAME");
-            Set<Integer> preferredPidSlots = new HashSet<>();
+            String psOut = cmd("/system/bin/ps", "-A", "-o", "UID,PID,RSS,NAME");
+            // Track best (tier, rss) per slot so a real guest Roblox process (tier 3) is NEVER
+            // overwritten by an idle BlackBox :p0/:p1 stub (tier 2, ~8 MiB) or dashboard (tier 1).
+            Map<Integer, Integer> bestTier = new HashMap<>();
+            Map<Integer, Long> bestRss = new HashMap<>();
             for (String line : psOut.split("\n")) {
                 Matcher pm = PS_PAT.matcher(line.trim());
                 if (pm.find()) {
                     int appUid = Integer.parseInt(pm.group(1));
                     int uid = appUid / 100000;
                     int pid = Integer.parseInt(pm.group(2));
-                    String pkg = pm.group(3);
-                    String suffix = pm.group(4);
-                    // Multi Parallel names its guest process com.roblox.client.
+                    long rss = 0L;
+                    try { rss = Long.parseLong(pm.group(3)); } catch (NumberFormatException ignored) {}
+                    String pkg = pm.group(4);
+                    String suffix = pm.group(5);
+                    // BlackBox & Multi Parallel rename their guest process argv0 to com.roblox.client.
                     // Match the sandbox UID before using the process name.
                     String owner = packageByUid.get(appUid);
                     boolean guest = ROBLOX_PKG.equals(pkg) && owner != null && customPackages.contains(owner)
@@ -982,13 +987,20 @@ public class RoAltEngine extends Binder {
                     if (owner != null && !owner.equals(pkg)) continue;
                     SlotInfo slot = slotByKey.get(slotKey(uid, pkg));
                     if (slot != null) {
-                        boolean isCloneChild = guest || (suffix != null && suffix.matches(":p\\d+"));
-                        if (guest || ROBLOX_PKG.equals(pkg) || (isBlackBox(pkg) && isCloneChild)) slot.hasRoblox = true;
-                        if (isCloneChild) {
+                        boolean isSandboxChild = suffix != null && suffix.matches(":p\\d+");
+                        if (guest || ROBLOX_PKG.equals(pkg) || (isBlackBox(pkg) && isSandboxChild)) {
+                            slot.hasRoblox = true;
+                        }
+                        int tier = (guest || (ROBLOX_PKG.equals(pkg) && suffix == null)) ? 3
+                                : isSandboxChild ? 2
+                                : (suffix == null ? 1 : 0);
+                        if (tier == 0) continue;
+                        int prevTier = bestTier.containsKey(slot.slotId) ? bestTier.get(slot.slotId) : -1;
+                        long prevRss = bestRss.containsKey(slot.slotId) ? bestRss.get(slot.slotId) : -1L;
+                        if (tier > prevTier || (tier == prevTier && rss > prevRss)) {
                             slot.pid = pid;
-                            preferredPidSlots.add(slot.slotId);
-                        } else if (suffix == null && !preferredPidSlots.contains(slot.slotId)) {
-                            slot.pid = pid;
+                            bestTier.put(slot.slotId, tier);
+                            bestRss.put(slot.slotId, rss);
                         }
                     }
                 }
@@ -2086,14 +2098,26 @@ public class RoAltEngine extends Binder {
 
         String out;
         try {
-            out = cmd("/system/bin/am", "send-trim-memory", "--user", String.valueOf(slot.userId), slot.pkg, "RUNNING_CRITICAL");
+            // Target the exact running Roblox guest PID directly so BlackBox64 (:p0/:p1), Multiverse,
+            // and native Roblox all trim reliably even when the cloner's dashboard process is closed.
+            out = cmd("/system/bin/am", "send-trim-memory", String.valueOf(pid), "RUNNING_CRITICAL");
         } catch (IOException ex) {
             if (ex.getMessage() != null && ex.getMessage().contains("trim level")) {
                 lastTrimMap.put(slotId, "Dilewati · trim masih aktif");
                 record("#" + trimRound + " " + usbState() + " " + displayNameFor(slotId) + " dilewati (trim aktif)");
                 return;
             }
-            throw ex;
+            // Fallback to package name if PID-based trim is unsupported on a specific ROM
+            try {
+                out = cmd("/system/bin/am", "send-trim-memory", "--user", String.valueOf(slot.userId), slot.pkg, "RUNNING_CRITICAL");
+            } catch (IOException ex2) {
+                if (ex2.getMessage() != null && ex2.getMessage().contains("trim level")) {
+                    lastTrimMap.put(slotId, "Dilewati · trim masih aktif");
+                    record("#" + trimRound + " " + usbState() + " " + displayNameFor(slotId) + " dilewati (trim aktif)");
+                    return;
+                }
+                throw ex2;
+            }
         }
         if (out.contains("Error") || out.contains("Exception")) throw new IOException("Trim ditolak Android");
 
