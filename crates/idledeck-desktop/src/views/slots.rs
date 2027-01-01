@@ -62,7 +62,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 let ram_txt = if slot.live { format!("{} MiB", slot.ram_mib()) } else { "—".into() };
                 let ram_lay = ui.layout_text(&ram_txt, &TextStyle::new(13.5).weight(Weight::Bold));
                 let title_st = TextStyle::new(14.5).weight(Weight::Bold);
-                let max_title_w = (iw - 54.0 - 74.0 - ram_lay.size.x - 36.0).max(80.0);
+                let max_title_w = (iw - 54.0 - 94.0 - ram_lay.size.x - 36.0).max(80.0);
                 let title_c = truncate_text(ui, slot.display_title(), &title_st, max_title_w);
                 label_styled(ui, &title_c, 14.5, Weight::Bold, pal.text);
                 ui.space(4.0);
@@ -72,7 +72,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 let tl = ui.layout_text(&format!("Slot #{}", idx + 1), &TextStyle::new(10.5).weight(Weight::Semibold));
                 ui.painter().text_centered(tag, &tl, pal.secondary, 1.0);
 
-                if deck_button(ui, pal, "Rename", BtnVariant::Ghost, Some(74.0), 24.0, Some(Icon::Pencil)).clicked {
+                if deck_button(ui, pal, "Rename", BtnVariant::Ghost, Some(94.0), 24.0, Some(Icon::Pencil)).clicked {
                     app.open_rename_modal(slot);
                 }
 
@@ -87,13 +87,19 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             ui.horizontal(|ui| {
                 let d = ui.allocate(vec2(10.0, 16.0));
                 paint_dot(&mut ui.painter(), d.center(), 3.5, if slot.live { pal.success } else { pal.faint });
-                let st_txt = if slot.status_text.is_empty() {
-                    tr(lang, "Stopped", "Belum dibuka")
-                } else {
-                    &slot.status_text
+                let st_txt = match slot.status_text.trim() {
+                    "" | "Belum dibuka" => tr(lang, "Stopped", "Belum dibuka"),
+                    "Latar belakang" => tr(lang, "Background", "Latar belakang"),
+                    "Membuka…" | "Membuka..." => tr(lang, "Launching...", "Membuka…"),
+                    other => other,
                 };
-                let trim_lay = if !slot.last_trim_text.is_empty() {
-                    Some(ui.layout_text(&slot.last_trim_text, &TextStyle::new(11.0)))
+                let trim_shown = match slot.last_trim_text.trim() {
+                    "" => "",
+                    "Belum diukur" => tr(lang, "Not measured", "Belum diukur"),
+                    other => other,
+                };
+                let trim_lay = if !trim_shown.is_empty() {
+                    Some(ui.layout_text(trim_shown, &TextStyle::new(11.0)))
                 } else {
                     None
                 };

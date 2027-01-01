@@ -96,14 +96,17 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         }
         ui.space(8.0);
         ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::new(&mut app.trim_input_draft)
-                    .hint(tr(lang, "Seconds (0..3600)", "Detik (0..3600)"))
-                    .width(100.0)
-                    .corner(9.0),
-            );
-            if deck_button(ui, pal, tr(lang, "Set Seconds", "Set Detik"), BtnVariant::Secondary, None, 36.0, None)
-                .clicked
+            let enter_trim = ui
+                .add(
+                    TextEdit::new(&mut app.trim_input_draft)
+                        .hint(tr(lang, "Seconds (0..3600)", "Detik (0..3600)"))
+                        .width(100.0)
+                        .corner(9.0),
+                )
+                .submitted;
+            if enter_trim
+                || deck_button(ui, pal, tr(lang, "Set Seconds", "Set Detik"), BtnVariant::Secondary, None, 36.0, None)
+                    .clicked
             {
                 if let Ok(v) = app.trim_input_draft.trim().parse::<u32>() {
                     let secs = v.min(3600);
@@ -210,22 +213,25 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         }
         ui.space(6.0);
         ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::new(&mut app.grid_fps_draft)
-                    .hint("1..60")
-                    .width(96.0)
-                    .corner(9.0),
-            );
-            if deck_button(
-                ui,
-                pal,
-                tr(lang, "Apply Grid FPS", "Terapkan FPS Grid"),
-                BtnVariant::Secondary,
-                None,
-                34.0,
-                None,
-            )
-            .clicked
+            let enter_gfps = ui
+                .add(
+                    TextEdit::new(&mut app.grid_fps_draft)
+                        .hint("1..60")
+                        .width(96.0)
+                        .corner(9.0),
+                )
+                .submitted;
+            if enter_gfps
+                || deck_button(
+                    ui,
+                    pal,
+                    tr(lang, "Apply Grid FPS", "Terapkan FPS Grid"),
+                    BtnVariant::Secondary,
+                    None,
+                    34.0,
+                    None,
+                )
+                .clicked
             {
                 if let Ok(v) = app.grid_fps_draft.trim().parse::<u8>() {
                     let fps = v.clamp(1, 60);
@@ -272,22 +278,25 @@ fn draw_left_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32) {
         }
         ui.space(6.0);
         ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::new(&mut app.focus_fps_draft)
-                    .hint("1..60")
-                    .width(96.0)
-                    .corner(9.0),
-            );
-            if deck_button(
-                ui,
-                pal,
-                tr(lang, "Apply Focus FPS", "Terapkan FPS Focus"),
-                BtnVariant::Secondary,
-                None,
-                34.0,
-                None,
-            )
-            .clicked
+            let enter_ffps = ui
+                .add(
+                    TextEdit::new(&mut app.focus_fps_draft)
+                        .hint("1..60")
+                        .width(96.0)
+                        .corner(9.0),
+                )
+                .submitted;
+            if enter_ffps
+                || deck_button(
+                    ui,
+                    pal,
+                    tr(lang, "Apply Focus FPS", "Terapkan FPS Focus"),
+                    BtnVariant::Secondary,
+                    None,
+                    34.0,
+                    None,
+                )
+                .clicked
             {
                 if let Ok(v) = app.focus_fps_draft.trim().parse::<u8>() {
                     let fps = v.clamp(1, 60);

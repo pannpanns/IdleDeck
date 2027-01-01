@@ -210,12 +210,17 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
 
         ui.space(10.0);
         label_styled(ui, tr(lang, "Device Name", "Nama Perangkat"), 12.0, Weight::Semibold, pal.secondary);
-        ui.add(
-            TextEdit::new(&mut app.add_device.name)
-                .hint(tr(lang, "e.g. Android Phone", "mis. HP Android"))
-                .width(w)
-                .corner(9.0),
-        );
+        if ui
+            .add(
+                TextEdit::new(&mut app.add_device.name)
+                    .hint(tr(lang, "e.g. Android Phone", "mis. HP Android"))
+                    .width(w)
+                    .corner(9.0),
+            )
+            .submitted
+        {
+            do_save = true;
+        }
 
         ui.space(8.0);
         let port_w = 104.0;
@@ -227,21 +232,31 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
                     ConnectionKind::LocalLan => "192.168.1.50",
                 };
                 label_styled(ui, tr(lang, "IP / Host", "IP / Host"), 12.0, Weight::Semibold, pal.secondary);
-                ui.add(
-                    TextEdit::new(&mut app.add_device.host)
-                        .hint(host_hint)
-                        .width(host_w)
-                        .corner(9.0),
-                );
+                if ui
+                    .add(
+                        TextEdit::new(&mut app.add_device.host)
+                            .hint(host_hint)
+                            .width(host_w)
+                            .corner(9.0),
+                    )
+                    .submitted
+                {
+                    do_save = true;
+                }
             });
             ui.vertical(port_w, |ui| {
                 label_styled(ui, "Port", 12.0, Weight::Semibold, pal.secondary);
-                ui.add(
-                    TextEdit::new(&mut app.add_device.port_text)
-                        .hint("8765")
-                        .width(port_w)
-                        .corner(9.0),
-                );
+                if ui
+                    .add(
+                        TextEdit::new(&mut app.add_device.port_text)
+                            .hint("8765")
+                            .width(port_w)
+                            .corner(9.0),
+                    )
+                    .submitted
+                {
+                    do_save = true;
+                }
             });
         });
 
@@ -262,7 +277,9 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             if !app.add_device.show_pin {
                 te = te.password();
             }
-            ui.add(te);
+            if ui.add(te).submitted {
+                do_save = true;
+            }
             let eye_ic = if app.add_device.show_pin { Icon::EyeOff } else { Icon::Eye };
             if deck_button(ui, pal, "", BtnVariant::Secondary, Some(38.0), 36.0, Some(eye_ic)).clicked {
                 app.add_device.show_pin = !app.add_device.show_pin;
@@ -396,12 +413,17 @@ fn draw_rename(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.space(10.0);
 
         label_styled(ui, tr(lang, "Account Name", "Nama Akun"), 12.0, Weight::Semibold, pal.secondary);
-        ui.add(
-            TextEdit::new(&mut app.rename.account_input)
-                .hint(tr(lang, "e.g. AccountName", "mis. NamaAkun"))
-                .width(w)
-                .corner(9.0),
-        );
+        if ui
+            .add(
+                TextEdit::new(&mut app.rename.account_input)
+                    .hint(tr(lang, "e.g. AccountName", "mis. NamaAkun"))
+                    .width(w)
+                    .corner(9.0),
+            )
+            .submitted
+        {
+            do_save = true;
+        }
 
         ui.space(8.0);
         let base = base_slot_label(&app.rename.default_name);
@@ -506,12 +528,17 @@ fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.space(10.0);
 
         label_styled(ui, tr(lang, "Private Server Link (VIP)", "Link Private Server (VIP)"), 12.0, Weight::Semibold, pal.secondary);
-        ui.add(
-            TextEdit::new(&mut app.guard_modal.vip_link)
-                .hint("https://www.roblox.com/share?code=...")
-                .width(w)
-                .corner(9.0),
-        );
+        if ui
+            .add(
+                TextEdit::new(&mut app.guard_modal.vip_link)
+                    .hint("https://www.roblox.com/share?code=...")
+                    .width(w)
+                    .corner(9.0),
+            )
+            .submitted
+        {
+            submit_enabled = Some(true);
+        }
 
         ui.space(8.0);
         label_styled(
@@ -525,12 +552,17 @@ fn draw_guard(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
             Weight::Semibold,
             pal.secondary,
         );
-        ui.add(
-            TextEdit::new(&mut app.guard_modal.usernames)
-                .hint("e.g. PlayerOne, PlayerTwo")
-                .width(w)
-                .corner(9.0),
-        );
+        if ui
+            .add(
+                TextEdit::new(&mut app.guard_modal.usernames)
+                    .hint("e.g. PlayerOne, PlayerTwo")
+                    .width(w)
+                    .corner(9.0),
+            )
+            .submitted
+        {
+            submit_enabled = Some(true);
+        }
 
         ui.space(10.0);
         ui.add(
@@ -602,12 +634,17 @@ fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.space(8.0);
 
         label_styled(ui, tr(lang, "Account Name", "Nama Akun Slot"), 12.0, Weight::Semibold, pal.secondary);
-        ui.add(
-            TextEdit::new(&mut app.session_modal.account_input)
-                .hint(tr(lang, "Leave blank for default name", "Kosongkan untuk nama default"))
-                .width(w)
-                .corner(9.0),
-        );
+        if ui
+            .add(
+                TextEdit::new(&mut app.session_modal.account_input)
+                    .hint(tr(lang, "Leave blank for default name", "Kosongkan untuk nama default"))
+                    .width(w)
+                    .corner(9.0),
+            )
+            .submitted
+        {
+            do_save = true;
+        }
         let base = base_slot_label(&app.session_modal.default_name);
         ui.add(
             Checkbox::new(
@@ -668,12 +705,17 @@ fn draw_session(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
                 Weight::Semibold,
                 pal.secondary,
             );
-            ui.add(
-                TextEdit::new(&mut app.session_modal.game_link)
-                    .hint("https://www.roblox.com/share?code=...")
-                    .width(w)
-                    .corner(9.0),
-            );
+            if ui
+                .add(
+                    TextEdit::new(&mut app.session_modal.game_link)
+                        .hint("https://www.roblox.com/share?code=...")
+                        .width(w)
+                        .corner(9.0),
+                )
+                .submitted
+            {
+                do_save = true;
+            }
         }
 
         ui.space(14.0);
@@ -739,12 +781,17 @@ fn draw_install_apk(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
         ui.space(10.0);
 
         label_styled(ui, tr(lang, "APK File Path", "Path File APK"), 12.0, Weight::Semibold, pal.secondary);
-        ui.add(
-            TextEdit::new(&mut app.install_apk.apk_path)
-                .hint(r"C:\path\to\app-release.apk")
-                .width(w)
-                .corner(9.0),
-        );
+        if ui
+            .add(
+                TextEdit::new(&mut app.install_apk.apk_path)
+                    .hint(r"C:\path\to\app-release.apk")
+                    .width(w)
+                    .corner(9.0),
+            )
+            .submitted
+        {
+            do_install = true;
+        }
 
         ui.space(8.0);
         ui.add(

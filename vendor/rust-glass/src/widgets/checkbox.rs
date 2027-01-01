@@ -62,13 +62,16 @@ impl Widget for Checkbox<'_> {
         let p1 = c.center() + vec2(-1.5, 4.0);
         let p2 = c.center() + vec2(5.2, -4.0);
         let tc = ui.surface.text_color();
+        let accent = ui.ctx.theme.accent;
+        let luma = 0.299 * accent.r + 0.587 * accent.g + 0.114 * accent.b;
+        let tick_col = if luma > 0.62 { Color::hex(0x09090B) } else { Color::WHITE };
         let mut p = ui.painter();
         if k > 0.02 {
             let a = (k / 0.4).min(1.0);
             let b2 = ((k - 0.4) / 0.6).clamp(0.0, 1.0);
-            p.line(p0, p0.lerp(p1, a), 2.3, Color::WHITE);
+            p.line(p0, p0.lerp(p1, a), 2.4, tick_col);
             if b2 > 0.0 {
-                p.line(p1, p1.lerp(p2, b2), 2.3, Color::WHITE);
+                p.line(p1, p1.lerp(p2, b2), 2.4, tick_col);
             }
         }
         p.text(vec2(r.rect.min.x + b + 9.0, r.rect.center().y - l.size.y * 0.5), &l, tc);
@@ -137,9 +140,16 @@ impl Widget for Radio<'_> {
         );
         check_face(ui, &r, &gel, c, Corner::Capsule, t);
         let tc = ui.surface.text_color();
+        let accent = ui.ctx.theme.accent;
+        let luma = 0.299 * accent.r + 0.587 * accent.g + 0.114 * accent.b;
+        let dot_col = if luma > 0.62 {
+            Color::hex(0x09090B).alpha(t.clamp(0.0, 1.0))
+        } else {
+            Color::white(t.clamp(0.0, 1.0))
+        };
         let mut p = ui.painter();
         let dot = Rect::from_center_size(c.center(), Vec2::splat((8.5 * t).max(0.0)));
-        p.fill(dot, Corner::Circular(10.0), Color::white(t.clamp(0.0, 1.0)));
+        p.fill(dot, Corner::Circular(10.0), dot_col);
         p.text(vec2(r.rect.min.x + b + 9.0, r.rect.center().y - l.size.y * 0.5), &l, tc);
         ui.focus_ring(r.id, c, Corner::Capsule);
         r

@@ -572,13 +572,17 @@ fn draw_single_account_detail(ui: &mut Ui, app: &mut DeskApp, pal: Palette, slot
         );
         ui.space(6.0);
         ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::new(&mut app.apl_blue_draft)
-                    .hint("Gems (e.g. 15123112)")
-                    .width(176.0)
-                    .corner(9.0),
-            );
-            if deck_button(ui, pal, tr(lang, "Save Gems", "Simpan"), BtnVariant::Secondary, None, 34.0, None).clicked {
+            let enter_save = ui
+                .add(
+                    TextEdit::new(&mut app.apl_blue_draft)
+                        .hint("Gems (e.g. 15123112)")
+                        .width(176.0)
+                        .corner(9.0),
+                )
+                .submitted;
+            if enter_save
+                || deck_button(ui, pal, tr(lang, "Save Gems", "Simpan"), BtnVariant::Secondary, None, 34.0, None).clicked
+            {
                 if let Some(b) = idledeck_core::apl_tracker::parse_gem_number(&app.apl_blue_draft) {
                     app.apl_store.set_manual_gems(slot_id, &acc.account_name, Some(b));
                     if app.is_connected() {
@@ -1432,25 +1436,28 @@ fn draw_inventory_webhook_card(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col
         );
         ui.space(10.0);
 
-        ui.add(
-            TextEdit::new(&mut app.apl_webhook_url_draft)
-                .hint("https://discord.com/api/webhooks/...")
-                .width(iw)
-                .corner(9.0),
-        );
+        let enter_save_wh = ui
+            .add(
+                TextEdit::new(&mut app.apl_webhook_url_draft)
+                    .hint("https://discord.com/api/webhooks/...")
+                    .width(iw)
+                    .corner(9.0),
+            )
+            .submitted;
         ui.space(8.0);
 
         ui.horizontal(|ui| {
-            if deck_button(
-                ui,
-                pal,
-                tr(lang, "Save Webhook", "Simpan Webhook"),
-                BtnVariant::Primary,
-                None,
-                32.0,
-                Some(Icon::Check),
-            )
-            .clicked
+            if enter_save_wh
+                || deck_button(
+                    ui,
+                    pal,
+                    tr(lang, "Save Webhook", "Simpan Webhook"),
+                    BtnVariant::Primary,
+                    None,
+                    32.0,
+                    Some(Icon::Check),
+                )
+                .clicked
             {
                 app.config.apl_webhook_url = app.apl_webhook_url_draft.trim().to_string();
                 app.save_config(ui.ctx);

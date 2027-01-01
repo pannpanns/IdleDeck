@@ -175,12 +175,14 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
 
         label_styled(ui, tr(lang, "Discord Webhook URL", "URL Webhook Discord"), 12.0, Weight::Semibold, pal.secondary);
         ui.space(4.0);
-        ui.add(
-            TextEdit::new(&mut app.webhook_url_draft)
-                .hint("https://discord.com/api/webhooks/...")
-                .width(inner_w)
-                .corner(10.0),
-        );
+        let enter_wh = ui
+            .add(
+                TextEdit::new(&mut app.webhook_url_draft)
+                    .hint("https://discord.com/api/webhooks/...")
+                    .width(inner_w)
+                    .corner(10.0),
+            )
+            .submitted;
 
         ui.space(10.0);
         label_styled(ui, tr(lang, "Report Interval", "Interval Pengiriman"), 12.0, Weight::Semibold, pal.secondary);
@@ -210,16 +212,17 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
         ui.horizontal(|ui| {
             let connected = app.is_connected();
             ui.add_enabled(connected, |ui| {
-                if deck_button(
-                    ui,
-                    pal,
-                    tr(lang, "Save & Send HD Test", "Simpan & Tes Kirim HD"),
-                    BtnVariant::Primary,
-                    None,
-                    36.0,
-                    Some(Icon::Check),
-                )
-                .clicked
+                if (connected && enter_wh)
+                    || deck_button(
+                        ui,
+                        pal,
+                        tr(lang, "Save & Send HD Test", "Simpan & Tes Kirim HD"),
+                        BtnVariant::Primary,
+                        None,
+                        36.0,
+                        Some(Icon::Check),
+                    )
+                    .clicked
                 {
                     let url = app.webhook_url_draft.trim().to_string();
                     if url.is_empty() {

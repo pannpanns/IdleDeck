@@ -357,7 +357,13 @@ impl Widget for TextEdit<'_> {
                         hist.record(Kind::Other, self.text, &e, now);
                         e.replace(self.text, "\n");
                     }
-                    Key::Escape | Key::Enter => {
+                    Key::Enter => {
+                        r.submitted = true;
+                        ui.ctx.set_focus(None);
+                        r.focused = false;
+                        break;
+                    }
+                    Key::Escape => {
                         ui.ctx.set_focus(None);
                         r.focused = false;
                         break;
