@@ -16,6 +16,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.os.Binder;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -180,10 +182,22 @@ public class IdleDeckEngine extends Binder {
     private final AplRaidTracker aplTracker = new AplRaidTracker();
     private Timer aplTimer;
     private final Map<Integer, Long> aplLastNativeScanMs = new ConcurrentHashMap<>();
+    private final Set<Integer> aplInFlight = ConcurrentHashMap.newKeySet();
+    private final ExecutorService aplScanPool = Executors.newFixedThreadPool(4);
 
     public IdleDeckEngine() {
         trackedPackages.add(ROBLOX_PKG);
         startAplTrackerTimer();
+    }
+
+    private Bitmap captureAplCrispBitmap(Preview p) {
+        if (p == null || p.display <= 0) return null;
+        if (p.source != null && p.source.getWidth() >= 560 && p.source.getHeight() >= 300) {
+            p.aplInterestUntilMs = SystemClock.uptimeMillis() + 4000L;
+            Bitmap ram = capturePreviewRamBitmap(p);
+            if (ram != null) return ram;
+        }
+        return captureDisplayBitmap(String.valueOf(p.display));
     }
 
     private void startAplTrackerTimer() {
@@ -196,30 +210,43 @@ public class IdleDeckEngine extends Binder {
                     if (previews.isEmpty()) return;
                     long now = SystemClock.elapsedRealtime();
                     for (Map.Entry<Integer, Preview> entry : previews.entrySet()) {
-                        int sid = entry.getKey();
-                        Preview p = entry.getValue();
+                        final int sid = entry.getKey();
+                        final Preview p = entry.getValue();
                         if (p == null || p.display <= 0) continue;
-                        aplTracker.syncAccountName(sid, displayNameFor(sid));
+                        final String acctName = displayNameFor(sid);
+                        aplTracker.syncAccountName(sid, acctName);
                         Long last = aplLastNativeScanMs.get(sid);
-                        boolean periodicDue = (last == null || (now - last) >= 1200L);
+                        boolean periodicDue = (last == null || (now - last) >= 700L);
                         if (!periodicDue) continue;
+                        if (!aplInFlight.add(sid)) continue;
                         aplLastNativeScanMs.put(sid, now);
-                        Bitmap bmp = captureDisplayBitmap(String.valueOf(p.display));
-                        if (bmp != null) {
-                            try {
-                                String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp);
-                                if (logLine != null) record(logLine);
-                            } finally {
-                                bmp.recycle();
+                        aplScanPool.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    Bitmap bmp = captureAplCrispBitmap(p);
+                                    if (bmp != null) {
+                                        try {
+                                            String logLine = aplTracker.analyzeNativeFrame(sid, acctName, bmp);
+                                            if (logLine != null) record(logLine);
+                                        } finally {
+                                            bmp.recycle();
+                                        }
+                                    }
+                                } catch (Throwable t) {
+                                    Log.e("IdleDeckAPL", "APL scan worker error slot=" + sid, t);
+                                } finally {
+                                    aplInFlight.remove(sid);
+                                }
                             }
-                        }
+                        });
                     }
                     aplTracker.maybeSendPeriodicWebhook();
                 } catch (Throwable t) {
                     Log.e("IdleDeckAPL", "startAplTrackerTimer error", t);
                 }
             }
-        }, 2000L, 1200L);
+        }, 1200L, 700L);
     }
 
     private void handleAplAction(String payload) {
@@ -227,33 +254,45 @@ public class IdleDeckEngine extends Binder {
         String p = payload.trim();
         if (p.equals("scan")) {
             for (Map.Entry<Integer, Preview> entry : previews.entrySet()) {
-                int sid = entry.getKey();
-                Preview pv = entry.getValue();
+                final int sid = entry.getKey();
+                final Preview pv = entry.getValue();
                 if (pv == null || pv.display <= 0) continue;
-                Bitmap bmp = captureDisplayBitmap(String.valueOf(pv.display));
-                if (bmp != null) {
-                    try {
-                        String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp, true);
-                        if (logLine != null) record(logLine);
-                    } finally {
-                        bmp.recycle();
+                final String acctName = displayNameFor(sid);
+                aplScanPool.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        Bitmap bmp = captureAplCrispBitmap(pv);
+                        if (bmp != null) {
+                            try {
+                                String logLine = aplTracker.analyzeNativeFrame(sid, acctName, bmp, true);
+                                if (logLine != null) record(logLine);
+                            } finally {
+                                bmp.recycle();
+                            }
+                        }
                     }
-                }
+                });
             }
         } else if (p.startsWith("scan:")) {
             try {
-                int sid = Integer.parseInt(p.substring(5).trim());
-                Preview pv = previews.get(sid);
+                final int sid = Integer.parseInt(p.substring(5).trim());
+                final Preview pv = previews.get(sid);
                 if (pv != null && pv.display > 0) {
-                    Bitmap bmp = captureDisplayBitmap(String.valueOf(pv.display));
-                    if (bmp != null) {
-                        try {
-                            String logLine = aplTracker.analyzeNativeFrame(sid, displayNameFor(sid), bmp, true);
-                            if (logLine != null) record(logLine);
-                        } finally {
-                            bmp.recycle();
+                    final String acctName = displayNameFor(sid);
+                    aplScanPool.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            Bitmap bmp = captureAplCrispBitmap(pv);
+                            if (bmp != null) {
+                                try {
+                                    String logLine = aplTracker.analyzeNativeFrame(sid, acctName, bmp, true);
+                                    if (logLine != null) record(logLine);
+                                } finally {
+                                    bmp.recycle();
+                                }
+                            }
                         }
-                    }
+                    });
                 }
             } catch (Exception ignored) {}
         } else if (p.startsWith("item:")) {
@@ -701,6 +740,7 @@ public class IdleDeckEngine extends Binder {
         int latestW, latestH, latestStride;
         volatile long latestFrameMs;
         volatile long streamInterestUntilMs;
+        volatile long aplInterestUntilMs;
 
         Preview(ImageReader source, VirtualDisplay vd) {
             this.source = source;
@@ -777,9 +817,12 @@ public class IdleDeckEngine extends Binder {
         if (p == null || p.source != r || p.drainPending) return;
         long now = SystemClock.uptimeMillis();
         try (Image img = r.acquireLatestImage()) {
-            if (img != null && now < p.streamInterestUntilMs) {
-                // Throttle RAM copy to max 25 FPS (40ms) to cut phone CPU & memory bandwidth 3x
-                if ((now - p.latestFrameMs) < 38L && p.latestRgba != null) {
+            boolean streamActive = (now < p.streamInterestUntilMs);
+            boolean aplActive = (now < p.aplInterestUntilMs);
+            if (img != null && (streamActive || aplActive)) {
+                // Throttle RAM copy to max 25 FPS (38ms) when streaming, or ~3 FPS (300ms) for 24/7 APL tracker
+                long minIntervalMs = streamActive ? 38L : 300L;
+                if ((now - p.latestFrameMs) < minIntervalMs && p.latestRgba != null) {
                     return;
                 }
                 Image.Plane[] planes = img.getPlanes();
@@ -806,7 +849,7 @@ public class IdleDeckEngine extends Binder {
                         }
                     }
                 }
-            } else if (now > p.streamInterestUntilMs + 6000L && p.latestRgba != null) {
+            } else if (now > Math.max(p.streamInterestUntilMs, p.aplInterestUntilMs) + 6000L && p.latestRgba != null) {
                 // Release cached RGBA frame buffer when no remote viewer is active to save RAM
                 synchronized (p.frameLock) {
                     p.latestRgba = null;
@@ -3268,6 +3311,56 @@ public class IdleDeckEngine extends Binder {
             return null;
         } finally {
             if (pngProc != null) pngProc.destroy();
+        }
+    }
+
+    private Bitmap capturePreviewRamBitmap(Preview p) {
+        if (p == null) return null;
+        byte[] copy;
+        int w, h, stride;
+        synchronized (p.frameLock) {
+            if (p.latestRgba == null || p.latestW <= 0 || p.latestH <= 0) return null;
+            if ((SystemClock.uptimeMillis() - p.latestFrameMs) > 12000L) return null;
+            w = p.latestW;
+            h = p.latestH;
+            stride = p.latestStride;
+            int need = stride * h;
+            if (p.latestRgba.length < need) return null;
+            copy = new byte[need];
+            System.arraycopy(p.latestRgba, 0, copy, 0, need);
+        }
+        int rowPixels = stride / 4;
+        if (rowPixels < w) return null;
+        Bitmap rawBmp = Bitmap.createBitmap(rowPixels, h, Bitmap.Config.ARGB_8888);
+        rawBmp.copyPixelsFromBuffer(ByteBuffer.wrap(copy));
+        try {
+            int cx = 0, cy = 0, cw = w, ch = h;
+            android.graphics.Point realSize = new android.graphics.Point();
+            if (p.screen != null && p.screen.isValid()) {
+                p.screen.getRealSize(realSize);
+                if (realSize.x > 0 && realSize.y > 0) {
+                    float scale = Math.min((float) w / realSize.x, (float) h / realSize.y);
+                    int contentW = Math.max(1, Math.min(w, Math.round(realSize.x * scale)));
+                    int contentH = Math.max(1, Math.min(h, Math.round(realSize.y * scale)));
+                    cx = Math.max(0, (w - contentW) / 2);
+                    cy = Math.max(0, (h - contentH) / 2);
+                    cw = Math.min(contentW, w - cx);
+                    ch = Math.min(contentH, h - cy);
+                }
+            }
+            if (cw < 560 || ch < 300) {
+                rawBmp.recycle();
+                return null;
+            }
+            if (cx != 0 || cy != 0 || cw != rowPixels || ch != h) {
+                Bitmap cropped = Bitmap.createBitmap(rawBmp, cx, cy, cw, ch);
+                rawBmp.recycle();
+                return cropped;
+            }
+            return rawBmp;
+        } catch (Throwable t) {
+            if (!rawBmp.isRecycled()) rawBmp.recycle();
+            return null;
         }
     }
 

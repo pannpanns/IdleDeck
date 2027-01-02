@@ -41,7 +41,7 @@ final class AplRaidTracker {
     // Empirically verified 5x6 PressStart2P digit bitmaps (100% on live 640x360 VD & RAID CLEARED!)
     private static final char[] DIGIT_CHARS = {'0','1','2','3','4','5','6','7','8','9'};
     private static final String[] DIGIT_5X6 = {
-            "011101001110101110011000101110", // 0
+            "011101000110001100011000101110", // 0 (hollow zero — matches both PressStart2P & sans-serif)
             "001000110000100001000010011111", // 1
             "011101000100011011101100011111", // 2
             "111100001000110001111000101110", // 3
@@ -461,15 +461,22 @@ final class AplRaidTracker {
         }
 
         // 2d. Reject defeat header text explicitly via banner-anchored white-on-yellow OCR.
-        // IMPORTANT: Compare RAIDCLEARED vs RAIDFAILED (since "RAIDCLEAREDP" has 0.50 sim to "RAIDFAILED"!).
+        // IMPORTANT: Compare RAIDCLEARED vs RAIDFAILED (and Indonesian translations!).
         String hdr = readWhiteOnYellowHeader(bmp, y0, y1);
-        float simCleared = hdr.isEmpty() ? 0f : similarity(hdr, "RAIDCLEARED");
-        float simFailed = hdr.isEmpty() ? 0f : similarity(hdr, "RAIDFAILED");
+        float simCleared = hdr.isEmpty() ? 0f : Math.max(
+                similarity(hdr, "RAIDCLEARED"),
+                Math.max(similarity(hdr, "SERANGANSELESAI"),
+                        Math.max(similarity(hdr, "SERANGANBERHASIL"),
+                                Math.max(similarity(hdr, "RAIDSELESAI"), similarity(hdr, "PENYERBUANSELESAI")))));
+        float simFailed = hdr.isEmpty() ? 0f : Math.max(
+                similarity(hdr, "RAIDFAILED"),
+                Math.max(similarity(hdr, "SERANGANGAGAL"), similarity(hdr, "TIMANDAKALAH")));
         boolean headerConfirmedCleared = simCleared >= 0.56f && simCleared > simFailed;
         if (!hdr.isEmpty() && !headerConfirmedCleared) {
             if (similarity(hdr, "YOURTEAMFELL") >= 0.45f
                     || (simFailed >= 0.58f && simFailed > simCleared)
-                    || similarity(hdr, "DEFEAT") >= 0.55f) {
+                    || similarity(hdr, "DEFEAT") >= 0.55f
+                    || similarity(hdr, "KALAH") >= 0.65f) {
                 return new ModalDetection(RaidModalType.NONE, y0, y1);
             }
         }
@@ -523,7 +530,7 @@ final class AplRaidTracker {
 
         // 4. Standard Gear Raid Victory:
         //    - Host: Left RED 'STOP AUTO' + (headerConfirmedCleared OR cyan1x1 >= 10 OR dark-purple modal interior)
-        //    - Party Member / Alt Account: headerConfirmedCleared + cyan1x1 >= 10 (no red STOP AUTO button!)
+        //    - Party Member / Alt Account (English or Indonesian): (headerConfirmedCleared OR dark-purple interior) + cyan1x1 >= 10!
         if (leftRedPct >= 6) {
             if (headerConfirmedCleared || cyan1x1 >= 10) {
                 return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
@@ -540,11 +547,26 @@ final class AplRaidTracker {
             if (purpTot > 0 && (purpHits * 100 / purpTot) >= 45) {
                 return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
             }
-        } else if (headerConfirmedCleared && cyan1x1 >= 10) {
-            if ("KRAMPUS".equals(readRaidBossKey(bmp, y1)) || cyan1x1 >= 120) {
-                return new ModalDetection(RaidModalType.KRAMPUS_VICTORY, y0, y1);
+        } else if (cyan1x1 >= 10) {
+            boolean partyVictory = headerConfirmedCleared;
+            if (!partyVictory) {
+                int purpHits = 0, purpTot = 0;
+                for (int y = Math.min(h - 2, y1 + Math.round(h * 0.10f)); y <= Math.min(h - 1, y1 + Math.round(h * 0.48f)); y += 4) {
+                    for (int x = Math.round(w * 0.32f); x <= Math.round(w * 0.68f); x += 6) {
+                        int c = bmp.getPixel(x, y);
+                        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                        if (r < 95 && g < 85 && b > 65 && (b - r) >= 12 && (b - g) >= 18) purpHits++;
+                        purpTot++;
+                    }
+                }
+                partyVictory = (purpTot > 0 && (purpHits * 100 / purpTot) >= 45);
             }
-            return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
+            if (partyVictory) {
+                if ("KRAMPUS".equals(readRaidBossKey(bmp, y1)) || cyan1x1 >= 120) {
+                    return new ModalDetection(RaidModalType.KRAMPUS_VICTORY, y0, y1);
+                }
+                return new ModalDetection(RaidModalType.STANDARD_GEAR_VICTORY, y0, y1);
+            }
         }
         return new ModalDetection(RaidModalType.NONE, y0, y1);
     }
@@ -639,8 +661,8 @@ final class AplRaidTracker {
         boolean needHudRead;
         synchronized (lock) {
             AccountData acc = ensureAccountLocked(slotId, accountName);
-            // Poll un-dimmed top-right HUD every 1.5s (8x faster than old 12s!) so Gems stay snappy
-            needHudRead = !raidPopup && (explicitScan || acc.blueGems < 0 || (nowMs - acc.lastHudResyncMs) >= 1500L);
+            // Poll un-dimmed top-right HUD every 1.0s so Gems stay snappy across all active slots
+            needHudRead = !raidPopup && (explicitScan || acc.blueGems < 0 || (nowMs - acc.lastHudResyncMs) >= 1000L);
         }
         long hudGems = needHudRead ? readTopRightBlueGems(bmp) : -1L;
 
@@ -797,6 +819,17 @@ final class AplRaidTracker {
                 int matchedQty = match != null ? match.quantity : 0;
                 float matchScore = match != null ? match.score : 0f;
 
+                // Safety guard: if a fast raid completes before nonPopupStreak resets inPopup,
+                // force-clear inPopup once MIN_RETRIGGER_MS has elapsed so the new raid is NEVER swallowed!
+                if (ps.inPopup && (nowMs - ps.lastTriggerMs) >= MIN_RETRIGGER_MS) {
+                    ps.inPopup = false;
+                    ps.activeRun = null;
+                    ps.activeDropLog = null;
+                    ps.activeItemQty = 0;
+                    ps.bestHybridScore = 0f;
+                    ps.rareAlertSent = false;
+                }
+
                 if (!ps.inPopup && (nowMs - ps.lastTriggerMs) >= MIN_RETRIGGER_MS) {
                     // Edge transition false -> true: immediately log new raid!
                     ps.inPopup = true;
@@ -876,7 +909,7 @@ final class AplRaidTracker {
                     Log.i(TAG, eventLog + " | mode=" + modalType + " | " + (match != null ? match.debug : "gems-only"));
                     saveLocked();
                     changed = false;
-                } else if (ps.inPopup && ps.activeRun != null) {
+                } else if (ps.inPopup && ps.activeRun != null && (nowMs - ps.lastTriggerMs) <= 4500L) {
                     // Multi-frame confirmation while the SAME RAID CLEARED! modal stays visible:
                     // Only fill Gems if frame-1 missed (gemsEarned == 0), never wobble an already-good value!
                     boolean upgraded = false;
@@ -1286,8 +1319,10 @@ final class AplRaidTracker {
         int y0 = Math.max(0, by0 - 1);
         int y1 = Math.min(h - 1, by1 + 4);
         if (x1 <= x0 + 10 || y1 <= y0 + 4) return -1L;
-        // Calibrated HUD_DIGIT_5X6 templates (0.999-1.000 self, +0.23..+0.35 margin) + strict rejection!
-        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, false, 0.52f, 0.78f, 4, true, false, false, true);
+        // Calibrated HUD_DIGIT_5X6 templates + clean fallback for smooth sans-serif fonts (e.g. Indonesian Roblox UI)
+        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, false, 0.52f, 0.76f, 4, true, false, false, true);
+        if (v >= 0) return v;
+        return readPixelDigitsStrict(bmp, x0, y0, x1, y1, false, 0.50f, 0.66f, 4, true, false, false, true);
     }
 
     /** Reads exact "+2,244 GEMS" right next to the cyan Blue Gem icon anchored below bannerBottomY. */
@@ -1315,8 +1350,8 @@ final class AplRaidTracker {
         int x1 = Math.min(w - 1, bx1 + Math.round(w * 0.145f));
         int y0 = Math.max(0, by0 - 1);
         int y1 = Math.min(h - 1, by1 + Math.max(5, h / 72));
-        // Use cyanMode=true + expectLeadingPlus=true + rejectOnBadDigit=true for crisp exact +2,244!
-        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, true, 0.48f, 0.58f, 4, true, true, true, false);
+        // Use cyanMode=true + expectLeadingPlus=true + useHudTemplates=true for crisp exact +1,800 / +2,244!
+        long v = readPixelDigitsStrict(bmp, x0, y0, x1, y1, true, 0.48f, 0.58f, 4, true, true, true, true);
         return (v >= 50 && v <= 12000) ? v : -1L;
     }
 
@@ -1669,7 +1704,7 @@ final class AplRaidTracker {
                     }
                 }
                 binSc /= 30f;
-                float sc = (hudT != null) ? Math.max(hudSc / 30f, binSc * 0.85f) : binSc;
+                float sc = (hudT != null) ? Math.max(hudSc / 30f, binSc * 0.92f) : binSc;
                 if (sc > bestScore) {
                     bestScore = sc;
                     bestCh = DIGIT_CHARS[d];
@@ -1737,6 +1772,25 @@ final class AplRaidTracker {
             if (sim > bestSim) {
                 bestSim = sim;
                 bestBoss = boss;
+            }
+        }
+        // Indonesian boss subtitle aliases (e.g. "GOLEM PENGEPUNGAN" -> "SIEGE GOLEM")
+        String[][] idBossAliases = {
+                {"GOLEMPENGEPUNGAN", "SIEGE GOLEM"},
+                {"GOLEMSIEGE", "SIEGE GOLEM"},
+                {"HORORARSENAL", "ARSENAL HORROR"},
+                {"TERORARSENAL", "ARSENAL HORROR"},
+                {"RATUBURUNGHANTU", "OWL EMPRESS"},
+                {"PERMAISURIBURUNGHANTU", "OWL EMPRESS"},
+                {"BURUNGHANTU", "OWL EMPRESS"}
+        };
+        for (String[] pair : idBossAliases) {
+            String alias = pair[0];
+            String cmp = norm.length() > alias.length() + 2 ? norm.substring(0, Math.min(norm.length(), alias.length() + 1)) : norm;
+            float sim = similarity(cmp, alias);
+            if (sim > bestSim) {
+                bestSim = sim;
+                bestBoss = pair[1];
             }
         }
         return bestBoss;
@@ -1815,7 +1869,9 @@ final class AplRaidTracker {
 
             float base;
             if (hasText && hasTmpl) {
-                base = 0.52f * txtSim + 0.48f * imgSim;
+                float combined = 0.52f * txtSim + 0.48f * imgSim;
+                // Protect strong visual icon matches when Roblox UI is translated (e.g. Bahasa Indonesia)
+                base = (imgSim >= 0.58f) ? Math.max(combined, 0.90f * imgSim) : combined;
             } else if (hasTmpl && ((!bossKey.isEmpty() && imgSim >= 0.60f) || imgSim >= 0.72f)) {
                 base = 0.90f * imgSim;
             } else if (hasText && txtSim >= 0.60f) {
@@ -1844,7 +1900,7 @@ final class AplRaidTracker {
 
         if (best == null) return null;
         // Extra safety when boss was unknown: require strong OCR OR strong visual+border agreement
-        if (bossKey.isEmpty() && bestTxt < 0.58f && bestImg < 0.72f) return null;
+        if (bossKey.isEmpty() && bestTxt < 0.58f && bestImg < 0.68f) return null;
         String dbg = String.format(Locale.US,
                 "boss=%s border=%s ocr='%s' imgTop=%s(%.2f) -> %s (tot=%.2f txt=%.2f img=%.2f boxY=%d..%d)",
                 bossKey.isEmpty() ? "?" : bossKey,
@@ -1960,7 +2016,10 @@ final class AplRaidTracker {
     private static List<int[]> splitMergedSpans(
             float[] luma, int rw, int rh, List<int[]> rawSpans, float thresh) {
         List<int[]> out = new ArrayList<>();
-        for (int[] sp : rawSpans) {
+        List<int[]> queue = new ArrayList<>(rawSpans);
+        int safety = 0;
+        for (int qi = 0; qi < queue.size() && safety < 64; qi++, safety++) {
+            int[] sp = queue.get(qi);
             int a = sp[0], b = sp[1], w = b - a + 1;
             int yMin = rh, yMax = -1;
             for (int y = 0; y < rh; y++) {
@@ -1972,11 +2031,12 @@ final class AplRaidTracker {
                 }
             }
             int h = yMax - yMin + 1;
-            if (h >= 4 && w > Math.round(h * 1.45f)) {
+            if (h >= 4 && w >= Math.max(10, Math.round(h * 1.45f))) {
                 int bestX = (a + b) / 2;
                 float bestSum = Float.MAX_VALUE;
-                int s0 = a + w / 3;
-                int s1 = a + (w * 2) / 3;
+                int s0 = a + Math.max(3, w / 4);
+                int s1 = b - Math.max(3, w / 4);
+                if (s1 < s0) { s0 = a + w / 3; s1 = a + (w * 2) / 3; }
                 for (int cx = s0; cx <= s1; cx++) {
                     float colSum = 0f;
                     for (int y = yMin; y <= yMax; y++) colSum += luma[y * rw + cx];
@@ -1985,11 +2045,14 @@ final class AplRaidTracker {
                         bestX = cx;
                     }
                 }
-                if (bestX - 1 >= a) out.add(new int[]{a, bestX - 1});
-                if (bestX + 1 <= b) out.add(new int[]{bestX + 1, b});
-            } else {
-                out.add(sp);
+                int rightStart = (bestSum / Math.max(1, h) <= 0.35f) ? (bestX + 1) : bestX;
+                if (bestX - 1 >= a && rightStart <= b && (bestX - a) >= 2 && (b - rightStart + 1) >= 2) {
+                    queue.add(qi + 1, new int[]{rightStart, b});
+                    queue.add(qi + 1, new int[]{a, bestX - 1});
+                    continue;
+                }
             }
+            out.add(sp);
         }
         return out;
     }
