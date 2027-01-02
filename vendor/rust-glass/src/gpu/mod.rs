@@ -1481,6 +1481,38 @@ impl Renderer {
     }
 
     pub(crate) fn upload_image(&mut self, u: crate::context::ImageUpload) {
+        if u.nv12.is_none() && u.stream {
+            let (w, h) = (u.w, u.h);
+            let id = u.id.0;
+            if w == 0 || h == 0 || u.rgba.len() != (w as usize * h as usize * 4) {
+                return;
+            }
+            if !self.images.get(&id).is_some_and(|(t, _)| t.width() == w && t.height() == h) {
+                let t = self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("stream_rgba"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("stream_rgba"),
+                    layout: &self.image_layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&t.create_view(&Default::default())),
+                    }],
+                });
+                self.images.insert(id, (t, group));
+            }
+            self.write_texture(&self.images[&id].0, 0, 0, 0, w, h, 4, &u.rgba);
+            self.damage.valid = false;
+            self.video_turn += 1;
+            return;
+        }
         let Some(data) = u.nv12 else {
             // A renderer that takes the place of another goes on with its numbers.
             self.next_image = u.id.0;

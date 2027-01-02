@@ -142,8 +142,8 @@ public final class RemoteServer {
             try {
                 List<ClientSession> authed = new ArrayList<>();
                 Integer focusedSlot = null;
-                int gridFps = 2;
-                int focusFps = 8;
+                int gridFps = 6;
+                int focusFps = 15;
                 int maxWidth = 960;
                 int quality = 80;
 
@@ -230,8 +230,9 @@ public final class RemoteServer {
                 } else {
                     targetSlot = activeVdSlots.get(gridCursor % activeVdSlots.size());
                     gridCursor = (gridCursor + 1) % Math.max(1, activeVdSlots.size());
-                    targetWidth = Math.min(720, Math.max(360, maxWidth));
-                    targetQuality = Math.min(86, Math.max(55, quality - 6));
+                    // Keep grid tiles crisp at 540px / q74 for ultra-fast smooth streaming & low RAM
+                    targetWidth = Math.min(540, Math.max(360, maxWidth));
+                    targetQuality = Math.min(78, Math.max(55, quality - 10));
                     int totalGridFps = Math.max(1, Math.min(60, gridFps * Math.max(1, activeVdSlots.size())));
                     frameIntervalMs = Math.max(16L, 1000L / totalGridFps);
                 }
@@ -272,8 +273,8 @@ public final class RemoteServer {
         volatile boolean open = true;
         volatile boolean authenticated = false;
         volatile Integer focusedSlot = null;
-        volatile int gridFps = 2;
-        volatile int focusFps = 8;
+        volatile int gridFps = 6;
+        volatile int focusFps = 15;
         volatile int maxWidth = 960;
         volatile int quality = 80;
 

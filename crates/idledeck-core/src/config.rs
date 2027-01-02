@@ -108,10 +108,10 @@ impl StreamPreset {
     /// Returns `(grid_fps, focus_fps, max_width, jpeg_quality)`.
     pub fn stream_params(self) -> (u8, u8, u16, u8) {
         match self {
-            StreamPreset::Low => (2, 8, 960, 74),
-            StreamPreset::Balanced => (3, 15, 1280, 86),
-            StreamPreset::Smooth => (4, 24, 1920, 92),
-            StreamPreset::UltraHd => (5, 30, 1920, 96),
+            StreamPreset::Low => (4, 12, 720, 72),
+            StreamPreset::Balanced => (6, 18, 960, 82),
+            StreamPreset::Smooth => (8, 24, 1280, 88),
+            StreamPreset::UltraHd => (10, 30, 1920, 94),
         }
     }
 }

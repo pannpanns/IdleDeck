@@ -778,6 +778,10 @@ public class IdleDeckEngine extends Binder {
         long now = SystemClock.uptimeMillis();
         try (Image img = r.acquireLatestImage()) {
             if (img != null && now < p.streamInterestUntilMs) {
+                // Throttle RAM copy to max 25 FPS (40ms) to cut phone CPU & memory bandwidth 3x
+                if ((now - p.latestFrameMs) < 38L && p.latestRgba != null) {
+                    return;
+                }
                 Image.Plane[] planes = img.getPlanes();
                 if (planes != null && planes.length > 0) {
                     Image.Plane plane = planes[0];
@@ -801,6 +805,13 @@ public class IdleDeckEngine extends Binder {
                             p.latestFrameMs = now;
                         }
                     }
+                }
+            } else if (now > p.streamInterestUntilMs + 6000L && p.latestRgba != null) {
+                // Release cached RGBA frame buffer when no remote viewer is active to save RAM
+                synchronized (p.frameLock) {
+                    p.latestRgba = null;
+                    p.latestW = 0;
+                    p.latestH = 0;
                 }
             }
         } catch (IllegalStateException ignored) {}
@@ -1063,6 +1074,7 @@ public class IdleDeckEngine extends Binder {
 
     private double readCpuTempC() {
         double maxC = -1.0;
+        // 1. Fast sysfs read (works directly on Qualcomm / unlocked sysfs)
         try {
             File dir = new File("/sys/class/thermal");
             File[] zones = dir.listFiles();
@@ -1072,13 +1084,16 @@ public class IdleDeckEngine extends Binder {
                     String type = readFirstLine(new File(z, "type"));
                     if (type == null) continue;
                     String low = type.toLowerCase(Locale.US);
-                    if (low.startsWith("cpu-") || low.startsWith("cpuss-")) {
+                    if (low.startsWith("cpu-") || low.startsWith("cpuss-")
+                            || low.contains("mtktscpu") || low.equals("cpu_thermal")
+                            || low.equals("soc_thermal") || low.startsWith("tsens_tz_sensor")
+                            || low.equals("ap_ntc")) {
                         String raw = readFirstLine(new File(z, "temp"));
                         if (raw != null && raw.matches("-?\\d+")) {
                             double v = Double.parseDouble(raw);
                             if (v > 1000.0) v /= 1000.0;
                             else if (v > 200.0) v /= 10.0;
-                            if (v > 15.0 && v < 95.0 && v > maxC) {
+                            if (v > 15.0 && v < 105.0 && v > maxC) {
                                 maxC = v;
                             }
                         }
@@ -1086,7 +1101,56 @@ public class IdleDeckEngine extends Binder {
                 }
             }
         } catch (Exception ignored) {}
-        return maxC;
+        if (maxC > 0) return maxC;
+
+        // 2. Universal Android 10+ Thermal HAL 2.0 via dumpsys thermalservice
+        // Works on MediaTek (Helio/Dimensity), Exynos, Tensor, and SELinux-restricted MIUI/HyperOS!
+        try {
+            String out = cmd("/system/bin/dumpsys", "thermalservice");
+            double halCpu = parseThermalServiceCpu(out, true);
+            if (halCpu > 0) return halCpu;
+            double cachedCpu = parseThermalServiceCpu(out, false);
+            if (cachedCpu > 0) return cachedCpu;
+        } catch (Exception ignored) {}
+        return -1.0;
+    }
+
+    private static double parseThermalServiceCpu(String out, boolean halOnly) {
+        if (out == null || out.isEmpty()) return -1.0;
+        boolean inHal = false;
+        double best = -1.0;
+        for (String rawLine : out.split("\n")) {
+            String line = rawLine.trim();
+            if (line.startsWith("Current temperatures from HAL")) {
+                inHal = true;
+                continue;
+            }
+            if (line.startsWith("Current cooling devices")) {
+                inHal = false;
+                continue;
+            }
+            if (halOnly && !inHal) continue;
+            if (!line.startsWith("Temperature{")) continue;
+            boolean isCpu = line.contains("mType=0,")
+                    || line.contains("mName=CPU,")
+                    || line.toLowerCase(Locale.US).contains("mname=cpu")
+                    || line.toLowerCase(Locale.US).contains("mtktscpu")
+                    || line.toLowerCase(Locale.US).contains("soc");
+            if (!isCpu) continue;
+            int idx = line.indexOf("mValue=");
+            if (idx < 0) continue;
+            int end = line.indexOf(',', idx + 7);
+            if (end < 0) end = line.indexOf('}', idx + 7);
+            if (end <= idx + 7) continue;
+            try {
+                double v = Double.parseDouble(line.substring(idx + 7, end).trim());
+                if (v > 1000.0) v /= 1000.0;
+                if (v > 15.0 && v < 110.0 && v > best) {
+                    best = v;
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+        return best;
     }
 
     private String readFirstLine(File f) {
@@ -3136,7 +3200,8 @@ public class IdleDeckEngine extends Binder {
         int w, h, stride;
         synchronized (p.frameLock) {
             if (p.latestRgba == null || p.latestW <= 0 || p.latestH <= 0) return null;
-            if ((SystemClock.uptimeMillis() - p.latestFrameMs) > 1800L) return null;
+            // Reuse RAM frame up to 12s so static/AFK slots never stall by spawning slow /system/bin/screencap
+            if ((SystemClock.uptimeMillis() - p.latestFrameMs) > 12000L) return null;
             w = p.latestW;
             h = p.latestH;
             stride = p.latestStride;

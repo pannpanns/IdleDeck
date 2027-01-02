@@ -313,8 +313,9 @@ public final class RemoteBridge {
     public static boolean injectTouchUv(int slotId, int displayId, int actionCode, float u, float v) {
         IBinder target = getEngineBinder();
         if (target == null) return false;
-        if ((slotId == Protocol.PHONE_SCREEN_SLOT_ID || displayId == 0) && TouchLockManager.isLocked()) {
-            TouchLockManager.pulseRemotePassThrough(actionCode == 0 || actionCode == 1 ? 850L : 220L);
+        boolean passThrough = (slotId == Protocol.PHONE_SCREEN_SLOT_ID || displayId == 0) && TouchLockManager.isLocked();
+        if (passThrough) {
+            TouchLockManager.beginRemotePassThrough(400L);
         }
         Parcel req = Parcel.obtain();
         Parcel rep = Parcel.obtain();
@@ -331,6 +332,9 @@ public final class RemoteBridge {
             }
         } catch (Throwable ignored) {
         } finally {
+            if (passThrough) {
+                TouchLockManager.endRemotePassThrough();
+            }
             req.recycle();
             rep.recycle();
         }
@@ -340,8 +344,9 @@ public final class RemoteBridge {
     public static boolean injectSwipeUv(int slotId, int displayId, float u1, float v1, float u2, float v2, int durationMs) {
         IBinder target = getEngineBinder();
         if (target == null) return false;
-        if ((slotId == Protocol.PHONE_SCREEN_SLOT_ID || displayId == 0) && TouchLockManager.isLocked()) {
-            TouchLockManager.pulseRemotePassThrough(Math.max(250L, durationMs + 280L));
+        boolean passThrough = (slotId == Protocol.PHONE_SCREEN_SLOT_ID || displayId == 0) && TouchLockManager.isLocked();
+        if (passThrough) {
+            TouchLockManager.beginRemotePassThrough(Math.max(300L, durationMs + 350L));
         }
         Parcel req = Parcel.obtain();
         Parcel rep = Parcel.obtain();
@@ -360,6 +365,9 @@ public final class RemoteBridge {
             }
         } catch (Throwable ignored) {
         } finally {
+            if (passThrough) {
+                TouchLockManager.endRemotePassThrough();
+            }
             req.recycle();
             rep.recycle();
         }

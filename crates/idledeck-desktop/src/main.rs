@@ -86,7 +86,12 @@ impl DeskApp {
                 if self.apl_store.sync_from_phone(synced) {
                     store_changed = true;
                 }
-                self.apl_phone_synced = true;
+                if !self.apl_phone_synced {
+                    self.apl_phone_synced = true;
+                    // Phone handles 24/7 APL OCR on-device; drop redundant Desktop CPU RGBA snapshots to cut RAM
+                    self.latest_frames_rgba.clear();
+                    self.latest_frames_rgba.shrink_to_fit();
+                }
             }
             if !state.slots.is_empty() {
                 let live_slots: Vec<(i32, &str)> = state
@@ -110,8 +115,17 @@ impl DeskApp {
             self.engine = *state;
         }
 
+        // Release off-screen video textures when viewing non-video tabs to keep Desktop RAM & VRAM low
+        let on_video_tab = matches!(self.tab, Tab::LiveGrid | Tab::PhoneScreen) || self.focused_slot.is_some();
+        if !on_video_tab && !self.textures.is_empty() {
+            for (_, tex) in self.textures.drain() {
+                ctx.remove_image(tex.image_id);
+            }
+            self.textures.shrink_to_fit();
+        }
+
         // Drain coalesced latest frames (at most 1 newest frame per visible slot per UI tick)
-        // Skipping GPU texture+mipmap uploads for non-video tabs prevents VRAM churn & Windows Not Responding!
+        // Uses zero-mipmap in-place GPU texture reuse so Live Grid stays silky smooth with minimal RAM!
         self.frame_wake.store(false, Ordering::Release);
         let pending_frames = self
             .frame_mailbox
@@ -135,17 +149,16 @@ impl DeskApp {
             if !visible {
                 continue;
             }
-            let image_id = ctx.add_image(frame.width, frame.height, frame.rgba);
-            if let Some(old) = self.textures.insert(
+            let reuse_id = self.textures.get(&slot_id).map(|t| t.image_id);
+            let image_id = ctx.upload_stream_rgba(reuse_id, frame.width, frame.height, frame.rgba);
+            self.textures.insert(
                 slot_id,
                 FrameSlotTexture {
                     image_id,
                     width: frame.width,
                     height: frame.height,
                 },
-            ) {
-                ctx.remove_image(old.image_id);
-            }
+            );
         }
 
         let mut adb_events = Vec::new();
@@ -367,6 +380,9 @@ impl App for DeskApp {
         self.brand_image = None;
         self.apl_icons.clear();
         self.textures.clear();
+        self.textures.shrink_to_fit();
+        self.latest_frames_rgba.clear();
+        self.latest_frames_rgba.shrink_to_fit();
     }
 
     fn woken(&mut self, ctx: &mut Context) {

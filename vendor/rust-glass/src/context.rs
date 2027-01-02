@@ -258,6 +258,7 @@ pub(crate) struct ImageUpload {
     pub h: u32,
     pub rgba: Vec<u8>,
     pub nv12: Option<std::sync::Arc<Vec<u8>>>,
+    pub stream: bool,
 }
 
 /// The state of one window. Every widget reads and writes it.
@@ -1425,7 +1426,25 @@ impl Context {
     pub fn add_image(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> ImageId {
         let id = ImageId(self.next_image);
         self.next_image += 1;
-        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, nv12: None });
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, nv12: None, stream: false });
+        id
+    }
+
+    /// Stream a live RGBA video frame to the GPU without generating CPU mipmaps
+    /// or reallocating the texture/bind group when dimensions match.
+    pub fn upload_stream_rgba(
+        &mut self,
+        reuse: Option<ImageId>,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> ImageId {
+        let id = reuse.unwrap_or_else(|| {
+            let id = ImageId(self.next_image);
+            self.next_image += 1;
+            id
+        });
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, nv12: None, stream: true });
         id
     }
 
@@ -1441,7 +1460,7 @@ impl Context {
             self.next_image += 1;
             ImageId(self.next_image - 1)
         });
-        self.uploads.push(ImageUpload { id, w: pitch, h: rows + rows/2, rgba: Vec::new(), nv12: Some(data) });
+        self.uploads.push(ImageUpload { id, w: pitch, h: rows + rows/2, rgba: Vec::new(), nv12: Some(data), stream: true });
         Some(id)
     }
 

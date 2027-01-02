@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -20,6 +21,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -103,12 +105,12 @@ public final class TouchLockManager {
     }
 
     /**
-     * Temporarily sets FLAG_NOT_TOUCHABLE on the Display 0 shield so a remote touch/swipe from
-     * IdleDeck Desktop or Remote Android passes straight through to Display 0, then re-locks.
+     * Opens an exact-duration pass-through window for an authenticated IdleDeck Desktop / Remote
+     * touch or swipe on Display 0, with a short safety watchdog auto-relock.
      */
-    public static void pulseRemotePassThrough(long holdMs) {
+    public static void beginRemotePassThrough(long maxHoldMs) {
         if (!locked) return;
-        final long dur = Math.max(150L, holdMs);
+        final long dur = Math.max(120L, Math.min(2500L, maxHoldMs));
         if (Looper.myLooper() == Looper.getMainLooper()) {
             applyPassThroughOnMain(dur);
             return;
@@ -122,8 +124,22 @@ public final class TouchLockManager {
             }
         });
         try {
-            latch.await(80L, TimeUnit.MILLISECONDS);
+            latch.await(60L, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ignored) {}
+    }
+
+    /**
+     * Immediately re-arms Display 0 physical touch blocking right after remote injection finishes,
+     * leaving virtually zero window (~15ms) for physical ghost touches.
+     */
+    public static void endRemotePassThrough() {
+        if (!locked) return;
+        MAIN.removeCallbacks(RESTORE_BLOCK_TASK);
+        MAIN.post(RESTORE_BLOCK_TASK);
+    }
+
+    public static void pulseRemotePassThrough(long holdMs) {
+        beginRemotePassThrough(holdMs);
     }
 
     private static void applyPassThroughOnMain(long holdMs) {
@@ -173,9 +189,22 @@ public final class TouchLockManager {
             root.setBackgroundColor(Color.argb(18, 0, 0, 0));
             root.setClickable(true);
             root.setFocusable(false);
+            if (Build.VERSION.SDK_INT >= 29) {
+                root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
+                    int w = r - l;
+                    int h = b - t;
+                    if (w > 0 && h > 0) {
+                        int edge = Math.max(48, Math.round(40 * app.getResources().getDisplayMetrics().density));
+                        v.setSystemGestureExclusionRects(Arrays.asList(
+                                new Rect(0, 0, edge, h),
+                                new Rect(Math.max(0, w - edge), 0, w, h)
+                        ));
+                    }
+                });
+            }
 
             TextView pill = new TextView(app);
-            pill.setText("Touch Locked · IdleDeck Remote Active");
+            pill.setText("Touch Locked · IdleDeck Remote Only");
             pill.setTextColor(Color.argb(220, 244, 244, 245));
             pill.setTextSize(10.5f);
             pill.setTypeface(Typeface.DEFAULT_BOLD);
@@ -201,7 +230,8 @@ public final class TouchLockManager {
                     : WindowManager.LayoutParams.TYPE_PHONE;
             int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED;
 
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,

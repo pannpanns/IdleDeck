@@ -1,7 +1,7 @@
 //! Async background controller bridging IdleDeck Desktop UI with a live
 //! IdleDeck Android WebSocket server over Tailscale or local Wi-Fi.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -222,6 +222,7 @@ async fn run_ws_loop(
         (wake)();
     };
     let url = profile.ws_url();
+    let in_flight: Arc<Mutex<HashSet<i32>>> = Arc::new(Mutex::new(HashSet::new()));
     let mut attempt: u32 = 0;
 
     loop {
@@ -337,25 +338,40 @@ async fn run_ws_loop(
                                         send_ev(ControllerEvent::StateUpdated(state));
                                     }
                                     ServerMessage::Frame { slot_id, jpeg_b64, .. } => {
-                                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(jpeg_b64)
-                                            && let Ok(img) = image::load_from_memory(&bytes)
-                                        {
-                                            let rgba_img = img.to_rgba8();
-                                            let (w, h) = rgba_img.dimensions();
-                                            if let Ok(mut guard) = frame_mailbox.lock() {
-                                                guard.insert(
-                                                    slot_id,
-                                                    DecodedFrame {
-                                                        slot_id,
-                                                        width: w,
-                                                        height: h,
-                                                        rgba: rgba_img.into_raw(),
-                                                    },
-                                                );
-                                            }
-                                            if !frame_wake.swap(true, Ordering::AcqRel) {
-                                                (wake)();
-                                            }
+                                        let should_decode = in_flight
+                                            .lock()
+                                            .map(|mut set| set.insert(slot_id))
+                                            .unwrap_or(false);
+                                        if should_decode {
+                                            let mb = Arc::clone(&frame_mailbox);
+                                            let fw = Arc::clone(&frame_wake);
+                                            let wk = Arc::clone(&wake);
+                                            let infl = Arc::clone(&in_flight);
+                                            tokio::task::spawn_blocking(move || {
+                                                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(jpeg_b64)
+                                                    && let Ok(img) = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+                                                {
+                                                    let rgba_img = img.into_rgba8();
+                                                    let (w, h) = rgba_img.dimensions();
+                                                    if let Ok(mut guard) = mb.lock() {
+                                                        guard.insert(
+                                                            slot_id,
+                                                            DecodedFrame {
+                                                                slot_id,
+                                                                width: w,
+                                                                height: h,
+                                                                rgba: rgba_img.into_raw(),
+                                                            },
+                                                        );
+                                                    }
+                                                    if !fw.swap(true, Ordering::AcqRel) {
+                                                        (wk)();
+                                                    }
+                                                }
+                                                if let Ok(mut set) = infl.lock() {
+                                                    set.remove(&slot_id);
+                                                }
+                                            });
                                         }
                                     }
                                     ServerMessage::Toast { message, is_error } => {

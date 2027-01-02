@@ -110,6 +110,7 @@ public final class RemoteHostService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            TouchLockManager.setLocked(this, false);
             RemoteBridge.setRemoteEnabled(this, false);
             stopSelf();
             return START_NOT_STICKY;
@@ -185,22 +186,13 @@ public final class RemoteHostService extends Service {
         Notification.Builder b = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(getApplicationInfo().icon)
                 .setContentTitle(title)
-                .setContentText(text)
+                .setContentText(locked
+                        ? "Physical touch blocked · Control exclusively via IdleDeck Remote"
+                        : text)
                 .setContentIntent(piOpen)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .addAction(stopAction);
-
-        if (locked) {
-            Intent unlockIntent = new Intent(this, RemoteHostService.class);
-            unlockIntent.setAction(ACTION_UNLOCK_TOUCH);
-            PendingIntent piUnlock = PendingIntent.getService(this, 12, unlockIntent, piFlags);
-            Notification.Action unlockAction = new Notification.Action.Builder(
-                    Icon.createWithResource(this, android.R.drawable.ic_lock_idle_lock),
-                    "Unlock Touch",
-                    piUnlock).build();
-            b.addAction(unlockAction);
-        }
         return b.build();
     }
 

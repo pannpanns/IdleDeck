@@ -754,7 +754,23 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(batchCheck);
         stopPreview();
         handler.removeCallbacks(pollTask);
+        if (dialogFrame != null) {
+            try { dialogFrame.recycle(); } catch (Throwable ignored) {}
+            dialogFrame = null;
+        }
         super.onPause();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            stopPreview();
+            if (dialogFrame != null) {
+                try { dialogFrame.recycle(); } catch (Throwable ignored) {}
+                dialogFrame = null;
+            }
+        }
     }
 
     @Override
