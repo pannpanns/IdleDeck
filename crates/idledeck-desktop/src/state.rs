@@ -193,6 +193,7 @@ impl DeskApp {
         let grid_fps_draft = config.live_grid_fps.clamp(1, 60).to_string();
         let focus_fps_draft = config.focus_fps.clamp(1, 60).to_string();
         let apl_webhook_url_draft = config.apl_webhook_url.clone();
+        let apl_store = AplInventoryStore::load_for_device(config.active_device_id.as_deref());
         Self {
             runtime,
             config,
@@ -209,7 +210,7 @@ impl DeskApp {
             textures: HashMap::new(),
             latest_frames_rgba: HashMap::new(),
             last_touch_coords: None,
-            apl_store: AplInventoryStore::load(),
+            apl_store,
             apl_selected_slot: None,
             apl_boss_filter: 0,
             apl_rarity_filter: 0,
@@ -395,6 +396,55 @@ impl DeskApp {
         if let Err(e) = self.config.save() {
             ctx.toast(Some(Icon::Warning), e);
         }
+    }
+
+    pub fn save_apl_store_async(&self) {
+        let snap = self.apl_store.clone();
+        let dev_id = self.config.active_device_id.clone();
+        self.runtime
+            .spawn_blocking(move || snap.save_for_device(dev_id.as_deref()));
+    }
+
+    pub fn switch_device(&mut self, dev: DeviceProfile, ctx: &mut Context) {
+        // Persist current device's inventory before swapping to the target device's isolated store
+        self.save_apl_store_async();
+        self.config.active_device_id = Some(dev.id.clone());
+        self.save_config(ctx);
+
+        self.apl_store = AplInventoryStore::load_for_device(Some(&dev.id));
+        self.apl_phone_synced = false;
+        self.apl_selected_slot = None;
+        self.synced_engine_once = false;
+        self.focused_slot = None;
+        self.last_touch_coords = None;
+        self.engine = EngineState::default();
+        for (_, tex) in self.textures.drain() {
+            ctx.remove_image(tex.image_id);
+        }
+        self.latest_frames_rgba.clear();
+        if let Ok(mut guard) = self.frame_mailbox.lock() {
+            guard.clear();
+        }
+        self.send_action(ControllerAction::ConnectDevice(dev));
+    }
+
+    pub fn quick_switch_next(&mut self, ctx: &mut Context) {
+        if self.config.devices.len() < 2 {
+            return;
+        }
+        let cur_idx = self
+            .config
+            .active_device_id
+            .as_deref()
+            .and_then(|id| self.config.devices.iter().position(|d| d.id == id))
+            .unwrap_or(0);
+        let next = self.config.devices[(cur_idx + 1) % self.config.devices.len()].clone();
+        let name = next.name.clone();
+        self.switch_device(next, ctx);
+        ctx.toast(
+            Some(Icon::Smartphone),
+            format!("{}: {name}", self.tr("Switched device", "Pindah perangkat")),
+        );
     }
 
     pub fn lang(&self) -> Language {

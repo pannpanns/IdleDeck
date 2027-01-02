@@ -314,17 +314,36 @@ pub struct AplInventoryStore {
 
 impl AplInventoryStore {
     pub fn store_path() -> PathBuf {
+        Self::store_path_for_device(None)
+    }
+
+    pub fn store_path_for_device(device_id: Option<&str>) -> PathBuf {
+        let filename = match device_id {
+            Some(id) if !id.trim().is_empty() => {
+                let safe: String = id
+                    .trim()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                    .collect();
+                format!("apl_inventory_{safe}.json")
+            }
+            _ => "apl_inventory.json".to_string(),
+        };
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("IdleDeck").join("apl_inventory.json");
+            return PathBuf::from(appdata).join("IdleDeck").join(filename);
         }
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(".config").join("idledeck").join("apl_inventory.json");
+            return PathBuf::from(home).join(".config").join("idledeck").join(filename);
         }
-        PathBuf::from("idledeck-apl-inventory.json")
+        PathBuf::from(filename)
     }
 
     pub fn load() -> Self {
-        let path = Self::store_path();
+        Self::load_for_device(None)
+    }
+
+    pub fn load_for_device(device_id: Option<&str>) -> Self {
+        let path = Self::store_path_for_device(device_id);
         match std::fs::read_to_string(&path) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
             Err(_) => Self::default(),
@@ -332,7 +351,11 @@ impl AplInventoryStore {
     }
 
     pub fn save(&self) {
-        let path = Self::store_path();
+        self.save_for_device(None);
+    }
+
+    pub fn save_for_device(&self, device_id: Option<&str>) {
+        let path = Self::store_path_for_device(device_id);
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }

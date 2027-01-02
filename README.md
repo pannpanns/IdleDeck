@@ -8,10 +8,10 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 | Platform | File | Notes |
 | :--- | :--- | :--- |
-| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.1/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
-| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.1/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
-| **Android (10+ / API 29+)** | [IdleDeck-Android-1.1.1.apk](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.1/IdleDeck-Android-1.1.1.apk) | Dual-mode Android app: **Server Mode (AFK Host)** with Shizuku + **Remote Mode (Controller)** to control an AFK phone from another Android phone without a PC. Includes live CPU Temp + CPU %, System RAM Used/Available, and BlackBox64 10-Pack support. |
-| **BlackBox64 Clone 10-Pack** | [IdleDeck-BlackBox64-10Pack.zip](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.1/IdleDeck-BlackBox64-10Pack.zip) | Optional lightweight ad-free cloner pack (`BlackBox64-01.apk` through `BlackBox64-10.apk`). Install as many clones as your phone's RAM supports for uniform, fast `Fit All` auto-mapping. |
+| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.2/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
+| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.2/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
+| **Android (10+ / API 29+)** | [IdleDeck-Android-1.1.2.apk](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.2/IdleDeck-Android-1.1.2.apk) | Dual-mode Android app: **Server Mode (AFK Host)** with Shizuku + **Remote Mode (Controller)** to control an AFK phone from another Android phone without a PC. Includes live CPU Temp + CPU %, System RAM Used/Available, and BlackBox64 10-Pack support. |
+| **BlackBox64 Clone 10-Pack** | [IdleDeck-BlackBox64-10Pack.zip](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.2/IdleDeck-BlackBox64-10Pack.zip) | Optional lightweight ad-free cloner pack (`BlackBox64-01.apk` through `BlackBox64-10.apk`). Install as many clones as your phone's RAM supports for uniform, fast `Fit All` auto-mapping. |
 
 ## Key Features
 
@@ -31,7 +31,7 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 ### 1. Set Up Your Android Phone
 
-1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.1.1.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest), then choose **Server Mode (AFK Host)** on your AFK phone (or **Remote Mode** on a controller phone).
+1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.1.2.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest), then choose **Server Mode (AFK Host)** on your AFK phone (or **Remote Mode** on a controller phone).
 2. **Recommended Display DPI (Optional, for wide Live Grid & Sidebar)**:
    - On your Android phone, open **Settings -> Developer Options -> Smallest width** (*Lebar terkecil*) and set it to **`720` – `760` dp** (`~228 dpi` on 1080p screens) for the cleanest wide 6-slot Live Grid and sidebar rail layout.
 2. **Install & Start Shizuku (No Root Required)**:

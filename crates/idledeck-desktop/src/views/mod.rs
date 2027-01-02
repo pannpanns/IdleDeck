@@ -18,7 +18,7 @@ use rust_glass::prelude::*;
 use crate::i18n::tr;
 use crate::state::{DeskApp, SettingsTab, Tab};
 use crate::theme::Palette;
-use crate::widgets::{animate_seeded, paint_brand_mark, paint_dot};
+use crate::widgets::{animate_seeded, paint_brand_mark, paint_dot, truncate_text};
 
 pub const SIDEBAR_FULL_W: f32 = 232.0;
 pub const SIDEBAR_RAIL_W: f32 = 64.0;
@@ -41,10 +41,166 @@ pub fn draw_sidebar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Re
         });
 }
 
+pub fn draw_hidden_topbar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Rect) {
+    let lang = app.lang();
+    Panel::new("idledeck_hidden_topbar", rect)
+        .corner(Corner::Radius(12.0))
+        .padding(5.0)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                // 1. Show Sidebar toggle button
+                let show_r = ui.allocate_response(vec2(30.0, 28.0), Sense::Click);
+                ui.focusable(show_r.id);
+                if show_r.hovered {
+                    ui.ctx.cursor = Cursor::Pointer;
+                    tooltip(
+                        ui.ctx,
+                        show_r.id,
+                        show_r.rect,
+                        tr(lang, "Show sidebar (Ctrl+B)", "Tampilkan sidebar (Ctrl+B)"),
+                    );
+                }
+                if show_r.clicked {
+                    app.config.sidebar_hidden = false;
+                    app.save_config(ui.ctx);
+                }
+                {
+                    let mut p = ui.painter();
+                    let bg = if show_r.hovered { pal.raised } else { pal.card };
+                    p.fill(show_r.rect, Corner::Radius(8.0), bg);
+                    p.stroke(show_r.rect, Corner::Radius(8.0), 1.0, pal.border);
+                    p.icon(show_r.rect.center(), 15.0, Icon::Sidebar, pal.text);
+                }
+
+                // 2. Compact icon/text nav pills
+                let tabs = [
+                    (Tab::LiveGrid, Icon::Grid, "Grid"),
+                    (Tab::PhoneScreen, Icon::Smartphone, tr(lang, "Phone", "Layar")),
+                    (Tab::Inventory, Icon::Layers, "Gems"),
+                    (Tab::Slots, Icon::User, tr(lang, "Slots", "Slot")),
+                    (Tab::Automation, Icon::Repeat, tr(lang, "Auto", "Oto")),
+                    (Tab::Performance, Icon::Sliders, tr(lang, "Perf", "Perf")),
+                    (Tab::AdbScrcpy, Icon::Flash, "ADB"),
+                    (Tab::Settings, Icon::Gear, tr(lang, "Settings", "Set")),
+                ];
+                let compact = rect.width() < 980.0;
+                for (tab, ic, lbl) in tabs {
+                    let active = app.tab == tab;
+                    let pw = if compact { 32.0 } else { 70.0 };
+                    let r = ui.allocate_response(vec2(pw, 28.0), Sense::Click);
+                    ui.focusable(r.id);
+                    if r.hovered {
+                        ui.ctx.cursor = Cursor::Pointer;
+                        if compact {
+                            tooltip(ui.ctx, r.id, r.rect, lbl);
+                        }
+                    }
+                    if r.clicked {
+                        app.select_tab(tab);
+                    }
+                    let st = TextStyle::new(11.0).weight(if active { Weight::Semibold } else { Weight::Medium });
+                    let lay = ui.layout_text(lbl, &st);
+                    let fg = if active { pal.text } else { pal.muted };
+                    let mut p = ui.painter();
+                    if active {
+                        p.fill(r.rect, Corner::Radius(8.0), pal.raised);
+                        p.stroke(r.rect, Corner::Radius(8.0), 1.0, pal.border_strong);
+                    } else if r.hovered {
+                        p.fill(r.rect, Corner::Radius(8.0), pal.raised.fade(0.55));
+                    }
+                    if compact {
+                        p.icon(r.rect.center(), 14.0, ic, fg);
+                    } else {
+                        p.icon(vec2(r.rect.min.x + 12.0, r.rect.center().y), 13.0, ic, fg);
+                        p.text(vec2(r.rect.min.x + 24.0, r.rect.center().y - lay.size.y * 0.5), &lay, fg);
+                    }
+                }
+
+                // 3. Right-aligned Quick Switch device pills
+                let devices = app.config.devices.clone();
+                let active_id = app.config.active_device_id.clone();
+                let show_n = devices.len().min(3);
+                let pill_w = 112.0;
+                let right_w = if show_n > 0 {
+                    show_n as f32 * pill_w + (show_n.saturating_sub(1)) as f32 * 6.0 + 34.0
+                } else {
+                    108.0
+                };
+                let sp = (ui.available_width() - right_w).max(6.0);
+                ui.space(sp);
+
+                let connected = app.is_connected();
+                let mut picked_dev = None;
+                for dev in devices.iter().take(show_n) {
+                    let is_active = active_id.as_deref() == Some(dev.id.as_str());
+                    let r = ui.allocate_response(vec2(pill_w, 28.0), Sense::Click);
+                    ui.focusable(r.id);
+                    if r.hovered {
+                        ui.ctx.cursor = Cursor::Pointer;
+                    }
+                    if r.clicked && !is_active {
+                        picked_dev = Some(dev.clone());
+                    }
+                    let st = TextStyle::new(11.0).weight(if is_active { Weight::Semibold } else { Weight::Medium });
+                    let short = truncate_text(ui, &dev.name, &st, pill_w - 26.0);
+                    let lay = ui.layout_text(&short, &st);
+                    let mut p = ui.painter();
+                    p.fill(r.rect, Corner::Radius(8.0), if is_active { pal.raised } else { pal.card });
+                    p.stroke(
+                        r.rect,
+                        Corner::Radius(8.0),
+                        1.0,
+                        if is_active { pal.success_border } else { pal.border },
+                    );
+                    let dot_c = if is_active && connected {
+                        pal.success
+                    } else if is_active {
+                        pal.accent
+                    } else {
+                        pal.faint
+                    };
+                    paint_dot(&mut p, vec2(r.rect.min.x + 10.0, r.rect.center().y), 3.2, dot_c);
+                    p.text(
+                        vec2(r.rect.min.x + 18.0, r.rect.center().y - lay.size.y * 0.5),
+                        &lay,
+                        if is_active { pal.text } else { pal.muted },
+                    );
+                }
+                if let Some(dev) = picked_dev {
+                    app.switch_device(dev, ui.ctx);
+                }
+
+                // Manage / Switcher button
+                let mgr_r = ui.allocate_response(vec2(28.0, 28.0), Sense::Click);
+                ui.focusable(mgr_r.id);
+                if mgr_r.hovered {
+                    ui.ctx.cursor = Cursor::Pointer;
+                    tooltip(ui.ctx, mgr_r.id, mgr_r.rect, tr(lang, "All devices", "Semua perangkat"));
+                }
+                if mgr_r.clicked {
+                    app.switcher_open = !app.switcher_open;
+                }
+                {
+                    let mut p = ui.painter();
+                    p.fill(mgr_r.rect, Corner::Radius(8.0), if mgr_r.hovered { pal.raised } else { pal.card });
+                    p.stroke(mgr_r.rect, Corner::Radius(8.0), 1.0, pal.border);
+                    p.icon(mgr_r.rect.center(), 13.0, Icon::ChevronDown, pal.muted);
+                }
+            });
+        });
+}
 fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     let lang = app.lang();
-    let top = ui.allocate(vec2(ui.available_width(), 34.0));
-    let mark_pos = vec2(top.center().x - 16.0, top.min.y + 1.0);
+    let top = ui.allocate_response(vec2(ui.available_width(), 34.0), Sense::Click);
+    if top.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+        tooltip(ui.ctx, top.id, top.rect, tr(lang, "Hide sidebar (Ctrl+B)", "Sembunyikan sidebar (Ctrl+B)"));
+    }
+    if top.clicked {
+        app.config.sidebar_hidden = true;
+        app.save_config(ui.ctx);
+    }
+    let mark_pos = vec2(top.rect.center().x - 16.0, top.rect.min.y + 1.0);
     if let Some(image) = app.brand_image {
         paint_brand_mark(&mut ui.painter(), mark_pos, 32.0, image);
     }
@@ -122,12 +278,27 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     let lang = app.lang();
     let w = ui.available_width();
 
-    // Brand Row
+    // Brand Row + Hide Sidebar button
     let brand_rect = ui.allocate(vec2(w, 42.0));
+    let hide_rect = Rect::from_min_size(vec2(brand_rect.max.x - 26.0, brand_rect.min.y + 1.0), vec2(26.0, 24.0));
+    let hide_r = ui.interact(Id::new("sb_hide_btn"), hide_rect, Sense::Click);
+    if hide_r.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+        tooltip(
+            ui.ctx,
+            hide_r.id,
+            hide_rect,
+            tr(lang, "Hide sidebar (Ctrl+B)", "Sembunyikan sidebar (Ctrl+B)"),
+        );
+    }
+    if hide_r.clicked {
+        app.config.sidebar_hidden = true;
+        app.save_config(ui.ctx);
+    }
     {
         let title_st = TextStyle::new(17.5).weight(Weight::Bold);
         let title_lay = ui.layout_text("IdleDeck", &title_st);
-        let ver_st = TextStyle::new(10.0).weight(Weight::Semibold);
+        let ver_st = TextStyle::new(9.5).weight(Weight::Semibold);
         let ver_lay = ui.layout_text(concat!("v", env!("CARGO_PKG_VERSION")), &ver_st);
         let sub_st = TextStyle::new(9.5).weight(Weight::Semibold);
         let sub_lay = ui.layout_text("DESKTOP CONTROLLER", &sub_st);
@@ -137,10 +308,13 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             paint_brand_mark(&mut p, brand_rect.min + vec2(0.0, 3.0), 36.0, image);
         }
         p.text(brand_rect.min + vec2(43.0, 1.0), &title_lay, pal.text);
-        let tag_r = Rect::from_min_size(vec2(brand_rect.max.x - 48.0, brand_rect.min.y + 2.0), vec2(48.0, 19.0));
+        let tag_r = Rect::from_min_size(vec2(hide_rect.min.x - 46.0, brand_rect.min.y + 3.0), vec2(42.0, 19.0));
         p.fill(tag_r, Corner::Radius(6.0), pal.raised);
         p.stroke(tag_r, Corner::Radius(6.0), 1.0, pal.border);
         p.text_centered(tag_r, &ver_lay, pal.muted, 1.0);
+        p.fill(hide_rect, Corner::Radius(7.0), if hide_r.hovered { pal.raised } else { pal.card });
+        p.stroke(hide_rect, Corner::Radius(7.0), 1.0, pal.border);
+        p.icon(hide_rect.center(), 13.5, Icon::Sidebar, if hide_r.hovered { pal.text } else { pal.muted });
         p.text(brand_rect.min + vec2(43.0, 25.0), &sub_lay, pal.faint);
     }
 
@@ -209,7 +383,71 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         p.text(dev_r.rect.min + vec2(12.0, 50.0), &t3, pal.faint);
     }
 
-    ui.space(10.0);
+    // Instant 1-Click Quick Switch Grid (when 2+ phones are saved)
+    if app.config.devices.len() > 1 {
+        ui.space(6.0);
+        let qs_devices = app.config.devices.clone();
+        let active_id = app.config.active_device_id.clone();
+        let connected = app.is_connected();
+        let cols = 2usize;
+        let gap = 6.0;
+        let cell_w = ((w - gap) * 0.5).floor();
+        let mut switch_target = None;
+
+        for chunk in qs_devices.chunks(cols) {
+            let row_rect = ui.allocate(vec2(w, 28.0));
+            for (ci, dev) in chunk.iter().enumerate() {
+                let is_active = active_id.as_deref() == Some(dev.id.as_str());
+                let x = row_rect.min.x + ci as f32 * (cell_w + gap);
+                let pill_w = if chunk.len() == 1 { w } else { cell_w };
+                let r_rect = Rect::from_min_size(vec2(x, row_rect.min.y), vec2(pill_w, 26.0));
+                let resp = ui.interact(ui.make_id(("qs_dev", &dev.id)), r_rect, Sense::Click);
+                if resp.hovered {
+                    ui.ctx.cursor = Cursor::Pointer;
+                    tooltip(ui.ctx, resp.id, r_rect, &dev.name);
+                }
+                if resp.clicked && !is_active {
+                    switch_target = Some(dev.clone());
+                }
+                let st = TextStyle::new(10.5).weight(if is_active { Weight::Semibold } else { Weight::Medium });
+                let label = truncate_text(ui, &dev.name, &st, (pill_w - 22.0).max(24.0));
+                let lay = ui.layout_text(&label, &st);
+                let mut p = ui.painter();
+                let bg = if is_active {
+                    pal.raised
+                } else if resp.hovered {
+                    pal.raised.fade(0.7)
+                } else {
+                    pal.card
+                };
+                p.fill(r_rect, Corner::Radius(8.0), bg);
+                p.stroke(
+                    r_rect,
+                    Corner::Radius(8.0),
+                    1.0,
+                    if is_active { pal.success_border } else { pal.border },
+                );
+                let dot_c = if is_active && connected {
+                    pal.success
+                } else if is_active {
+                    pal.accent
+                } else {
+                    pal.faint
+                };
+                paint_dot(&mut p, vec2(r_rect.min.x + 9.0, r_rect.center().y), 3.0, dot_c);
+                p.text(
+                    vec2(r_rect.min.x + 16.0, r_rect.center().y - lay.size.y * 0.5),
+                    &lay,
+                    if is_active { pal.text } else { pal.muted },
+                );
+            }
+        }
+        if let Some(dev) = switch_target {
+            app.switch_device(dev, ui.ctx);
+        }
+    }
+
+    ui.space(8.0);
     let div = ui.allocate(vec2(w, 1.0));
     ui.painter().fill(div, 0.0, pal.border);
     ui.space(10.0);

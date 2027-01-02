@@ -74,6 +74,7 @@ public final class TouchLockManager {
             locked = false;
             sp.edit().putBoolean(KEY_TOUCH_LOCKED, false).apply();
             MAIN.post(TouchLockManager::removeShieldOnMain);
+            RemoteBridge.setSystemBarsLocked(false);
             RemoteBridge.notifyStatusChanged();
             return true;
         }
@@ -96,6 +97,7 @@ public final class TouchLockManager {
         locked = true;
         sp.edit().putBoolean(KEY_TOUCH_LOCKED, true).apply();
         MAIN.post(() -> attachShieldOnMain(app));
+        RemoteBridge.setSystemBarsLocked(true);
         RemoteBridge.notifyStatusChanged();
         return true;
     }
@@ -194,10 +196,12 @@ public final class TouchLockManager {
                     int w = r - l;
                     int h = b - t;
                     if (w > 0 && h > 0) {
-                        int edge = Math.max(48, Math.round(40 * app.getResources().getDisplayMetrics().density));
+                        int edge = Math.max(56, Math.round(48 * app.getResources().getDisplayMetrics().density));
                         v.setSystemGestureExclusionRects(Arrays.asList(
                                 new Rect(0, 0, edge, h),
-                                new Rect(Math.max(0, w - edge), 0, w, h)
+                                new Rect(Math.max(0, w - edge), 0, w, h),
+                                new Rect(0, 0, w, edge),
+                                new Rect(0, Math.max(0, h - edge), w, h)
                         ));
                     }
                 });
@@ -207,24 +211,23 @@ public final class TouchLockManager {
             pill.setText(I18n.tr(app,
                     "Touch Locked · IdleDeck Remote Only",
                     "Layar Terkunci · Khusus Remote IdleDeck"));
-            pill.setTextColor(Color.argb(220, 244, 244, 245));
-            pill.setTextSize(10.5f);
+            pill.setTextColor(Color.argb(215, 244, 244, 245));
+            pill.setTextSize(10f);
             pill.setTypeface(Typeface.DEFAULT_BOLD);
             float d = app.getResources().getDisplayMetrics().density;
-            int px = Math.round(10 * d), py = Math.round(4 * d);
+            int px = Math.round(10 * d), py = Math.round(3.5f * d);
             pill.setPadding(px, py, px, py);
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.argb(185, 15, 23, 42));
+            bg.setColor(Color.argb(175, 15, 23, 42));
             bg.setCornerRadius(Math.round(8 * d));
-            bg.setStroke(Math.max(1, Math.round(d)), Color.argb(160, 74, 222, 128));
+            bg.setStroke(Math.max(1, Math.round(d)), Color.argb(150, 74, 222, 128));
             pill.setBackground(bg);
 
             FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP | Gravity.END);
-            badgeLp.topMargin = Math.round(28 * d);
-            badgeLp.rightMargin = Math.round(10 * d);
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            badgeLp.bottomMargin = Math.round(12 * d);
             root.addView(pill, badgeLp);
 
             int type = Build.VERSION.SDK_INT >= 26
@@ -245,6 +248,10 @@ public final class TouchLockManager {
             if (Build.VERSION.SDK_INT >= 28) {
                 lp.layoutInDisplayCutoutMode =
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                // Extend overlay physically across both top status bar and bottom navigation/gesture bar
+                lp.setFitInsetsTypes(0);
             }
 
             windowManager.addView(root, lp);

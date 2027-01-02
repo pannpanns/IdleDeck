@@ -114,8 +114,7 @@ impl DeskApp {
                 }
             }
             if store_changed {
-                let snap = self.apl_store.clone();
-                self.runtime.spawn_blocking(move || snap.save());
+                self.save_apl_store_async();
             }
             self.engine = *state;
         }
@@ -239,7 +238,7 @@ impl DeskApp {
                 changed = true;
             }
             if changed {
-                self.apl_store.save();
+                self.save_apl_store_async();
             }
         }
 
@@ -415,6 +414,12 @@ impl App for DeskApp {
                 self.close_full_view();
             }
             if ctx.input.modifiers.command {
+                if ctx.input.take_key(Key::Char('b')) || ctx.input.take_key(Key::Char('B')) {
+                    self.config.sidebar_hidden = !self.config.sidebar_hidden;
+                    self.save_config(ctx);
+                } else if ctx.input.take_key(Key::Tab) {
+                    self.quick_switch_next(ctx);
+                }
                 let target_tab = if ctx.input.take_key(Key::Char('1')) {
                     Some(Tab::LiveGrid)
                 } else if ctx.input.take_key(Key::Char('2')) {
@@ -457,20 +462,31 @@ impl App for DeskApp {
         let vt = (self.view_anim.value * self.startup_anim.value).clamp(0.0, 1.0);
         let slide_y = if self.config.reduce_motion { 0.0 } else { (1.0 - vt) * 10.0 };
 
-        // Responsive Glass Sidebar / Collapsed Icon Rail
+        // Responsive Glass Sidebar / Hideable Full-Width Workspace
         let pad = 12.0;
-        let collapsed = screen.width() < 780.0;
-        let sb_w = if collapsed { SIDEBAR_RAIL_W } else { SIDEBAR_FULL_W };
-        let sb_rect = Rect::from_min_size(
-            vec2(screen.min.x + pad, screen.min.y + pad),
-            vec2(sb_w, (screen.height() - pad * 2.0).max(200.0)),
-        );
-        views::draw_sidebar(self, ctx, pal, sb_rect, collapsed);
-
-        // Main Content Region with smooth spring entrance slide + fade
-        let main_rect = Rect {
-            min: vec2(sb_rect.max.x + 14.0, screen.min.y + pad + slide_y),
-            max: vec2((screen.max.x - pad).max(sb_rect.max.x + 120.0), (screen.max.y - pad).max(200.0)),
+        let main_rect = if self.config.sidebar_hidden {
+            let top_h = 40.0;
+            let top_rect = Rect::from_min_size(
+                vec2(screen.min.x + pad, screen.min.y + pad),
+                vec2((screen.width() - pad * 2.0).max(200.0), top_h),
+            );
+            views::draw_hidden_topbar(self, ctx, pal, top_rect);
+            Rect {
+                min: vec2(screen.min.x + pad, top_rect.max.y + 10.0 + slide_y),
+                max: vec2((screen.max.x - pad).max(screen.min.x + pad + 200.0), (screen.max.y - pad).max(200.0)),
+            }
+        } else {
+            let collapsed = screen.width() < 780.0;
+            let sb_w = if collapsed { SIDEBAR_RAIL_W } else { SIDEBAR_FULL_W };
+            let sb_rect = Rect::from_min_size(
+                vec2(screen.min.x + pad, screen.min.y + pad),
+                vec2(sb_w, (screen.height() - pad * 2.0).max(200.0)),
+            );
+            views::draw_sidebar(self, ctx, pal, sb_rect, collapsed);
+            Rect {
+                min: vec2(sb_rect.max.x + 14.0, screen.min.y + pad + slide_y),
+                max: vec2((screen.max.x - pad).max(sb_rect.max.x + 120.0), (screen.max.y - pad).max(200.0)),
+            }
         };
 
         let focused = self.focused_slot;

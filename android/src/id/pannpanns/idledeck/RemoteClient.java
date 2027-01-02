@@ -53,7 +53,7 @@ public final class RemoteClient {
     private String targetHost = "";
     private int targetPort = RemoteBridge.DEFAULT_PORT;
     private String targetPin = "";
-    private String appVersion = "1.1.1";
+    private String appVersion = "1.1.2";
 
     private volatile Integer currentFocusSlot = null;
     private volatile int gridFps = 4;
@@ -78,7 +78,7 @@ public final class RemoteClient {
         this.targetHost = host != null ? host.trim() : "";
         this.targetPort = port > 0 ? port : RemoteBridge.DEFAULT_PORT;
         this.targetPin = pin != null ? pin.trim() : "";
-        this.appVersion = version != null ? version : "1.1.1";
+        this.appVersion = version != null ? version : "1.1.2";
         if (this.targetHost.isEmpty()) {
             notifyState(false, false, I18n.tr("Enter Host / IP first", "Isi Host / IP terlebih dahulu"), -1L);
             return;

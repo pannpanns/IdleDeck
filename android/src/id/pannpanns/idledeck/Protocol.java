@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 public final class Protocol {
     public static final String TOKEN = "id.pannpanns.idledeck.engine.v1";
-    public static final int SERVICE_VERSION = 113;
+    public static final int SERVICE_VERSION = 114;
     public static final int MAX_SLOTS = 12;
     public static final int PHONE_SCREEN_SLOT_ID = -100;
     public static final int TRANSACTION_TOUCH = 3;

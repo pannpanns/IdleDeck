@@ -270,6 +270,7 @@ pub struct AppConfig {
     pub apl_webhook_alert_rare: bool,
     pub apl_webhook_interval_min: u32,
     pub auto_check_updates: bool,
+    pub sidebar_hidden: bool,
     pub scrcpy: ScrcpySettings,
 }
 
@@ -294,6 +295,7 @@ impl Default for AppConfig {
             apl_webhook_alert_rare: true,
             apl_webhook_interval_min: 0,
             auto_check_updates: true,
+            sidebar_hidden: false,
             scrcpy: ScrcpySettings::default(),
         }
     }

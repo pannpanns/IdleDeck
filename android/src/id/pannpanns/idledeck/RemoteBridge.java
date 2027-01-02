@@ -121,6 +121,13 @@ public final class RemoteBridge {
         } catch (Throwable ignored) {}
     }
 
+    public static void setSystemBarsLocked(boolean locked) {
+        try {
+            invokeEngineRaw(Protocol.OP_SEND_INPUT, Protocol.PHONE_SCREEN_SLOT_ID,
+                    locked ? "touch_lock:on" : "touch_lock:off");
+        } catch (Throwable ignored) {}
+    }
+
     public static boolean isServerRunning() {
         return serverRunning;
     }

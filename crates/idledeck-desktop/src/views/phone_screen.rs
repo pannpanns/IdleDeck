@@ -163,86 +163,34 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         tr(lang, "Lock Touch", "Kunci Layar")
     };
 
-    // Quick Maintenance Shortcuts Row (wraps cleanly on narrow windows so nothing clips!)
-    let draw_shortcuts = |app: &mut DeskApp, ui: &mut Ui, pal: Palette| {
-        if deck_button(ui, pal, lock_lbl, lock_var, Some(118.0), 30.0, Some(Icon::Lock)).clicked {
-            app.send_cmd(ClientMessage::SetTouchLock { locked: !touch_locked });
+    // Quick Maintenance Shortcuts — clean full-width equal-column Grid (zero left-bunching, zero text clipping!)
+    let shortcuts: [(&str, BtnVariant, Option<Icon>, Option<&str>); 6] = [
+        (lock_lbl, lock_var, Some(Icon::Lock), None),
+        (tr(lang, "Update Roblox", "Update Roblox"), BtnVariant::Primary, Some(Icon::Download), Some("open_play")),
+        ("IdleDeck", BtnVariant::Secondary, None, Some("open_idledeck")),
+        ("Tailscale", BtnVariant::Secondary, None, Some("open_tailscale")),
+        ("Shizuku", BtnVariant::Secondary, None, Some("open_shizuku")),
+        (tr(lang, "Phone Settings", "Setelan HP"), BtnVariant::Secondary, None, Some("open_settings")),
+    ];
+    let cols = if w >= 720.0 { 6usize } else { 3usize };
+    let gap = 8.0;
+    let col_w = ((w - gap * (cols as f32 - 1.0)) / cols as f32).floor().max(80.0);
+    for (row_idx, chunk) in shortcuts.chunks(cols).enumerate() {
+        if row_idx > 0 {
+            ui.space(6.0);
         }
-        if deck_button(
-            ui,
-            pal,
-            tr(lang, "Update Roblox (Play Store)", "Update Roblox (Play Store)"),
-            BtnVariant::Primary,
-            Some(182.0),
-            30.0,
-            Some(Icon::Download),
-        )
-        .clicked
-        {
-            app.send_cmd(ClientMessage::SendInput {
-                slot_id: PHONE_SCREEN_SLOT_ID,
-                command: "open_play".into(),
-            });
-        }
-        if deck_button(ui, pal, "IdleDeck", BtnVariant::Secondary, Some(78.0), 30.0, None).clicked {
-            app.send_cmd(ClientMessage::SendInput {
-                slot_id: PHONE_SCREEN_SLOT_ID,
-                command: "open_idledeck".into(),
-            });
-        }
-        if deck_button(ui, pal, "Tailscale", BtnVariant::Secondary, Some(78.0), 30.0, None).clicked {
-            app.send_cmd(ClientMessage::SendInput {
-                slot_id: PHONE_SCREEN_SLOT_ID,
-                command: "open_tailscale".into(),
-            });
-        }
-        if deck_button(ui, pal, "Shizuku", BtnVariant::Secondary, Some(74.0), 30.0, None).clicked {
-            app.send_cmd(ClientMessage::SendInput {
-                slot_id: PHONE_SCREEN_SLOT_ID,
-                command: "open_shizuku".into(),
-            });
-        }
-        if deck_button(ui, pal, tr(lang, "Phone Settings", "Setelan HP"), BtnVariant::Secondary, Some(104.0), 30.0, None).clicked {
-            app.send_cmd(ClientMessage::SendInput {
-                slot_id: PHONE_SCREEN_SLOT_ID,
-                command: "open_settings".into(),
-            });
-        }
-    };
-    if w >= 690.0 {
-        ui.horizontal(|ui| draw_shortcuts(app, ui, pal));
-    } else {
         ui.horizontal(|ui| {
-            if deck_button(ui, pal, lock_lbl, lock_var, Some(116.0), 30.0, Some(Icon::Lock)).clicked {
-                app.send_cmd(ClientMessage::SetTouchLock { locked: !touch_locked });
-            }
-            if deck_button(
-                ui,
-                pal,
-                tr(lang, "Update Roblox", "Update Roblox"),
-                BtnVariant::Primary,
-                Some(134.0),
-                30.0,
-                Some(Icon::Download),
-            )
-            .clicked
-            {
-                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_play".into() });
-            }
-            if deck_button(ui, pal, "IdleDeck", BtnVariant::Secondary, Some(76.0), 30.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_idledeck".into() });
-            }
-        });
-        ui.space(4.0);
-        ui.horizontal(|ui| {
-            if deck_button(ui, pal, "Tailscale", BtnVariant::Secondary, Some(76.0), 30.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_tailscale".into() });
-            }
-            if deck_button(ui, pal, "Shizuku", BtnVariant::Secondary, Some(74.0), 30.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_shizuku".into() });
-            }
-            if deck_button(ui, pal, tr(lang, "Phone Settings", "Setelan HP"), BtnVariant::Secondary, Some(108.0), 30.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_settings".into() });
+            for (lbl, var, ic, cmd_opt) in chunk {
+                if deck_button(ui, pal, lbl, *var, Some(col_w), 32.0, *ic).clicked {
+                    if let Some(cmd) = cmd_opt {
+                        app.send_cmd(ClientMessage::SendInput {
+                            slot_id: PHONE_SCREEN_SLOT_ID,
+                            command: (*cmd).into(),
+                        });
+                    } else {
+                        app.send_cmd(ClientMessage::SetTouchLock { locked: !touch_locked });
+                    }
+                }
             }
         });
     }

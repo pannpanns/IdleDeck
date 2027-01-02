@@ -76,9 +76,7 @@ fn draw_device_switcher(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
                     ui.ctx.cursor = Cursor::Pointer;
                 }
                 if resp.clicked {
-                    app.config.active_device_id = Some(dev.id.clone());
-                    app.save_config(ui.ctx);
-                    app.send_action(ControllerAction::ConnectDevice(dev.clone()));
+                    app.switch_device(dev.clone(), ui.ctx);
                     close_now = true;
                 }
 
@@ -378,8 +376,7 @@ fn draw_add_device(app: &mut DeskApp, ctx: &mut Context, pal: Palette) {
                 app.send_action(ControllerAction::TestDevice(profile));
             } else {
                 app.config.upsert_device(profile.clone());
-                app.save_config(ctx);
-                app.send_action(ControllerAction::ConnectDevice(profile));
+                app.switch_device(profile, ctx);
                 open = false;
             }
         }

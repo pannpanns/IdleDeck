@@ -1993,14 +1993,50 @@ public class IdleDeckEngine extends Binder {
         else cmd("/system/bin/input", "-d", d, "tap", "270", "480");
     }
 
+    private volatile boolean systemBarsLocked = false;
+
+    private void applySystemBarsLock(boolean lock) {
+        systemBarsLocked = lock;
+        try {
+            if (lock) {
+                cmd("/system/bin/cmd", "statusbar", "collapse");
+                cmd("/system/bin/cmd", "statusbar", "send-disable-flag",
+                        "statusbar-expansion", "home", "recents", "search", "notification-peek");
+            } else {
+                cmd("/system/bin/cmd", "statusbar", "send-disable-flag", "none");
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void sendMainDisplayInput(String action) throws IOException {
         if (action == null || action.isEmpty()) return;
+        if ("touch_lock:on".equals(action)) {
+            applySystemBarsLock(true);
+            return;
+        } else if ("touch_lock:off".equals(action)) {
+            applySystemBarsLock(false);
+            return;
+        }
         if ("home".equals(action)) {
-            cmd("/system/bin/input", "keyevent", "3");
+            if (systemBarsLocked) {
+                cmd("/system/bin/cmd", "statusbar", "send-disable-flag", "none");
+                cmd("/system/bin/input", "keyevent", "3");
+                try { Thread.sleep(120); } catch (InterruptedException ignored) {}
+                applySystemBarsLock(true);
+            } else {
+                cmd("/system/bin/input", "keyevent", "3");
+            }
         } else if ("back".equals(action)) {
             cmd("/system/bin/input", "keyevent", "4");
         } else if ("recents".equals(action)) {
-            cmd("/system/bin/input", "keyevent", "187");
+            if (systemBarsLocked) {
+                cmd("/system/bin/cmd", "statusbar", "send-disable-flag", "none");
+                cmd("/system/bin/input", "keyevent", "187");
+                try { Thread.sleep(160); } catch (InterruptedException ignored) {}
+                applySystemBarsLock(true);
+            } else {
+                cmd("/system/bin/input", "keyevent", "187");
+            }
         } else if ("wake".equals(action)) {
             cmd("/system/bin/input", "keyevent", "224");
         } else if ("power".equals(action)) {
@@ -2010,7 +2046,12 @@ public class IdleDeckEngine extends Binder {
         } else if ("vol_down".equals(action)) {
             cmd("/system/bin/input", "keyevent", "25");
         } else if ("notif".equals(action)) {
-            cmd("/system/bin/cmd", "statusbar", "expand-notifications");
+            if (systemBarsLocked) {
+                cmd("/system/bin/cmd", "statusbar", "send-disable-flag", "none");
+                cmd("/system/bin/cmd", "statusbar", "expand-notifications");
+            } else {
+                cmd("/system/bin/cmd", "statusbar", "expand-notifications");
+            }
         } else if ("open_play".equals(action)) {
             cmd("/system/bin/am", "start", "-a", "android.intent.action.VIEW",
                     "-d", "market://details?id=" + ROBLOX_PKG);
