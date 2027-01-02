@@ -8,7 +8,7 @@ use crate::i18n::tr;
 use crate::state::DeskApp;
 use crate::theme::Palette;
 use crate::widgets::{
-    BtnVariant, deck_button, label_styled, label_wrapped, matte_card, segmented_row, two_columns_top,
+    BtnVariant, deck_button, label_styled, label_wrapped, matte_card, segmented_row, truncate_text, two_columns_top,
 };
 
 const TRIM_PRESETS: [u32; 5] = [0, 10, 30, 60, 300];
@@ -19,7 +19,7 @@ const FOCUS_FPS_LABELS: [&str; 5] = ["5", "10", "15", "30", "60"];
 
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     let lang = app.lang();
-    let total_w = ui.available_width().max(380.0);
+    let total_w = ui.available_width().max(260.0);
 
     label_styled(ui, tr(lang, "Performance", "Performa"), 20.0, Weight::Bold, pal.text);
     label_wrapped(
@@ -120,7 +120,7 @@ fn draw_telemetry_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, total_w: f32) 
 
     let gap = 10.0;
     let cols: usize = if total_w >= 760.0 { 3 } else { 1 };
-    let cw = ((total_w - gap * (cols as f32 - 1.0)) / cols as f32).max(180.0);
+    let cw = ((total_w - gap * (cols as f32 - 1.0)) / cols as f32).min(total_w).max(160.0);
     let th = 76.0;
 
     for chunk in tiles.chunks(cols) {
@@ -130,9 +130,13 @@ fn draw_telemetry_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, total_w: f32) 
             let s1 = TextStyle::new(9.5).weight(Weight::Bold);
             let s2 = TextStyle::new(16.0).weight(Weight::Bold);
             let s3 = TextStyle::new(10.5).weight(Weight::Medium);
-            let l1 = ui.layout_text(lbl, &s1);
-            let l2 = ui.layout_text(val, &s2);
-            let l3 = ui.layout_text(sub, &s3);
+            let max_tw = (cw - 24.0).max(40.0);
+            let lbl_c = truncate_text(ui, lbl, &s1, max_tw);
+            let val_c = truncate_text(ui, val, &s2, max_tw);
+            let sub_c = truncate_text(ui, sub, &s3, max_tw);
+            let l1 = ui.layout_text(&lbl_c, &s1);
+            let l2 = ui.layout_text(&val_c, &s2);
+            let l3 = ui.layout_text(&sub_c, &s3);
             let mut p = ui.painter();
             p.fill(r, Corner::Radius(12.0), pal.card);
             p.stroke(r, Corner::Radius(12.0), 1.0, pal.border);
@@ -433,9 +437,17 @@ fn draw_log_column(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32, box
     matte_card(ui, pal, col_w, 14.0, |ui| {
         let iw = ui.available_width();
         ui.horizontal(|ui| {
-            label_styled(ui, tr(lang, "Device Activity Log", "Riwayat Aktivitas HP"), 14.5, Weight::Bold, pal.text);
-            ui.space((iw - 260.0).max(8.0));
-            if deck_button(ui, pal, tr(lang, "Copy Log", "Salin Log"), BtnVariant::Secondary, None, 30.0, Some(Icon::Copy))
+            let t_st = TextStyle::new(14.5).weight(Weight::Bold);
+            let title_c = truncate_text(
+                ui,
+                tr(lang, "Device Activity Log", "Riwayat Aktivitas HP"),
+                &t_st,
+                (iw - 116.0).max(80.0),
+            );
+            label_styled(ui, &title_c, 14.5, Weight::Bold, pal.text);
+            let sp = (ui.available_width() - 104.0).max(8.0);
+            ui.space(sp);
+            if deck_button(ui, pal, tr(lang, "Copy Log", "Salin Log"), BtnVariant::Secondary, Some(98.0), 30.0, Some(Icon::Copy))
                 .clicked
             {
                 let all = app.engine.history.join("\n");

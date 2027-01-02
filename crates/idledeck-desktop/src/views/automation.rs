@@ -13,7 +13,7 @@ const WEBHOOK_INTERVALS: [u32; 4] = [0, 1, 5, 10];
 
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     let lang = app.lang();
-    let content_w = ui.available_width().clamp(360.0, 920.0);
+    let content_w = ui.available_width().min(920.0).max(240.0);
 
     label_styled(ui, tr(lang, "Automation", "Otomasi"), 20.0, Weight::Bold, pal.text);
     label_styled(

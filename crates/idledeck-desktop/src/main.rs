@@ -120,7 +120,8 @@ impl DeskApp {
         }
 
         // Release off-screen video textures when viewing non-video tabs to keep Desktop RAM & VRAM low
-        let on_video_tab = matches!(self.tab, Tab::LiveGrid | Tab::PhoneScreen) || self.focused_slot.is_some();
+        let on_video_tab =
+            self.config.split_view || matches!(self.tab, Tab::LiveGrid | Tab::PhoneScreen) || self.focused_slot.is_some();
         if !on_video_tab && !self.textures.is_empty() {
             for (_, tex) in self.textures.drain() {
                 ctx.remove_image(tex.image_id);
@@ -139,6 +140,11 @@ impl DeskApp {
         for (slot_id, frame) in pending_frames {
             let visible = if let Some(foc) = self.focused_slot {
                 slot_id == foc
+            } else if self.config.split_view {
+                match self.config.split_left_mode {
+                    idledeck_core::config::SplitPaneMode::PhoneScreen => slot_id == PHONE_SCREEN_SLOT_ID,
+                    idledeck_core::config::SplitPaneMode::LiveGrid => slot_id != PHONE_SCREEN_SLOT_ID,
+                }
             } else {
                 match self.tab {
                     Tab::LiveGrid => slot_id != PHONE_SCREEN_SLOT_ID,
@@ -163,6 +169,110 @@ impl DeskApp {
                     height: frame.height,
                 },
             );
+        }
+
+        // Drain secondary live device events & video frames (when Dual-Device Split View is active)
+        let mut sec_events = Vec::new();
+        if let Some(rx) = &mut self.secondary.ctrl_rx {
+            while let Ok(ev) = rx.try_recv() {
+                sec_events.push(ev);
+            }
+        }
+        let mut latest_sec_state: Option<Box<idledeck_proto::EngineState>> = None;
+        for ev in sec_events {
+            match ev {
+                ControllerEvent::PhaseChanged(phase) => {
+                    let was_connected = matches!(self.secondary.phase, ConnectionPhase::Connected { .. });
+                    let just_connected = !was_connected && matches!(phase, ConnectionPhase::Connected { .. });
+                    if matches!(phase, ConnectionPhase::Disconnected) {
+                        for (_, tex) in self.secondary.textures.drain() {
+                            ctx.remove_image(tex.image_id);
+                        }
+                        if let Ok(mut guard) = self.secondary.frame_mailbox.lock() {
+                            guard.clear();
+                        }
+                        self.secondary.focused_slot = None;
+                    }
+                    self.secondary.phase = phase;
+                    if just_connected {
+                        self.push_secondary_stream_settings();
+                        let code = match self.config.language {
+                            idledeck_core::config::Language::En => "en",
+                            idledeck_core::config::Language::Id => "id",
+                        };
+                        self.send_secondary_cmd(idledeck_proto::ClientMessage::SetLanguage { lang: code.into() });
+                    }
+                }
+                ControllerEvent::StateUpdated(state) => {
+                    latest_sec_state = Some(state);
+                }
+                ControllerEvent::Toast { message, is_error } => {
+                    let ic = if is_error { Icon::Warning } else { Icon::Check };
+                    ctx.toast(Some(ic), message);
+                }
+                ControllerEvent::TestResult { .. } => {}
+            }
+        }
+        if let Some(state) = latest_sec_state {
+            let mut changed = false;
+            if let Some(synced) = &state.apl_tracker {
+                if self.secondary.apl_store.sync_from_phone(synced) {
+                    changed = true;
+                }
+                self.secondary.apl_phone_synced = true;
+            }
+            if !state.slots.is_empty() {
+                let live_slots: Vec<(i32, &str)> = state
+                    .slots
+                    .iter()
+                    .map(|s| (s.slot_id, s.display_title()))
+                    .collect();
+                if self.secondary.apl_store.retain_live_slots(&live_slots) {
+                    changed = true;
+                }
+            }
+            if changed {
+                self.save_secondary_apl_store_async();
+            }
+            self.secondary.engine = *state;
+        }
+        if !self.config.split_view && !self.secondary.textures.is_empty() {
+            for (_, tex) in self.secondary.textures.drain() {
+                ctx.remove_image(tex.image_id);
+            }
+            self.secondary.textures.shrink_to_fit();
+        }
+        self.secondary.frame_wake.store(false, Ordering::Release);
+        let sec_frames = self
+            .secondary
+            .frame_mailbox
+            .lock()
+            .map(|mut guard| std::mem::take(&mut *guard))
+            .unwrap_or_default();
+        if self.config.split_view {
+            for (slot_id, frame) in sec_frames {
+                let visible = if let Some(foc) = self.secondary.focused_slot {
+                    slot_id == foc
+                } else {
+                    match self.config.split_right_mode {
+                        idledeck_core::config::SplitPaneMode::PhoneScreen => slot_id == PHONE_SCREEN_SLOT_ID,
+                        idledeck_core::config::SplitPaneMode::LiveGrid => slot_id != PHONE_SCREEN_SLOT_ID,
+                    }
+                };
+                if !visible {
+                    continue;
+                }
+                let reuse_id = self.secondary.textures.get(&slot_id).map(|t| t.image_id);
+                let image_id = ctx.upload_stream_rgba(reuse_id, frame.width, frame.height, frame.rgba);
+                self.secondary.textures.insert(
+                    slot_id,
+                    FrameSlotTexture {
+                        image_id,
+                        width: frame.width,
+                        height: frame.height,
+                    },
+                );
+            }
         }
 
         let mut adb_events = Vec::new();
@@ -299,6 +409,9 @@ impl DeskApp {
     }
 
     fn current_view_key(&self) -> u32 {
+        if self.config.split_view {
+            return 900;
+        }
         let tab_num = match self.tab {
             Tab::LiveGrid => 1,
             Tab::PhoneScreen => 2,
@@ -332,6 +445,7 @@ impl App for DeskApp {
         });
 
         let (ctrl_ev_tx, ctrl_ev_rx) = mpsc::unbounded_channel();
+        let (sec_ev_tx, sec_ev_rx) = mpsc::unbounded_channel();
         let (adb_ev_tx, adb_ev_rx) = mpsc::unbounded_channel();
         let (upd_ev_tx, upd_ev_rx) = mpsc::unbounded_channel();
         let (apl_ev_tx, apl_ev_rx) = mpsc::unbounded_channel();
@@ -342,6 +456,12 @@ impl App for DeskApp {
             ctrl_ev_tx,
             Arc::clone(&self.frame_mailbox),
             Arc::clone(&self.frame_wake),
+            Arc::clone(&wake_fn),
+        );
+        let sec_ctrl_tx = spawn_controller(
+            sec_ev_tx,
+            Arc::clone(&self.secondary.frame_mailbox),
+            Arc::clone(&self.secondary.frame_wake),
             Arc::clone(&wake_fn),
         );
         let adb_tx = AdbWorker::spawn(
@@ -357,6 +477,8 @@ impl App for DeskApp {
         self.wake_fn = Some(wake_fn);
         self.ctrl_tx = Some(ctrl_tx);
         self.ctrl_rx = Some(ctrl_ev_rx);
+        self.secondary.ctrl_tx = Some(sec_ctrl_tx);
+        self.secondary.ctrl_rx = Some(sec_ev_rx);
         self.adb_tx = Some(adb_tx);
         self.adb_rx = Some(adb_ev_rx);
         self.upd_tx = Some(upd_tx);
@@ -374,9 +496,19 @@ impl App for DeskApp {
             });
         }
 
-        // Auto-connect saved active phone if configured
+        // Auto-connect saved active phone (and secondary phone when Split View was left enabled)
         if let Some(dev) = self.config.active_device().cloned() {
             self.send_action(ControllerAction::ConnectDevice(dev));
+        }
+        if self.config.split_view {
+            if self.config.devices.len() >= 2 {
+                if let Some(sec) = self.config.secondary_device().cloned() {
+                    self.secondary.device_id = Some(sec.id.clone());
+                    self.send_secondary_action(ControllerAction::ConnectDevice(sec));
+                }
+            } else {
+                self.config.split_view = false;
+            }
         }
     }
 
@@ -385,6 +517,8 @@ impl App for DeskApp {
         self.apl_icons.clear();
         self.textures.clear();
         self.textures.shrink_to_fit();
+        self.secondary.textures.clear();
+        self.secondary.textures.shrink_to_fit();
         self.latest_frames_rgba.clear();
         self.latest_frames_rgba.shrink_to_fit();
     }
@@ -410,13 +544,20 @@ impl App for DeskApp {
 
         // Global keyboard shortcuts (when no modal is blocking)
         if !self.any_modal_open() {
-            if self.focused_slot.is_some() && ctx.input.take_key(Key::Escape) {
+            if (self.focused_slot.is_some() || self.secondary.focused_slot.is_some())
+                && ctx.input.take_key(Key::Escape)
+            {
                 self.close_full_view();
+                if self.secondary.focused_slot.take().is_some() {
+                    self.push_secondary_stream_settings();
+                }
             }
             if ctx.input.modifiers.command {
                 if ctx.input.take_key(Key::Char('b')) || ctx.input.take_key(Key::Char('B')) {
                     self.config.sidebar_hidden = !self.config.sidebar_hidden;
                     self.save_config(ctx);
+                } else if ctx.input.take_key(Key::Char('d')) || ctx.input.take_key(Key::Char('D')) {
+                    self.toggle_split_view(ctx);
                 } else if ctx.input.take_key(Key::Tab) {
                     self.quick_switch_next(ctx);
                 }
@@ -463,7 +604,7 @@ impl App for DeskApp {
         let slide_y = if self.config.reduce_motion { 0.0 } else { (1.0 - vt) * 10.0 };
 
         // Responsive Glass Sidebar / Hideable Full-Width Workspace
-        let pad = 12.0;
+        let pad = if screen.width() < 860.0 { 8.0 } else { 12.0 };
         let main_rect = if self.config.sidebar_hidden {
             let top_h = 40.0;
             let top_rect = Rect::from_min_size(
@@ -472,28 +613,32 @@ impl App for DeskApp {
             );
             views::draw_hidden_topbar(self, ctx, pal, top_rect);
             Rect {
-                min: vec2(screen.min.x + pad, top_rect.max.y + 10.0 + slide_y),
+                min: vec2(screen.min.x + pad, top_rect.max.y + 8.0 + slide_y),
                 max: vec2((screen.max.x - pad).max(screen.min.x + pad + 200.0), (screen.max.y - pad).max(200.0)),
             }
         } else {
-            let collapsed = screen.width() < 780.0;
+            let collapsed = screen.width() < 960.0 || self.config.split_view;
             let sb_w = if collapsed { SIDEBAR_RAIL_W } else { SIDEBAR_FULL_W };
+            let sb_gap = if collapsed { 10.0 } else { 12.0 };
             let sb_rect = Rect::from_min_size(
                 vec2(screen.min.x + pad, screen.min.y + pad),
                 vec2(sb_w, (screen.height() - pad * 2.0).max(200.0)),
             );
             views::draw_sidebar(self, ctx, pal, sb_rect, collapsed);
             Rect {
-                min: vec2(sb_rect.max.x + 14.0, screen.min.y + pad + slide_y),
+                min: vec2(sb_rect.max.x + sb_gap, screen.min.y + pad + slide_y),
                 max: vec2((screen.max.x - pad).max(sb_rect.max.x + 120.0), (screen.max.y - pad).max(200.0)),
             }
         };
 
+        let is_split = self.config.split_view;
         let focused = self.focused_slot;
-        let is_phone_screen = focused.is_none() && self.tab == Tab::PhoneScreen;
+        let is_phone_screen = !is_split && focused.is_none() && self.tab == Tab::PhoneScreen;
         region(ctx, "idledeck_main", main_rect, |ui| {
             ui.opacity = if self.config.reduce_motion { 1.0 } else { vt.max(0.05) };
-            if let Some(slot_id) = focused {
+            if is_split {
+                views::split_view::draw(self, ui, pal);
+            } else if let Some(slot_id) = focused {
                 views::full_view::draw(self, ui, pal, slot_id);
             } else if is_phone_screen {
                 views::phone_screen::draw(self, ui, pal);
@@ -519,6 +664,7 @@ impl App for DeskApp {
 
     fn closed(&mut self) {
         self.send_action(ControllerAction::Disconnect);
+        self.send_secondary_action(ControllerAction::Disconnect);
         self.send_adb(AdbRequest::StopScrcpy);
     }
 }
@@ -555,7 +701,7 @@ fn main() -> Result<(), String> {
         title: "IdleDeck Desktop".into(),
         app_id: "idledeck.desktop".into(),
         size: (1280.0, 800.0),
-        min_size: (680.0, 480.0),
+        min_size: (640.0, 460.0),
         low_power: true,
         icon: load_window_icon(),
         title_bar_follows_theme: true,

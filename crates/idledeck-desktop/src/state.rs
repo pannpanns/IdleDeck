@@ -6,7 +6,7 @@ use std::time::Instant;
 use idledeck_core::adb::{AdbDevice, AdbEvent, AdbRequest, ConsoleLine};
 use idledeck_core::apl_tracker::{AplInventoryStore, AplScanRequest, AplScanResult};
 use idledeck_core::client::{ConnectionPhase, ControllerAction, ControllerEvent, FrameMailbox};
-use idledeck_core::config::{AppConfig, ConnectionKind, DeviceProfile, Language, ThemeId};
+use idledeck_core::config::{AppConfig, ConnectionKind, DeviceProfile, Language, SplitPaneMode, ThemeId};
 use idledeck_core::updater::{UpdateEvent, UpdateRequest, UpdateStatus};
 use idledeck_proto::{ClientMessage, EngineState, SlotSnapshot, extract_account_input, is_prefixed_alias};
 use rust_glass::prelude::*;
@@ -94,6 +94,52 @@ pub struct FrameSlotTexture {
     pub height: u32,
 }
 
+/// Independent live device runtime for the Right Pane in Dual-Device Split View.
+pub struct SecondaryPaneState {
+    pub device_id: Option<String>,
+    pub phase: ConnectionPhase,
+    pub engine: EngineState,
+    pub textures: HashMap<i32, FrameSlotTexture>,
+    pub apl_store: AplInventoryStore,
+    pub apl_phone_synced: bool,
+    pub focused_slot: Option<i32>,
+    pub hold_stop: HoldState,
+    pub keyboard_input: String,
+    pub kb_input_focused: bool,
+    pub last_touch_coords: Option<(i32, i32)>,
+    pub ctrl_tx: Option<mpsc::UnboundedSender<ControllerAction>>,
+    pub ctrl_rx: Option<mpsc::UnboundedReceiver<ControllerEvent>>,
+    pub frame_mailbox: FrameMailbox,
+    pub frame_wake: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl SecondaryPaneState {
+    pub fn new(device_id: Option<String>) -> Self {
+        let apl_store = AplInventoryStore::load_for_device(device_id.as_deref());
+        Self {
+            device_id,
+            phase: ConnectionPhase::Disconnected,
+            engine: EngineState::default(),
+            textures: HashMap::new(),
+            apl_store,
+            apl_phone_synced: false,
+            focused_slot: None,
+            hold_stop: HoldState::default(),
+            keyboard_input: String::new(),
+            kb_input_focused: false,
+            last_touch_coords: None,
+            ctrl_tx: None,
+            ctrl_rx: None,
+            frame_mailbox: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+            frame_wake: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        matches!(self.phase, ConnectionPhase::Connected { .. })
+    }
+}
+
 pub struct DeskApp {
     pub runtime: tokio::runtime::Runtime,
     pub config: AppConfig,
@@ -153,6 +199,9 @@ pub struct DeskApp {
     pub scrcpy_running: bool,
     pub scrcpy_summary: String,
 
+    // Secondary live phone runtime (Right Pane when Dual-Device Split View is active)
+    pub secondary: SecondaryPaneState,
+
     // Modals & Device Switcher
     pub switcher_open: bool,
     pub add_device: AddDeviceModalState,
@@ -194,6 +243,8 @@ impl DeskApp {
         let focus_fps_draft = config.focus_fps.clamp(1, 60).to_string();
         let apl_webhook_url_draft = config.apl_webhook_url.clone();
         let apl_store = AplInventoryStore::load_for_device(config.active_device_id.as_deref());
+        let sec_dev_id = config.secondary_device().map(|d| d.id.clone());
+        let secondary = SecondaryPaneState::new(sec_dev_id);
         Self {
             runtime,
             config,
@@ -241,6 +292,7 @@ impl DeskApp {
             show_manual_paths: false,
             scrcpy_running: false,
             scrcpy_summary: "Idle".into(),
+            secondary,
             switcher_open: false,
             add_device: AddDeviceModalState::default(),
             rename: RenameModalState::default(),
@@ -368,6 +420,11 @@ impl DeskApp {
         let (grid_fps, focus_fps, max_width, quality) = self.config.effective_stream_params();
         let effective_focus = if self.focused_slot.is_some() {
             self.focused_slot
+        } else if self.config.split_view {
+            match self.config.split_left_mode {
+                SplitPaneMode::PhoneScreen => Some(idledeck_proto::PHONE_SCREEN_SLOT_ID),
+                SplitPaneMode::LiveGrid => None,
+            }
         } else if self.tab == Tab::PhoneScreen {
             Some(idledeck_proto::PHONE_SCREEN_SLOT_ID)
         } else {
@@ -380,13 +437,156 @@ impl DeskApp {
             max_width,
             quality,
         });
+        if self.config.split_view {
+            self.push_secondary_stream_settings();
+        }
+    }
+
+    pub fn send_secondary_action(&self, action: ControllerAction) {
+        if let Some(tx) = &self.secondary.ctrl_tx {
+            let _ = tx.send(action);
+        }
+    }
+
+    pub fn send_secondary_cmd(&self, cmd: ClientMessage) {
+        self.send_secondary_action(ControllerAction::Send(cmd));
+    }
+
+    pub fn push_secondary_stream_settings(&self) {
+        if !self.config.split_view {
+            return;
+        }
+        let (grid_fps, focus_fps, max_width, quality) = self.config.effective_stream_params();
+        let effective_focus = if self.secondary.focused_slot.is_some() {
+            self.secondary.focused_slot
+        } else {
+            match self.config.split_right_mode {
+                SplitPaneMode::PhoneScreen => Some(idledeck_proto::PHONE_SCREEN_SLOT_ID),
+                SplitPaneMode::LiveGrid => None,
+            }
+        };
+        self.send_secondary_action(ControllerAction::SetStreamFocus {
+            focused_slot: effective_focus,
+            grid_fps,
+            focus_fps,
+            max_width,
+            quality,
+        });
+    }
+
+    pub fn save_secondary_apl_store_async(&self) {
+        let snap = self.secondary.apl_store.clone();
+        let dev_id = self.secondary.device_id.clone();
+        self.runtime
+            .spawn_blocking(move || snap.save_for_device(dev_id.as_deref()));
+    }
+
+    pub fn ensure_secondary_connected(&mut self, ctx: &mut Context) {
+        let Some(dev) = self.config.secondary_device().cloned() else {
+            return;
+        };
+        let same_connected = self.secondary.device_id.as_deref() == Some(dev.id.as_str())
+            && !matches!(self.secondary.phase, ConnectionPhase::Disconnected);
+        if same_connected {
+            return;
+        }
+        self.switch_secondary_device(dev, ctx);
+    }
+
+    pub fn disconnect_secondary(&mut self, ctx: &mut Context) {
+        self.save_secondary_apl_store_async();
+        self.send_secondary_action(ControllerAction::Disconnect);
+        for (_, tex) in self.secondary.textures.drain() {
+            ctx.remove_image(tex.image_id);
+        }
+        if let Ok(mut guard) = self.secondary.frame_mailbox.lock() {
+            guard.clear();
+        }
+        self.secondary.focused_slot = None;
+        self.secondary.engine = EngineState::default();
+        self.secondary.phase = ConnectionPhase::Disconnected;
+    }
+
+    pub fn switch_secondary_device(&mut self, dev: DeviceProfile, ctx: &mut Context) {
+        self.save_secondary_apl_store_async();
+        self.config.split_right_device_id = Some(dev.id.clone());
+        self.save_config(ctx);
+
+        self.secondary.device_id = Some(dev.id.clone());
+        self.secondary.apl_store = AplInventoryStore::load_for_device(Some(&dev.id));
+        self.secondary.apl_phone_synced = false;
+        self.secondary.focused_slot = None;
+        self.secondary.last_touch_coords = None;
+        self.secondary.engine = EngineState::default();
+        for (_, tex) in self.secondary.textures.drain() {
+            ctx.remove_image(tex.image_id);
+        }
+        if let Ok(mut guard) = self.secondary.frame_mailbox.lock() {
+            guard.clear();
+        }
+        self.send_secondary_action(ControllerAction::ConnectDevice(dev));
+    }
+
+    pub fn toggle_split_view(&mut self, ctx: &mut Context) {
+        if self.config.split_view {
+            self.config.split_view = false;
+            self.disconnect_secondary(ctx);
+            self.save_config(ctx);
+            self.push_stream_settings();
+            return;
+        }
+        if self.config.devices.len() < 2 {
+            ctx.toast(
+                Some(Icon::Info),
+                self.tr(
+                    "Add at least 2 phones to use Dual-Device Split View",
+                    "Tambahkan minimal 2 HP untuk memakai Split View 2 Perangkat",
+                ),
+            );
+            self.open_add_device_modal(None);
+            return;
+        }
+        self.config.split_view = true;
+        self.focused_slot = None;
+        self.secondary.focused_slot = None;
+        if let Some(sec) = self.config.secondary_device().cloned() {
+            self.config.split_right_device_id = Some(sec.id.clone());
+        }
+        self.save_config(ctx);
+        self.ensure_secondary_connected(ctx);
+        self.push_stream_settings();
+        self.push_secondary_stream_settings();
+    }
+
+    pub fn swap_split_devices(&mut self, ctx: &mut Context) {
+        let Some(left_dev) = self.config.active_device().cloned() else {
+            return;
+        };
+        let Some(right_dev) = self.config.secondary_device().cloned() else {
+            return;
+        };
+        // Swap left <-> right cleanly
+        self.config.split_right_device_id = Some(left_dev.id.clone());
+        self.switch_device(right_dev, ctx);
+        self.switch_secondary_device(left_dev, ctx);
+        ctx.toast(
+            Some(Icon::Repeat),
+            self.tr("Swapped Left & Right devices", "Posisi perangkat Kiri & Kanan ditukar"),
+        );
     }
 
     pub fn select_tab(&mut self, tab: Tab) {
-        let changed = self.tab != tab || self.focused_slot.is_some();
+        let was_split = self.config.split_view;
+        let changed = self.tab != tab || self.focused_slot.is_some() || was_split;
         self.tab = tab;
         self.focused_slot = None;
         self.last_touch_coords = None;
+        if was_split {
+            self.config.split_view = false;
+            self.send_secondary_action(ControllerAction::Disconnect);
+            self.secondary.focused_slot = None;
+            let _ = self.config.save();
+        }
         if changed {
             self.push_stream_settings();
         }
@@ -406,9 +606,12 @@ impl DeskApp {
     }
 
     pub fn switch_device(&mut self, dev: DeviceProfile, ctx: &mut Context) {
+        let prev_active = self.config.active_device().cloned();
         // Persist current device's inventory before swapping to the target device's isolated store
         self.save_apl_store_async();
         self.config.active_device_id = Some(dev.id.clone());
+        let need_swap_right = self.config.split_view
+            && self.config.split_right_device_id.as_deref() == Some(dev.id.as_str());
         self.save_config(ctx);
 
         self.apl_store = AplInventoryStore::load_for_device(Some(&dev.id));
@@ -426,6 +629,9 @@ impl DeskApp {
             guard.clear();
         }
         self.send_action(ControllerAction::ConnectDevice(dev));
+        if need_swap_right && let Some(prev) = prev_active {
+            self.switch_secondary_device(prev, ctx);
+        }
     }
 
     pub fn quick_switch_next(&mut self, ctx: &mut Context) {

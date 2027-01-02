@@ -44,7 +44,7 @@ fn item_monogram(name: &str) -> String {
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     crate::apl_icons::ensure_loaded(&mut app.apl_icons, ui.ctx);
     let lang = app.lang();
-    let total_w = ui.available_width().max(420.0);
+    let total_w = ui.available_width().max(260.0);
 
     // Auto-sync Inventory & Gems strictly to active Live Grid slots
     if !app.engine.slots.is_empty() {
@@ -62,98 +62,113 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
         }
     }
 
-    // Header Row (right buttons pinned cleanly)
-    let hdr = ui.allocate(vec2(total_w, 42.0));
-    let hdr_id = ui.make_id("inv_hdr");
-    ui.in_rect(hdr_id, hdr, |ui| {
-        ui.horizontal(|ui| {
-            label_styled(
-                ui,
-                tr(lang, "Inventory & Gems", "Inventaris & Gems"),
-                20.0,
-                Weight::Bold,
-                pal.text,
-            );
-            ui.space(8.0);
-            let sync_txt = if app.apl_phone_synced {
-                tr(lang, "· Phone 24/7 Sync", "· Sync HP 24/7")
-            } else {
-                "· Anime Pixel Legends"
-            };
-            let btns_w = 114.0 + 114.0 + 8.0;
-            let s_st = TextStyle::new(12.0).weight(Weight::Medium);
-            let max_sync_w = (ui.available_width() - btns_w - 16.0).max(0.0);
-            if max_sync_w >= 80.0 {
-                let sync_clipped = truncate_text(ui, sync_txt, &s_st, max_sync_w);
-                label_styled(
-                    ui,
-                    &sync_clipped,
-                    12.0,
-                    Weight::Medium,
-                    if app.apl_phone_synced { pal.success } else { pal.muted },
-                );
-            }
-
-            let spacer = (ui.available_width() - btns_w).max(8.0);
-            ui.space(spacer);
-
-            if deck_button(
-                ui,
-                pal,
-                tr(lang, "Scan All", "Scan Semua"),
-                BtnVariant::Primary,
-                Some(114.0),
-                34.0,
-                Some(Icon::Refresh),
-            )
-            .clicked
-            {
-                let n = app.trigger_apl_scan_all();
-                if n > 0 {
-                    ui.ctx.toast(
-                        Some(Icon::Check),
-                        tr(
-                            lang,
-                            "Phone scanning all active slots now...",
-                            "HP sedang memindai seluruh slot aktif...",
-                        ),
-                    );
-                } else {
-                    ui.ctx.toast(
-                        Some(Icon::Info),
-                        tr(
-                            lang,
-                            "Connect your phone with active Roblox slots first.",
-                            "Hubungkan HP dengan slot Roblox aktif terlebih dahulu.",
-                        ),
-                    );
-                }
-            }
-
-            if deck_button(
-                ui,
-                pal,
-                tr(lang, "Reset Session", "Reset Sesi"),
-                BtnVariant::Secondary,
-                Some(114.0),
-                34.0,
-                None,
-            )
-            .clicked
-            {
-                app.apl_store.reset_session_baselines();
-                if app.is_connected() {
-                    app.send_cmd(ClientMessage::AplAction {
-                        payload: "reset".into(),
-                    });
-                }
+    // Header Row (responsive 2-row wrap on narrow widths so Scan All / Reset Session never clip!)
+    let draw_inv_actions = |app: &mut DeskApp, ui: &mut Ui, pal: Palette| {
+        if deck_button(
+            ui,
+            pal,
+            tr(lang, "Scan All", "Scan Semua"),
+            BtnVariant::Primary,
+            Some(114.0),
+            34.0,
+            Some(Icon::Refresh),
+        )
+        .clicked
+        {
+            let n = app.trigger_apl_scan_all();
+            if n > 0 {
                 ui.ctx.toast(
                     Some(Icon::Check),
-                    tr(lang, "Session Gems & Raid counter reset", "Sesi Gems & hitungan Raid direset"),
+                    tr(
+                        lang,
+                        "Phone scanning all active slots now...",
+                        "HP sedang memindai seluruh slot aktif...",
+                    ),
+                );
+            } else {
+                ui.ctx.toast(
+                    Some(Icon::Info),
+                    tr(
+                        lang,
+                        "Connect your phone with active Roblox slots first.",
+                        "Hubungkan HP dengan slot Roblox aktif terlebih dahulu.",
+                    ),
                 );
             }
+        }
+
+        if deck_button(
+            ui,
+            pal,
+            tr(lang, "Reset Session", "Reset Sesi"),
+            BtnVariant::Secondary,
+            Some(114.0),
+            34.0,
+            None,
+        )
+        .clicked
+        {
+            app.apl_store.reset_session_baselines();
+            if app.is_connected() {
+                app.send_cmd(ClientMessage::AplAction {
+                    payload: "reset".into(),
+                });
+            }
+            ui.ctx.toast(
+                Some(Icon::Check),
+                tr(lang, "Session Gems & Raid counter reset", "Sesi Gems & hitungan Raid direset"),
+            );
+        }
+    };
+
+    if total_w >= 580.0 {
+        let hdr = ui.allocate(vec2(total_w, 42.0));
+        let hdr_id = ui.make_id("inv_hdr");
+        ui.in_rect(hdr_id, hdr, |ui| {
+            ui.horizontal(|ui| {
+                label_styled(
+                    ui,
+                    tr(lang, "Inventory & Gems", "Inventaris & Gems"),
+                    20.0,
+                    Weight::Bold,
+                    pal.text,
+                );
+                ui.space(8.0);
+                let sync_txt = if app.apl_phone_synced {
+                    tr(lang, "· Phone 24/7 Sync", "· Sync HP 24/7")
+                } else {
+                    "· Anime Pixel Legends"
+                };
+                let btns_w = 114.0 + 114.0 + 8.0;
+                let s_st = TextStyle::new(12.0).weight(Weight::Medium);
+                let max_sync_w = (ui.available_width() - btns_w - 16.0).max(0.0);
+                if max_sync_w >= 80.0 {
+                    let sync_clipped = truncate_text(ui, sync_txt, &s_st, max_sync_w);
+                    label_styled(
+                        ui,
+                        &sync_clipped,
+                        12.0,
+                        Weight::Medium,
+                        if app.apl_phone_synced { pal.success } else { pal.muted },
+                    );
+                }
+
+                let spacer = (ui.available_width() - btns_w).max(8.0);
+                ui.space(spacer);
+                draw_inv_actions(app, ui, pal);
+            });
         });
-    });
+    } else {
+        label_styled(
+            ui,
+            tr(lang, "Inventory & Gems", "Inventaris & Gems"),
+            19.0,
+            Weight::Bold,
+            pal.text,
+        );
+        ui.space(6.0);
+        ui.horizontal(|ui| draw_inv_actions(app, ui, pal));
+    }
 
     ui.space(10.0);
 

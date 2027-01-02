@@ -16,7 +16,7 @@ use crate::widgets::{
 
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     let lang = app.lang();
-    let total_w = ui.available_width().max(380.0);
+    let total_w = ui.available_width().max(260.0);
 
     if total_w >= 640.0 {
         ui.horizontal(|ui| {
@@ -427,8 +427,9 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
                 .map(|s| format!("-s {s}"))
                 .unwrap_or_else(|| "global".into());
             label_styled(ui, &tgt, 11.5, Weight::Medium, pal.muted);
-            ui.space((iw - 340.0).max(8.0));
-            if deck_button(ui, pal, tr(lang, "Copy", "Salin"), BtnVariant::Ghost, None, 28.0, Some(Icon::Copy)).clicked
+            let sp = (ui.available_width() - 146.0).max(8.0);
+            ui.space(sp);
+            if deck_button(ui, pal, tr(lang, "Copy", "Salin"), BtnVariant::Ghost, Some(72.0), 28.0, Some(Icon::Copy)).clicked
             {
                 let dump: String = app
                     .adb_console
@@ -443,7 +444,7 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
                     ui.ctx.toast(Some(Icon::Check), tr(lang, "Terminal output copied", "Output terminal disalin"));
                 }
             }
-            if deck_button(ui, pal, "Clear", BtnVariant::Ghost, None, 28.0, None).clicked {
+            if deck_button(ui, pal, "Clear", BtnVariant::Ghost, Some(62.0), 28.0, None).clicked {
                 app.adb_console.clear();
                 app.adb_console_seq = app.adb_console_seq.wrapping_add(1);
             }
@@ -531,7 +532,8 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
         });
 
         ui.space(8.0);
-        let input_w = (iw - 110.0).max(160.0);
+        let run_w = if iw < 320.0 { 76.0 } else { 98.0 };
+        let input_w = (iw - run_w - 10.0).max(90.0);
         let enter_pressed = app.adb_input_focused && ui.ctx.input.key(Key::Enter);
         let mut submit = enter_pressed;
         let mut te_id = None;
@@ -548,7 +550,7 @@ fn draw_terminal_panel(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32,
             );
             te_id = Some(te.id);
             app.adb_input_focused = te.focused;
-            if deck_button(ui, pal, tr(lang, "Run", "Jalankan"), BtnVariant::Primary, Some(98.0), 36.0, Some(Icon::Play))
+            if deck_button(ui, pal, tr(lang, "Run", "Jalankan"), BtnVariant::Primary, Some(run_w), 36.0, Some(Icon::Play))
                 .clicked
             {
                 submit = true;

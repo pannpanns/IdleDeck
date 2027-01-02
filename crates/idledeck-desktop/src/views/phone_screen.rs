@@ -99,27 +99,30 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         });
     } else {
         ui.horizontal(|ui| {
-            label_styled(ui, tr(lang, "Phone Screen", "Layar HP"), 18.0, Weight::Bold, pal.text);
+            label_styled(ui, tr(lang, "Phone Screen", "Layar HP"), 17.5, Weight::Bold, pal.text);
             ui.space(6.0);
             let dot_box = ui.allocate(vec2(10.0, 20.0));
             paint_dot(&mut ui.painter(), dot_box.center(), 3.5, if has_tex { pal.success } else { pal.muted });
-            label_styled(ui, &meta, 11.5, Weight::Medium, pal.muted);
+            let m_st = TextStyle::new(11.5).weight(Weight::Medium);
+            let m_txt = truncate_text(ui, &meta, &m_st, (ui.available_width() - 8.0).max(40.0));
+            label_styled(ui, &m_txt, 11.5, Weight::Medium, pal.muted);
         });
         ui.space(4.0);
+        let nav_bw = ((w - 4.0 * 6.0) / 5.0).floor().clamp(48.0, 72.0);
         ui.horizontal(|ui| {
-            if deck_button(ui, pal, tr(lang, "Back", "Kembali"), BtnVariant::Secondary, Some(64.0), 30.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Back", "Back"), BtnVariant::Secondary, Some(nav_bw), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "back".into() });
             }
-            if deck_button(ui, pal, tr(lang, "Home", "Beranda"), BtnVariant::Secondary, Some(64.0), 30.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Home", "Home"), BtnVariant::Secondary, Some(nav_bw), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "home".into() });
             }
-            if deck_button(ui, pal, tr(lang, "Recents", "Terbaru"), BtnVariant::Secondary, Some(72.0), 30.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Recents", "Apps"), BtnVariant::Secondary, Some(nav_bw), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "recents".into() });
             }
-            if deck_button(ui, pal, "Notif", BtnVariant::Secondary, Some(58.0), 30.0, None).clicked {
+            if deck_button(ui, pal, "Notif", BtnVariant::Secondary, Some(nav_bw), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "notif".into() });
             }
-            if deck_button(ui, pal, tr(lang, "Wake", "Nyala"), BtnVariant::Secondary, Some(58.0), 30.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Wake", "Nyala"), BtnVariant::Secondary, Some(nav_bw), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "wake".into() });
             }
         });
@@ -197,9 +200,9 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
     ui.space(6.0);
 
-    // Dynamic-Aspect Interactive Phone Display Canvas (top-aligned neatly with zero wasted vertical gap)
-    let kb_h = 54.0;
-    let avail_h = (ui.available_height() - kb_h - 14.0).max(200.0);
+    // Dynamic-Aspect Interactive Phone Display Canvas (never pushes bottom keyboard bar off-screen!)
+    let kb_h = 52.0;
+    let avail_h = (ui.available_height() - kb_h - 12.0).max(120.0);
     let (frame_w, frame_h) = app
         .textures
         .get(&PHONE_SCREEN_SLOT_ID)
@@ -305,10 +308,14 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     let mut text_field_focused = false;
     let enter_hit = app.kb_input_focused && ui.ctx.input.key(Key::Enter);
     let mut kb_field_id = None;
-    ui.in_rect(kb_id, kb_r.shrink2(vec2(10.0, 9.0)), |ui| {
+    ui.in_rect(kb_id, kb_r.shrink2(vec2(10.0, 8.0)), |ui| {
         ui.horizontal(|ui| {
-            let btns_w = 72.0 + 112.0 + 74.0 + 3.0 * 8.0;
-            let field_w = (ui.available_width() - btns_w).max(160.0);
+            let narrow = w < 540.0;
+            let b1 = if narrow { 56.0 } else { 72.0 };
+            let b2 = if narrow { 82.0 } else { 112.0 };
+            let b3 = if narrow { 54.0 } else { 74.0 };
+            let btns_w = b1 + b2 + b3 + 3.0 * 8.0;
+            let field_w = (ui.available_width() - btns_w).max(90.0);
             let field = ui.add(
                 TextEdit::new(&mut app.keyboard_input)
                     .hint(tr(
@@ -323,7 +330,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             text_field_focused = field.focused || enter_hit;
             app.kb_input_focused = field.focused;
 
-            if deck_button(ui, pal, tr(lang, "Send", "Kirim"), BtnVariant::Secondary, Some(72.0), 36.0, None).clicked
+            if deck_button(ui, pal, tr(lang, "Send", "Kirim"), BtnVariant::Secondary, Some(b1), 34.0, None).clicked
                 && !app.keyboard_input.trim().is_empty()
             {
                 let txt = std::mem::take(&mut app.keyboard_input);
@@ -332,7 +339,8 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                     command: format!("text:{txt}"),
                 });
             }
-            if (deck_button(ui, pal, tr(lang, "Send + Enter", "Kirim + Enter"), BtnVariant::Primary, Some(112.0), 36.0, None).clicked || enter_hit)
+            let enter_lbl = if narrow { "Enter" } else { tr(lang, "Send + Enter", "Kirim + Enter") };
+            if (deck_button(ui, pal, enter_lbl, BtnVariant::Primary, Some(b2), 34.0, None).clicked || enter_hit)
                 && !app.keyboard_input.trim().is_empty()
             {
                 let txt = std::mem::take(&mut app.keyboard_input);
@@ -347,7 +355,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                     app.kb_input_focused = true;
                 }
             }
-            if deck_button(ui, pal, tr(lang, "Del", "Hapus"), BtnVariant::Secondary, Some(74.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Del", "Hapus"), BtnVariant::Secondary, Some(b3), 34.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput {
                     slot_id: PHONE_SCREEN_SLOT_ID,
                     command: "key:67".into(),

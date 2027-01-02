@@ -49,11 +49,11 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     draw_toolbar(app, ui, pal);
     ui.space(12.0);
 
-    let total_w = ui.available_width().max(420.0);
+    let total_w = ui.available_width().max(260.0);
     if total_w >= 920.0 {
-        let log_w = (total_w * 0.29).clamp(310.0, 396.0);
+        let log_w = (total_w * 0.29).clamp(290.0, 396.0);
         let left_ratio = ((total_w - log_w - 14.0) / total_w).clamp(0.56, 0.74);
-        let log_h = (ui.ctx.screen.height() - 410.0).clamp(240.0, 520.0);
+        let log_h = (ui.ctx.screen.height() - 410.0).clamp(200.0, 520.0);
         two_columns_top(
             ui,
             app,
@@ -72,7 +72,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         ui.space(12.0);
         draw_compact_gems_loot_card(app, ui, pal, total_w);
         ui.space(12.0);
-        draw_right_log_panel(app, ui, pal, total_w, 260.0);
+        draw_right_log_panel(app, ui, pal, total_w, 240.0);
     }
 }
 
@@ -326,7 +326,10 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         "Fit All"
     };
 
-    if avail_w >= 1150.0 {
+    let has_multi_dev = app.config.devices.len() >= 2;
+    let split_btn_w = if has_multi_dev { 76.0 } else { 0.0 };
+
+    if avail_w >= 1160.0 + split_btn_w {
         let bar = ui.allocate(vec2(avail_w, 40.0));
         let id = ui.make_id("grid_toolbar");
         ui.in_rect(id, bar, |ui| {
@@ -336,10 +339,17 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 let summary = format!("·  {active} / {total} {}", tr(lang, "active", "aktif"));
                 label_styled(ui, &summary, 13.0, Weight::Medium, pal.muted);
 
-                let right_w = 100.0 + 82.0 + 104.0 + 114.0 + 112.0 + 104.0 + 78.0 + 78.0 + 7.0 * 8.0;
+                let extra_split = if has_multi_dev { split_btn_w + 8.0 } else { 0.0 };
+                let right_w = 100.0 + 82.0 + 104.0 + 114.0 + 112.0 + 104.0 + 78.0 + 78.0 + 7.0 * 8.0 + extra_split;
                 let spacer = (ui.available_width() - right_w).max(10.0);
                 ui.space(spacer);
 
+                if has_multi_dev
+                    && deck_button(ui, pal, "Split", BtnVariant::Secondary, Some(split_btn_w), 34.0, Some(Icon::Devices))
+                        .clicked
+                {
+                    app.toggle_split_view(ui.ctx);
+                }
                 if hold_stop_button(ui, pal, lang, &mut app.hold_stop, 100.0, 34.0) {
                     app.send_cmd(ClientMessage::StopAll);
                 }
@@ -378,28 +388,35 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 }
             });
         });
-    } else {
-        // Responsive 2-row toolbar on narrow / half-screen windows so NO button ever clips off-screen
+    } else if avail_w >= 580.0 {
+        // Clean 2-row responsive toolbar on medium / laptop screens
         let row1 = ui.allocate(vec2(avail_w, 36.0));
         let id1 = ui.make_id("grid_toolbar_r1");
         ui.in_rect(id1, row1, |ui| {
             ui.horizontal(|ui| {
-                label_styled(ui, "Live Grid", 19.0, Weight::Bold, pal.text);
+                label_styled(ui, "Live Grid", 18.5, Weight::Bold, pal.text);
                 ui.space(4.0);
                 let summary = format!("· {active}/{total}");
                 label_styled(ui, &summary, 12.5, Weight::Medium, pal.muted);
 
-                let r1_btns = 92.0 + 74.0 + 74.0 + 2.0 * 8.0;
-                let spacer = (ui.available_width() - r1_btns).max(8.0);
+                let extra_split = if has_multi_dev { 74.0 + 8.0 } else { 0.0 };
+                let r1_btns = 90.0 + 72.0 + 72.0 + 2.0 * 8.0 + extra_split;
+                let spacer = (ui.available_width() - r1_btns).max(6.0);
                 ui.space(spacer);
 
-                if hold_stop_button(ui, pal, lang, &mut app.hold_stop, 92.0, 32.0) {
+                if has_multi_dev
+                    && deck_button(ui, pal, "Split", BtnVariant::Secondary, Some(74.0), 32.0, Some(Icon::Devices))
+                        .clicked
+                {
+                    app.toggle_split_view(ui.ctx);
+                }
+                if hold_stop_button(ui, pal, lang, &mut app.hold_stop, 90.0, 32.0) {
                     app.send_cmd(ClientMessage::StopAll);
                 }
-                if deck_button(ui, pal, "Join All", BtnVariant::Secondary, Some(74.0), 32.0, None).clicked {
+                if deck_button(ui, pal, "Join All", BtnVariant::Secondary, Some(72.0), 32.0, None).clicked {
                     app.send_cmd(ClientMessage::JoinAll);
                 }
-                if deck_button(ui, pal, fit_lbl, BtnVariant::Primary, Some(74.0), 32.0, None).clicked {
+                if deck_button(ui, pal, fit_lbl, BtnVariant::Primary, Some(72.0), 32.0, None).clicked {
                     if app.engine.batch_fitting {
                         app.send_cmd(ClientMessage::CancelFitAll);
                     } else {
@@ -413,23 +430,25 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         let id2 = ui.make_id("grid_toolbar_r2");
         ui.in_rect(id2, row2, |ui| {
             ui.horizontal(|ui| {
-                if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(78.0), 32.0, pulih_ic).clicked {
+                let seg_w = 88.0;
+                let bw = ((avail_w - seg_w - 4.0 * 8.0) / 4.0).floor().clamp(72.0, 108.0);
+                if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(bw), 32.0, pulih_ic).clicked {
                     app.open_guard_modal();
                 }
-                if deck_button(ui, pal, "Reconnect", rec_var, Some(98.0), 32.0, rec_ic).clicked {
+                if deck_button(ui, pal, "Reconnect", rec_var, Some(bw), 32.0, rec_ic).clicked {
                     let next = !app.engine.auto_reconnect;
                     app.send_cmd(ClientMessage::SetAutoReconnect { enabled: next });
                 }
-                if deck_button(ui, pal, ctl_lbl, ctl_var, Some(106.0), 32.0, ctl_ic).clicked {
+                if deck_button(ui, pal, ctl_lbl, ctl_var, Some(bw), 32.0, ctl_ic).clicked {
                     app.config.direct_grid_control = !app.config.direct_grid_control;
                     app.save_config(ui.ctx);
                 }
-                if deck_button(ui, pal, lock_lbl, lock_var, Some(106.0), 32.0, Some(Icon::Lock)).clicked {
+                if deck_button(ui, pal, lock_lbl, lock_var, Some(bw), 32.0, Some(Icon::Lock)).clicked {
                     app.send_cmd(ClientMessage::SetTouchLock { locked: !touch_locked });
                 }
-                let spacer = (ui.available_width() - 96.0).max(8.0);
+                let spacer = (ui.available_width() - seg_w).max(4.0);
                 ui.space(spacer);
-                if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, 94.0, 32.0) {
+                if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, seg_w, 32.0) {
                     app.config.tile_size = match picked {
                         0 => TileSize::Small,
                         2 => TileSize::Large,
@@ -439,6 +458,66 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                     app.save_config(ui.ctx);
                 }
             });
+        });
+    } else {
+        // Ultra-compact responsive 3-row toolbar on very narrow windows (< 580px) — zero clipping!
+        ui.horizontal(|ui| {
+            label_styled(ui, "Live Grid", 17.5, Weight::Bold, pal.text);
+            ui.space(4.0);
+            label_styled(ui, &format!("· {active}/{total}"), 12.0, Weight::Medium, pal.muted);
+            let seg_w = 82.0;
+            let extra = if has_multi_dev { 66.0 + 6.0 } else { 0.0 };
+            let sp = (ui.available_width() - seg_w - extra).max(4.0);
+            ui.space(sp);
+            if has_multi_dev
+                && deck_button(ui, pal, "Split", BtnVariant::Secondary, Some(66.0), 30.0, Some(Icon::Devices)).clicked
+            {
+                app.toggle_split_view(ui.ctx);
+            }
+            if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, seg_w, 30.0) {
+                app.config.tile_size = match picked {
+                    0 => TileSize::Small,
+                    2 => TileSize::Large,
+                    _ => TileSize::Medium,
+                };
+                app.config.large_tiles = app.config.tile_size == TileSize::Large;
+                app.save_config(ui.ctx);
+            }
+        });
+        ui.space(6.0);
+        let b3 = ((avail_w - 16.0) / 3.0).floor().max(64.0);
+        ui.horizontal(|ui| {
+            if hold_stop_button(ui, pal, lang, &mut app.hold_stop, b3, 30.0) {
+                app.send_cmd(ClientMessage::StopAll);
+            }
+            if deck_button(ui, pal, "Join All", BtnVariant::Secondary, Some(b3), 30.0, None).clicked {
+                app.send_cmd(ClientMessage::JoinAll);
+            }
+            if deck_button(ui, pal, fit_lbl, BtnVariant::Primary, Some(b3), 30.0, None).clicked {
+                if app.engine.batch_fitting {
+                    app.send_cmd(ClientMessage::CancelFitAll);
+                } else {
+                    app.send_cmd(ClientMessage::FitAll);
+                }
+            }
+        });
+        ui.space(6.0);
+        let b4 = ((avail_w - 24.0) / 4.0).floor().max(54.0);
+        ui.horizontal(|ui| {
+            if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(b4), 30.0, None).clicked {
+                app.open_guard_modal();
+            }
+            if deck_button(ui, pal, "Reconn", rec_var, Some(b4), 30.0, None).clicked {
+                let next = !app.engine.auto_reconnect;
+                app.send_cmd(ClientMessage::SetAutoReconnect { enabled: next });
+            }
+            if deck_button(ui, pal, ctl_lbl, ctl_var, Some(b4), 30.0, None).clicked {
+                app.config.direct_grid_control = !app.config.direct_grid_control;
+                app.save_config(ui.ctx);
+            }
+            if deck_button(ui, pal, lock_lbl, lock_var, Some(b4), 30.0, None).clicked {
+                app.send_cmd(ClientMessage::SetTouchLock { locked: !touch_locked });
+            }
         });
     }
 }
@@ -464,13 +543,10 @@ fn draw_tiles(app: &mut DeskApp, ui: &mut Ui, pal: Palette, avail_w: f32) {
         TileSize::Medium => 12.0,
         TileSize::Large => 14.0,
     };
-    let min_tile = match app.config.tile_size {
-        TileSize::Small => 170.0,
-        TileSize::Medium => 210.0,
-        TileSize::Large => 280.0,
-    };
-    let tile_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(min_tile);
-    let stage_h = (tile_w - 16.0) * 9.0 / 16.0;
+    let tile_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32)
+        .min(avail_w)
+        .max(150.0_f32.min(avail_w));
+    let stage_h = ((tile_w - 16.0) * 9.0 / 16.0).max(80.0);
     let tile_h = stage_h + 64.0;
 
     let mut i = 0usize;

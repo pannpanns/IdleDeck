@@ -9,6 +9,7 @@ pub mod performance;
 pub mod phone_screen;
 pub mod settings;
 pub mod slots;
+pub mod split_view;
 
 use idledeck_core::client::ConnectionPhase;
 use idledeck_core::updater::UpdateStatus;
@@ -29,27 +30,39 @@ pub fn draw_sidebar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Re
     {
         app.brand_image = Some(ctx.add_image(icon.width, icon.height, icon.rgba));
     }
+    let panel_h = rect.height();
     Panel::new("idledeck_sidebar", rect)
         .corner(Corner::Radius(16.0))
-        .padding(if collapsed { 10.0 } else { 14.0 })
+        .padding(if collapsed { 9.0 } else { 12.0 })
         .show(ctx, |ui| {
             if collapsed {
-                draw_rail_contents(app, ui, pal);
+                if panel_h < 540.0 {
+                    ScrollArea::new().id("sidebar_rail_scroll").show(ui, |ui| {
+                        draw_rail_contents(app, ui, pal, panel_h);
+                    });
+                } else {
+                    draw_rail_contents(app, ui, pal, panel_h);
+                }
+            } else if panel_h < 760.0 {
+                ScrollArea::new().id("sidebar_full_scroll").show(ui, |ui| {
+                    draw_full_sidebar_contents(app, ui, pal, panel_h);
+                });
             } else {
-                draw_full_sidebar_contents(app, ui, pal);
+                draw_full_sidebar_contents(app, ui, pal, panel_h);
             }
         });
 }
 
 pub fn draw_hidden_topbar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, rect: Rect) {
     let lang = app.lang();
+    let total_w = rect.width();
     Panel::new("idledeck_hidden_topbar", rect)
         .corner(Corner::Radius(12.0))
         .padding(5.0)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 // 1. Show Sidebar toggle button
-                let show_r = ui.allocate_response(vec2(30.0, 28.0), Sense::Click);
+                let show_r = ui.allocate_response(vec2(28.0, 28.0), Sense::Click);
                 ui.focusable(show_r.id);
                 if show_r.hovered {
                     ui.ctx.cursor = Cursor::Pointer;
@@ -69,7 +82,7 @@ pub fn draw_hidden_topbar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, re
                     let bg = if show_r.hovered { pal.raised } else { pal.card };
                     p.fill(show_r.rect, Corner::Radius(8.0), bg);
                     p.stroke(show_r.rect, Corner::Radius(8.0), 1.0, pal.border);
-                    p.icon(show_r.rect.center(), 15.0, Icon::Sidebar, pal.text);
+                    p.icon(show_r.rect.center(), 14.5, Icon::Sidebar, pal.text);
                 }
 
                 // 2. Compact icon/text nav pills
@@ -81,12 +94,12 @@ pub fn draw_hidden_topbar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, re
                     (Tab::Automation, Icon::Repeat, tr(lang, "Auto", "Oto")),
                     (Tab::Performance, Icon::Sliders, tr(lang, "Perf", "Perf")),
                     (Tab::AdbScrcpy, Icon::Flash, "ADB"),
-                    (Tab::Settings, Icon::Gear, tr(lang, "Settings", "Set")),
+                    (Tab::Settings, Icon::Gear, tr(lang, "Set", "Set")),
                 ];
-                let compact = rect.width() < 980.0;
+                let compact = total_w < 1080.0;
                 for (tab, ic, lbl) in tabs {
-                    let active = app.tab == tab;
-                    let pw = if compact { 32.0 } else { 70.0 };
+                    let active = !app.config.split_view && app.tab == tab;
+                    let pw = if compact { 28.0 } else { 62.0 };
                     let r = ui.allocate_response(vec2(pw, 28.0), Sense::Click);
                     ui.focusable(r.id);
                     if r.hovered {
@@ -109,24 +122,67 @@ pub fn draw_hidden_topbar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, re
                         p.fill(r.rect, Corner::Radius(8.0), pal.raised.fade(0.55));
                     }
                     if compact {
-                        p.icon(r.rect.center(), 14.0, ic, fg);
+                        p.icon(r.rect.center(), 13.5, ic, fg);
                     } else {
-                        p.icon(vec2(r.rect.min.x + 12.0, r.rect.center().y), 13.0, ic, fg);
-                        p.text(vec2(r.rect.min.x + 24.0, r.rect.center().y - lay.size.y * 0.5), &lay, fg);
+                        p.icon(vec2(r.rect.min.x + 11.0, r.rect.center().y), 12.5, ic, fg);
+                        p.text(vec2(r.rect.min.x + 22.0, r.rect.center().y - lay.size.y * 0.5), &lay, fg);
                     }
                 }
 
-                // 3. Right-aligned Quick Switch device pills
+                // 3. Dual-Device Split View toggle pill
+                let split_on = app.config.split_view;
+                let sp_w = if compact { 30.0 } else { 66.0 };
+                let sp_r = ui.allocate_response(vec2(sp_w, 28.0), Sense::Click);
+                ui.focusable(sp_r.id);
+                if sp_r.hovered {
+                    ui.ctx.cursor = Cursor::Pointer;
+                    tooltip(
+                        ui.ctx,
+                        sp_r.id,
+                        sp_r.rect,
+                        tr(lang, "Dual-Device Split View (Ctrl+D)", "Split View 2 Perangkat (Ctrl+D)"),
+                    );
+                }
+                if sp_r.clicked {
+                    app.toggle_split_view(ui.ctx);
+                }
+                {
+                    let st = TextStyle::new(11.0).weight(Weight::Semibold);
+                    let lay = ui.layout_text("Split", &st);
+                    let fg = if split_on { pal.success } else { pal.muted };
+                    let mut p = ui.painter();
+                    if split_on {
+                        p.fill(sp_r.rect, Corner::Radius(8.0), pal.success_bg);
+                        p.stroke(sp_r.rect, Corner::Radius(8.0), 1.0, pal.success_border);
+                    } else if sp_r.hovered {
+                        p.fill(sp_r.rect, Corner::Radius(8.0), pal.raised.fade(0.65));
+                        p.stroke(sp_r.rect, Corner::Radius(8.0), 1.0, pal.border);
+                    } else {
+                        p.fill(sp_r.rect, Corner::Radius(8.0), pal.card);
+                        p.stroke(sp_r.rect, Corner::Radius(8.0), 1.0, pal.border);
+                    }
+                    if compact {
+                        p.icon(sp_r.rect.center(), 14.0, Icon::Devices, fg);
+                    } else {
+                        p.icon(vec2(sp_r.rect.min.x + 12.0, sp_r.rect.center().y), 13.0, Icon::Devices, fg);
+                        p.text(vec2(sp_r.rect.min.x + 24.0, sp_r.rect.center().y - lay.size.y * 0.5), &lay, fg);
+                    }
+                }
+
+                // 4. Right-aligned Quick Switch device pills (adapts count to remaining width — zero overflow!)
                 let devices = app.config.devices.clone();
                 let active_id = app.config.active_device_id.clone();
-                let show_n = devices.len().min(3);
-                let pill_w = 112.0;
+                let rem_w = ui.available_width();
+                let mgr_w = 28.0;
+                let pill_w = if total_w < 820.0 { 92.0 } else { 108.0 };
+                let max_by_width = ((rem_w - mgr_w - 16.0) / (pill_w + 6.0)).floor().max(0.0) as usize;
+                let show_n = devices.len().min(3).min(max_by_width);
                 let right_w = if show_n > 0 {
-                    show_n as f32 * pill_w + (show_n.saturating_sub(1)) as f32 * 6.0 + 34.0
+                    show_n as f32 * pill_w + show_n as f32 * 6.0 + mgr_w
                 } else {
-                    108.0
+                    mgr_w
                 };
-                let sp = (ui.available_width() - right_w).max(6.0);
+                let sp = (rem_w - right_w).max(4.0);
                 ui.space(sp);
 
                 let connected = app.is_connected();
@@ -141,8 +197,8 @@ pub fn draw_hidden_topbar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, re
                     if r.clicked && !is_active {
                         picked_dev = Some(dev.clone());
                     }
-                    let st = TextStyle::new(11.0).weight(if is_active { Weight::Semibold } else { Weight::Medium });
-                    let short = truncate_text(ui, &dev.name, &st, pill_w - 26.0);
+                    let st = TextStyle::new(10.5).weight(if is_active { Weight::Semibold } else { Weight::Medium });
+                    let short = truncate_text(ui, &dev.name, &st, pill_w - 22.0);
                     let lay = ui.layout_text(&short, &st);
                     let mut p = ui.painter();
                     p.fill(r.rect, Corner::Radius(8.0), if is_active { pal.raised } else { pal.card });
@@ -159,9 +215,9 @@ pub fn draw_hidden_topbar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, re
                     } else {
                         pal.faint
                     };
-                    paint_dot(&mut p, vec2(r.rect.min.x + 10.0, r.rect.center().y), 3.2, dot_c);
+                    paint_dot(&mut p, vec2(r.rect.min.x + 9.0, r.rect.center().y), 3.0, dot_c);
                     p.text(
-                        vec2(r.rect.min.x + 18.0, r.rect.center().y - lay.size.y * 0.5),
+                        vec2(r.rect.min.x + 16.0, r.rect.center().y - lay.size.y * 0.5),
                         &lay,
                         if is_active { pal.text } else { pal.muted },
                     );
@@ -171,7 +227,7 @@ pub fn draw_hidden_topbar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, re
                 }
 
                 // Manage / Switcher button
-                let mgr_r = ui.allocate_response(vec2(28.0, 28.0), Sense::Click);
+                let mgr_r = ui.allocate_response(vec2(mgr_w, 28.0), Sense::Click);
                 ui.focusable(mgr_r.id);
                 if mgr_r.hovered {
                     ui.ctx.cursor = Cursor::Pointer;
@@ -189,7 +245,7 @@ pub fn draw_hidden_topbar(app: &mut DeskApp, ctx: &mut Context, pal: Palette, re
             });
         });
 }
-fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette, panel_h: f32) {
     let lang = app.lang();
     let top = ui.allocate_response(vec2(ui.available_width(), 34.0), Sense::Click);
     if top.hovered {
@@ -205,10 +261,43 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         paint_brand_mark(&mut ui.painter(), mark_pos, 32.0, image);
     }
 
-    ui.space(8.0);
+    ui.space(6.0);
     let div = ui.allocate(vec2(ui.available_width(), 1.0));
     ui.painter().fill(div, 0.0, pal.border);
-    ui.space(10.0);
+    ui.space(6.0);
+
+    // Split View quick toggle button in Rail
+    let w = ui.available_width();
+    let item_h = if panel_h < 620.0 { 32.0 } else { 36.0 };
+    let gap = if panel_h < 620.0 { 2.0 } else { 3.0 };
+    {
+        let split_on = app.config.split_view;
+        let sr = ui.allocate_response(vec2(w, item_h), Sense::Click);
+        ui.focusable(sr.id);
+        if sr.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+            tooltip(
+                ui.ctx,
+                sr.id,
+                sr.rect,
+                tr(lang, "Split View · 2 Phones (Ctrl+D)", "Split View · 2 HP (Ctrl+D)"),
+            );
+        }
+        if sr.clicked {
+            app.toggle_split_view(ui.ctx);
+        }
+        let mut p = ui.painter();
+        if split_on {
+            p.fill(sr.rect, Corner::Radius(10.0), pal.success_bg);
+            p.stroke(sr.rect, Corner::Radius(10.0), 1.0, pal.success_border);
+            let accent_bar = Rect::from_min_size(vec2(sr.rect.min.x + 2.0, sr.rect.min.y + 7.0), vec2(3.0, item_h - 14.0));
+            p.fill(accent_bar, Corner::Capsule, pal.success);
+        } else if sr.hovered {
+            p.fill(sr.rect, Corner::Radius(10.0), pal.raised.fade(0.65));
+        }
+        p.icon(sr.rect.center(), 17.0, Icon::Devices, if split_on { pal.success } else { pal.muted });
+        ui.space(gap + 2.0);
+    }
 
     let items = [
         (Tab::LiveGrid, Icon::Grid, tr(lang, "Live Grid", "Live Grid")),
@@ -220,24 +309,22 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         (Tab::AdbScrcpy, Icon::Flash, "USB & ADB (scrcpy)"),
         (Tab::Settings, Icon::Gear, tr(lang, "Settings", "Pengaturan")),
     ];
-    let w = ui.available_width();
     let list_origin = ui.next_pos();
-    let item_h = 40.0;
-    let stride = item_h + ui.spacing + 4.0;
+    let stride = item_h + ui.spacing + gap;
     let active_idx = items.iter().position(|(t, _, _)| *t == app.tab).unwrap_or(0);
-    let target_y = list_origin.y + active_idx as f32 * stride;
-    let anim_y = animate_seeded(ui.ctx, Id::new("rail_pill_y"), target_y, Tuning::new(0.26, 0.86));
-    let pill_r = Rect::from_min_size(vec2(list_origin.x, anim_y), vec2(w, item_h));
-    {
+    if !app.config.split_view {
+        let target_y = list_origin.y + active_idx as f32 * stride;
+        let anim_y = animate_seeded(ui.ctx, Id::new("rail_pill_y"), target_y, Tuning::new(0.26, 0.86));
+        let pill_r = Rect::from_min_size(vec2(list_origin.x, anim_y), vec2(w, item_h));
         let mut p = ui.painter();
         p.fill(pill_r, Corner::Radius(10.0), pal.raised);
         p.stroke(pill_r, Corner::Radius(10.0), 1.0, pal.border_strong);
-        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.0, pill_r.min.y + 9.0), vec2(3.0, item_h - 18.0));
+        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.0, pill_r.min.y + 8.0), vec2(3.0, item_h - 16.0));
         p.fill(accent_bar, Corner::Capsule, Color::hex(0x4ADE80));
     }
 
     for (tab, ic, tip) in items {
-        let active = app.tab == tab;
+        let active = !app.config.split_view && app.tab == tab;
         let r = ui.allocate_response(vec2(w, item_h), Sense::Press);
         ui.focusable(r.id);
         if r.hovered {
@@ -253,14 +340,14 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             p.fill(r.rect, Corner::Radius(10.0), pal.raised.fade(0.55 * hov));
         }
         let ic_col = if active { pal.text } else { pal.muted.lerp(pal.text, hov * 0.5) };
-        p.icon(r.rect.center(), 18.0, ic, ic_col);
+        p.icon(r.rect.center(), 17.0, ic, ic_col);
         if r.hovered {
             tooltip(ui.ctx, r.id, r.rect, tip);
         }
-        ui.space(4.0);
+        ui.space(gap);
     }
 
-    let rem = (ui.available_height() - 34.0).max(8.0);
+    let rem = (ui.available_height() - 32.0).max(8.0);
     ui.space(rem);
     let dot_box = ui.allocate(vec2(ui.available_width(), 14.0));
     let dot_color = match &app.phase {
@@ -274,9 +361,10 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     ui.painter().text_centered(copy_r, &copy_l, pal.faint, 0.75);
 }
 
-fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
+fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette, panel_h: f32) {
     let lang = app.lang();
     let w = ui.available_width();
+    let tight = panel_h < 760.0;
 
     // Brand Row + Hide Sidebar button
     let brand_rect = ui.allocate(vec2(w, 42.0));
@@ -447,10 +535,58 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         }
     }
 
-    ui.space(8.0);
+    // Dual-Device Split View Quick Button (when 2+ phones are saved)
+    if app.config.devices.len() > 1 {
+        ui.space(4.0);
+        let split_r = ui.allocate_response(vec2(w, 30.0), Sense::Click);
+        ui.focusable(split_r.id);
+        if split_r.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+            tooltip(
+                ui.ctx,
+                split_r.id,
+                split_r.rect,
+                tr(
+                    lang,
+                    "View 2 phones side-by-side (Ctrl+D)",
+                    "Tampilkan 2 HP berdampingan kiri & kanan (Ctrl+D)",
+                ),
+            );
+        }
+        if split_r.clicked {
+            app.toggle_split_view(ui.ctx);
+        }
+        let split_on = app.config.split_view;
+        let lbl = if split_on {
+            tr(lang, "Exit Split View", "Keluar Split View")
+        } else {
+            tr(lang, "Split View (2 Phones)", "Split View (2 HP)")
+        };
+        let lay = ui.layout_text(lbl, &TextStyle::new(11.0).weight(Weight::Semibold));
+        let mut p = ui.painter();
+        let bg = if split_on {
+            pal.success_bg
+        } else if split_r.hovered {
+            pal.raised
+        } else {
+            pal.card
+        };
+        let bc = if split_on { pal.success_border } else { pal.border };
+        let fg = if split_on { pal.success } else { pal.text };
+        p.fill(split_r.rect, Corner::Radius(8.0), bg);
+        p.stroke(split_r.rect, Corner::Radius(8.0), 1.0, bc);
+        p.icon(vec2(split_r.rect.min.x + 15.0, split_r.rect.center().y), 13.5, Icon::Devices, fg);
+        p.text(
+            vec2(split_r.rect.min.x + 30.0, split_r.rect.center().y - lay.size.y * 0.5),
+            &lay,
+            fg,
+        );
+    }
+
+    ui.space(if tight { 6.0 } else { 8.0 });
     let div = ui.allocate(vec2(w, 1.0));
     ui.painter().fill(div, 0.0, pal.border);
-    ui.space(10.0);
+    ui.space(if tight { 6.0 } else { 10.0 });
 
     // 8 Navigation Items with smooth sliding spring active indicator
     let nav_items = [
@@ -464,22 +600,23 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         (Tab::Settings, Icon::Gear, tr(lang, "Settings", "Pengaturan")),
     ];
     let nav_origin = ui.next_pos();
-    let item_h = 36.0;
-    let stride = item_h + ui.spacing + 3.0;
+    let item_h = if tight { 31.0 } else { 35.0 };
+    let nav_gap = if tight { 2.0 } else { 3.0 };
+    let stride = item_h + ui.spacing + nav_gap;
     let active_idx = nav_items.iter().position(|(t, _, _)| *t == app.tab).unwrap_or(0);
-    let target_y = nav_origin.y + active_idx as f32 * stride;
-    let anim_y = animate_seeded(ui.ctx, Id::new("sb_pill_y"), target_y, Tuning::new(0.26, 0.86));
-    let pill_r = Rect::from_min_size(vec2(nav_origin.x, anim_y), vec2(w, item_h));
-    {
+    if !app.config.split_view {
+        let target_y = nav_origin.y + active_idx as f32 * stride;
+        let anim_y = animate_seeded(ui.ctx, Id::new("sb_pill_y"), target_y, Tuning::new(0.26, 0.86));
+        let pill_r = Rect::from_min_size(vec2(nav_origin.x, anim_y), vec2(w, item_h));
         let mut p = ui.painter();
         p.fill(pill_r, Corner::Radius(10.0), pal.raised);
         p.stroke(pill_r, Corner::Radius(10.0), 1.0, pal.border_strong);
-        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.5, pill_r.min.y + 8.0), vec2(3.0, item_h - 16.0));
+        let accent_bar = Rect::from_min_size(vec2(pill_r.min.x + 2.5, pill_r.min.y + 7.0), vec2(3.0, item_h - 14.0));
         p.fill(accent_bar, Corner::Capsule, Color::hex(0x4ADE80));
     }
 
     for (tab, ic, label) in nav_items {
-        let active = app.tab == tab;
+        let active = !app.config.split_view && app.tab == tab;
         let r = ui.allocate_response(vec2(w, item_h), Sense::Press);
         ui.focusable(r.id);
         if r.hovered {
@@ -490,16 +627,16 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             ui.ctx.request_relayout();
         }
         let hov = ui.ctx.animate_bool(r.id.with("hov"), r.hovered && !active, Tuning::new(0.16, 1.0));
-        let st = TextStyle::new(12.5).weight(if active { Weight::Semibold } else { Weight::Medium });
+        let st = TextStyle::new(12.0).weight(if active { Weight::Semibold } else { Weight::Medium });
         let lay = ui.layout_text(label, &st);
         let fg = if active { pal.text } else { pal.muted.lerp(pal.text, hov * 0.55) };
         let mut p = ui.painter();
         if hov > 0.01 && !active {
             p.fill(r.rect, Corner::Radius(10.0), pal.raised.fade(0.55 * hov));
         }
-        p.icon(vec2(r.rect.min.x + 19.0, r.rect.center().y), 15.0, ic, fg);
-        p.text(vec2(r.rect.min.x + 37.0, r.rect.center().y - lay.size.y * 0.5), &lay, fg);
-        ui.space(3.0);
+        p.icon(vec2(r.rect.min.x + 18.0, r.rect.center().y), 14.5, ic, fg);
+        p.text(vec2(r.rect.min.x + 36.0, r.rect.center().y - lay.size.y * 0.5), &lay, fg);
+        ui.space(nav_gap);
     }
 
     ui.space(6.0);
@@ -540,7 +677,11 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
     let tel_h = 136.0;
     let copy_h = 16.0;
-    let spacer = (ui.available_height() - tel_h - upd_h - copy_h - 10.0).max(10.0);
+    let spacer = if tight {
+        8.0
+    } else {
+        (ui.available_height() - tel_h - upd_h - copy_h - 10.0).max(10.0)
+    };
     ui.space(spacer);
 
     if let Some(lbl) = update_pill_lbl {

@@ -237,6 +237,18 @@ fn default_true() -> bool {
     true
 }
 
+fn default_split_ratio() -> f32 {
+    0.5
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitPaneMode {
+    #[default]
+    LiveGrid,
+    PhoneScreen,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TileSize {
@@ -271,6 +283,12 @@ pub struct AppConfig {
     pub apl_webhook_interval_min: u32,
     pub auto_check_updates: bool,
     pub sidebar_hidden: bool,
+    pub split_view: bool,
+    pub split_right_device_id: Option<String>,
+    pub split_left_mode: SplitPaneMode,
+    pub split_right_mode: SplitPaneMode,
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: f32,
     pub scrcpy: ScrcpySettings,
 }
 
@@ -296,6 +314,11 @@ impl Default for AppConfig {
             apl_webhook_interval_min: 0,
             auto_check_updates: true,
             sidebar_hidden: false,
+            split_view: false,
+            split_right_device_id: None,
+            split_left_mode: SplitPaneMode::LiveGrid,
+            split_right_mode: SplitPaneMode::LiveGrid,
+            split_ratio: default_split_ratio(),
             scrcpy: ScrcpySettings::default(),
         }
     }
@@ -387,6 +410,19 @@ impl AppConfig {
         self.devices.iter().find(|d| d.id == id)
     }
 
+    pub fn secondary_device(&self) -> Option<&DeviceProfile> {
+        let active_id = self.active_device_id.as_deref();
+        if let Some(rid) = self.split_right_device_id.as_deref()
+            && Some(rid) != active_id
+            && let Some(d) = self.devices.iter().find(|d| d.id == rid)
+        {
+            return Some(d);
+        }
+        self.devices
+            .iter()
+            .find(|d| active_id.is_none_or(|aid| d.id != aid))
+    }
+
     pub fn upsert_device(&mut self, mut dev: DeviceProfile) -> String {
         if dev.id.trim().is_empty() {
             let next = self.devices.len() + 1;
@@ -406,6 +442,12 @@ impl AppConfig {
         self.devices.retain(|d| d.id != id);
         if self.active_device_id.as_deref() == Some(id) {
             self.active_device_id = self.devices.first().map(|d| d.id.clone());
+        }
+        if self.split_right_device_id.as_deref() == Some(id) {
+            self.split_right_device_id = self.secondary_device().map(|d| d.id.clone());
+        }
+        if self.devices.len() < 2 {
+            self.split_view = false;
         }
     }
 }

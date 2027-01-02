@@ -15,7 +15,7 @@ use crate::widgets::{
 
 pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
     let lang = app.lang();
-    let content_w = ui.available_width().clamp(380.0, 880.0);
+    let content_w = ui.available_width().min(880.0).max(240.0);
 
     label_styled(ui, tr(lang, "Settings", "Pengaturan"), 20.0, Weight::Bold, pal.text);
     label_wrapped(

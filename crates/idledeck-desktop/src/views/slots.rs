@@ -118,26 +118,52 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
             ui.space(8.0);
 
-            let bw = ((iw - 3.0 * 8.0) / 4.0).max(64.0);
-            ui.horizontal(|ui| {
-                if deck_button(ui, pal, tr(lang, "Open", "Buka"), BtnVariant::Secondary, Some(bw), 32.0, None).clicked
-                {
-                    app.send_cmd(ClientMessage::ShowSlot { slot_id: slot.slot_id });
-                }
-                if deck_button(ui, pal, "Hide", BtnVariant::Secondary, Some(bw), 32.0, None).clicked {
-                    app.send_cmd(ClientMessage::HideSlot { slot_id: slot.slot_id });
-                }
-                ui.add_enabled(slot.on_vd, |ui| {
-                    let fv = if slot.on_vd { BtnVariant::Primary } else { BtnVariant::Ghost };
-                    if deck_button(ui, pal, "Full view", fv, Some(bw), 32.0, None).clicked {
-                        app.tab = crate::state::Tab::LiveGrid;
-                        app.open_full_view(slot.slot_id);
+            if iw >= 360.0 {
+                let bw = ((iw - 3.0 * 8.0) / 4.0).floor().max(64.0);
+                ui.horizontal(|ui| {
+                    if deck_button(ui, pal, tr(lang, "Open", "Buka"), BtnVariant::Secondary, Some(bw), 32.0, None).clicked
+                    {
+                        app.send_cmd(ClientMessage::ShowSlot { slot_id: slot.slot_id });
+                    }
+                    if deck_button(ui, pal, "Hide", BtnVariant::Secondary, Some(bw), 32.0, None).clicked {
+                        app.send_cmd(ClientMessage::HideSlot { slot_id: slot.slot_id });
+                    }
+                    ui.add_enabled(slot.on_vd, |ui| {
+                        let fv = if slot.on_vd { BtnVariant::Primary } else { BtnVariant::Ghost };
+                        if deck_button(ui, pal, "Full view", fv, Some(bw), 32.0, None).clicked {
+                            app.tab = crate::state::Tab::LiveGrid;
+                            app.open_full_view(slot.slot_id);
+                        }
+                    });
+                    if deck_button(ui, pal, "Stop", BtnVariant::DangerSoft, Some(bw), 32.0, None).clicked {
+                        app.send_cmd(ClientMessage::StopSlot { slot_id: slot.slot_id });
                     }
                 });
-                if deck_button(ui, pal, "Stop", BtnVariant::DangerSoft, Some(bw), 32.0, None).clicked {
-                    app.send_cmd(ClientMessage::StopSlot { slot_id: slot.slot_id });
-                }
-            });
+            } else {
+                let bw = ((iw - 8.0) * 0.5).floor().max(64.0);
+                ui.horizontal(|ui| {
+                    if deck_button(ui, pal, tr(lang, "Open", "Buka"), BtnVariant::Secondary, Some(bw), 32.0, None).clicked
+                    {
+                        app.send_cmd(ClientMessage::ShowSlot { slot_id: slot.slot_id });
+                    }
+                    if deck_button(ui, pal, "Hide", BtnVariant::Secondary, Some(bw), 32.0, None).clicked {
+                        app.send_cmd(ClientMessage::HideSlot { slot_id: slot.slot_id });
+                    }
+                });
+                ui.space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_enabled(slot.on_vd, |ui| {
+                        let fv = if slot.on_vd { BtnVariant::Primary } else { BtnVariant::Ghost };
+                        if deck_button(ui, pal, "Full view", fv, Some(bw), 32.0, None).clicked {
+                            app.tab = crate::state::Tab::LiveGrid;
+                            app.open_full_view(slot.slot_id);
+                        }
+                    });
+                    if deck_button(ui, pal, "Stop", BtnVariant::DangerSoft, Some(bw), 32.0, None).clicked {
+                        app.send_cmd(ClientMessage::StopSlot { slot_id: slot.slot_id });
+                    }
+                });
+            }
         });
 
         ui.space(10.0);

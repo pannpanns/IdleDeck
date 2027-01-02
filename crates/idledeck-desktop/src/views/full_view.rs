@@ -105,9 +105,9 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
 
     ui.space(6.0);
 
-    // 16:9 Interactive Touch Canvas (reserves 66pt for bottom keyboard input bar)
-    let kb_h = 54.0;
-    let avail_h = (ui.available_height() - kb_h - 14.0).max(200.0);
+    // 16:9 Interactive Touch Canvas (never pushes bottom keyboard bar off-screen!)
+    let kb_h = 52.0;
+    let avail_h = (ui.available_height() - kb_h - 12.0).max(120.0);
     let max_w = w;
     let (stage_w, stage_h) = if max_w * 9.0 / 16.0 <= avail_h {
         (max_w, max_w * 9.0 / 16.0)
@@ -202,10 +202,15 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
     // Detect Enter BEFORE single-line TextEdit consumes Key::Enter and clears focus
     let enter_hit = app.kb_input_focused && ui.ctx.input.key(Key::Enter);
     let mut kb_field_id = None;
-    ui.in_rect(kb_id, kb_r.shrink2(vec2(10.0, 9.0)), |ui| {
+    ui.in_rect(kb_id, kb_r.shrink2(vec2(10.0, 8.0)), |ui| {
         ui.horizontal(|ui| {
-            let btns_w = 72.0 + 112.0 + 70.0 + 74.0 + 4.0 * 8.0;
-            let field_w = (ui.available_width() - btns_w).max(160.0);
+            let narrow = w < 600.0;
+            let b1 = if narrow { 54.0 } else { 72.0 };
+            let b2 = if narrow { 74.0 } else { 112.0 };
+            let b3 = if narrow { 54.0 } else { 70.0 };
+            let b4 = if narrow { 48.0 } else { 74.0 };
+            let btns_w = b1 + b2 + b3 + b4 + 4.0 * 8.0;
+            let field_w = (ui.available_width() - btns_w).max(80.0);
             let field = ui.add(
                 TextEdit::new(&mut app.keyboard_input)
                     .hint(tr(
@@ -220,13 +225,14 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
             text_field_focused = field.focused || enter_hit;
             app.kb_input_focused = field.focused;
 
-            if deck_button(ui, pal, tr(lang, "Send", "Kirim"), BtnVariant::Secondary, Some(72.0), 36.0, None).clicked
+            if deck_button(ui, pal, tr(lang, "Send", "Kirim"), BtnVariant::Secondary, Some(b1), 34.0, None).clicked
                 && !app.keyboard_input.trim().is_empty()
             {
                 let txt = std::mem::take(&mut app.keyboard_input);
                 app.send_cmd(ClientMessage::SendInput { slot_id, command: format!("text:{txt}") });
             }
-            if (deck_button(ui, pal, tr(lang, "Send + Enter", "Kirim + Enter"), BtnVariant::Primary, Some(112.0), 36.0, None).clicked || enter_hit)
+            let enter_lbl = if narrow { "Enter" } else { tr(lang, "Send + Enter", "Kirim + Enter") };
+            if (deck_button(ui, pal, enter_lbl, BtnVariant::Primary, Some(b2), 34.0, None).clicked || enter_hit)
                 && !app.keyboard_input.trim().is_empty()
             {
                 let txt = std::mem::take(&mut app.keyboard_input);
@@ -238,10 +244,10 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
                     app.kb_input_focused = true;
                 }
             }
-            if deck_button(ui, pal, "Space", BtnVariant::Secondary, Some(70.0), 36.0, None).clicked {
+            if deck_button(ui, pal, "Space", BtnVariant::Secondary, Some(b3), 34.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id, command: "key:62".into() });
             }
-            if deck_button(ui, pal, tr(lang, "Del", "Hapus"), BtnVariant::Secondary, Some(74.0), 36.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Del", "Hapus"), BtnVariant::Secondary, Some(b4), 34.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id, command: "key:67".into() });
             }
         });
