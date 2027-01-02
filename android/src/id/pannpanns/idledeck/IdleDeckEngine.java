@@ -1994,16 +1994,51 @@ public class IdleDeckEngine extends Binder {
     }
 
     private volatile boolean systemBarsLocked = false;
+    private String savedFsgNavBar = null;
+    private String savedBrightnessMode = null;
+    private String savedBrightness = null;
 
     private void applySystemBarsLock(boolean lock) {
         systemBarsLocked = lock;
         try {
             if (lock) {
+                if (savedFsgNavBar == null) {
+                    String fsg = cmd("/system/bin/settings", "get", "global", "force_fsg_nav_bar").trim();
+                    if ("0".equals(fsg) || "1".equals(fsg)) savedFsgNavBar = fsg;
+                }
+                if (savedBrightnessMode == null) {
+                    String bm = cmd("/system/bin/settings", "get", "system", "screen_brightness_mode").trim();
+                    if ("0".equals(bm) || "1".equals(bm)) savedBrightnessMode = bm;
+                }
+                if (savedBrightness == null) {
+                    String br = cmd("/system/bin/settings", "get", "system", "screen_brightness").trim();
+                    if (br.matches("\\d{1,4}")) savedBrightness = br;
+                }
+                // Disable MIUI fullscreen edge gesture stubs (GestureStubLeft/Right/Home) that sit above overlays
+                if ("1".equals(savedFsgNavBar)) {
+                    cmd("/system/bin/settings", "put", "global", "force_fsg_nav_bar", "0");
+                }
+                // Dim physical LCD backlight to minimum to stop white-screen hardware ghost touch
+                // (Desktop Phone Screen & Live Grid remain 100% full brightness!)
+                cmd("/system/bin/settings", "put", "system", "screen_brightness_mode", "0");
+                cmd("/system/bin/settings", "put", "system", "screen_brightness", "1");
                 cmd("/system/bin/cmd", "statusbar", "collapse");
                 cmd("/system/bin/cmd", "statusbar", "send-disable-flag",
                         "statusbar-expansion", "home", "recents", "search", "notification-peek");
             } else {
                 cmd("/system/bin/cmd", "statusbar", "send-disable-flag", "none");
+                if (savedFsgNavBar != null) {
+                    cmd("/system/bin/settings", "put", "global", "force_fsg_nav_bar", savedFsgNavBar);
+                    savedFsgNavBar = null;
+                }
+                if (savedBrightnessMode != null) {
+                    cmd("/system/bin/settings", "put", "system", "screen_brightness_mode", savedBrightnessMode);
+                    savedBrightnessMode = null;
+                }
+                if (savedBrightness != null) {
+                    cmd("/system/bin/settings", "put", "system", "screen_brightness", savedBrightness);
+                    savedBrightness = null;
+                }
             }
         } catch (Exception ignored) {}
     }

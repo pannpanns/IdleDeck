@@ -135,9 +135,17 @@ public final class TouchLockManager {
      * leaving virtually zero window (~15ms) for physical ghost touches.
      */
     public static void endRemotePassThrough() {
+        endRemotePassThroughDelayed(0L);
+    }
+
+    public static void endRemotePassThroughDelayed(long delayMs) {
         if (!locked) return;
         MAIN.removeCallbacks(RESTORE_BLOCK_TASK);
-        MAIN.post(RESTORE_BLOCK_TASK);
+        if (delayMs <= 0L) {
+            MAIN.post(RESTORE_BLOCK_TASK);
+        } else {
+            MAIN.postDelayed(RESTORE_BLOCK_TASK, delayMs);
+        }
     }
 
     public static void pulseRemotePassThrough(long holdMs) {

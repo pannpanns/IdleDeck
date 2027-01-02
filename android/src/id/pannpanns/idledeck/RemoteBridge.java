@@ -322,7 +322,9 @@ public final class RemoteBridge {
         if (target == null) return false;
         boolean passThrough = (slotId == Protocol.PHONE_SCREEN_SLOT_ID || displayId == 0) && TouchLockManager.isLocked();
         if (passThrough) {
-            TouchLockManager.beginRemotePassThrough(400L);
+            // Keep pass-through smoothly open from ACTION_DOWN (0) through ACTION_MOVE (1) until ACTION_UP (2)
+            // so single clicks & drags never get interrupted mid-gesture by the shield!
+            TouchLockManager.beginRemotePassThrough(1800L);
         }
         Parcel req = Parcel.obtain();
         Parcel rep = Parcel.obtain();
@@ -339,8 +341,9 @@ public final class RemoteBridge {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (passThrough) {
-                TouchLockManager.endRemotePassThrough();
+            if (passThrough && (actionCode == 2 || actionCode == 3)) {
+                // Allow InputDispatcher 35ms to finish delivering ACTION_UP, then immediately re-lock!
+                TouchLockManager.endRemotePassThroughDelayed(35L);
             }
             req.recycle();
             rep.recycle();
