@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 public final class ThemePalette {
     public final String id;

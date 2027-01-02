@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -39,7 +39,7 @@ public final class I18n {
 
     public static String tr(Context ctx, String en, String id) {
         if (ctx != null) {
-            SharedPreferences p = ctx.getSharedPreferences("roaltsaku_prefs", Context.MODE_PRIVATE);
+            SharedPreferences p = ctx.getSharedPreferences("idledeck_prefs", Context.MODE_PRIVATE);
             String saved = p.getString(PREF_LANG, EN);
             return ID.equals(saved) ? id : en;
         }

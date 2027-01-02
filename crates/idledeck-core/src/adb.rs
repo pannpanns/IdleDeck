@@ -433,7 +433,7 @@ impl AdbWorker {
                 }
                 if clean_install {
                     self.line(ConsoleKind::Command, format!("$ adb -s {serial} shell force-stop 5 slot & IdleDeck"));
-                    let stop_cmd = "am force-stop com.roblox.client; am force-stop --user 999 com.roblox.client; am force-stop multi.parallel.dualspace.cloner; am force-stop com.multiverseapp; am force-stop --user 999 com.multiverseapp; am force-stop id.roaltsaku.launcher; input keyevent 3";
+                    let stop_cmd = "am force-stop com.roblox.client; am force-stop --user 999 com.roblox.client; am force-stop multi.parallel.dualspace.cloner; am force-stop com.multiverseapp; am force-stop --user 999 com.multiverseapp; am force-stop id.pannpanns.idledeck; input keyevent 3";
                     let _ = self.run_adb_capture(&["-s".into(), serial.clone(), "shell".into(), stop_cmd.into()]).await;
                 }
                 self.line(ConsoleKind::Command, format!("$ adb -s {serial} install -r \"{apk_path}\""));
@@ -455,7 +455,7 @@ impl AdbWorker {
                                 "am".into(),
                                 "start".into(),
                                 "-n".into(),
-                                "id.roaltsaku.launcher/.MainActivity".into(),
+                                "id.pannpanns.idledeck/.MainActivity".into(),
                             ]).await;
                         }
                         self.emit(AdbEvent::Toast { message: "Install APK selesai!".into(), is_error: false });

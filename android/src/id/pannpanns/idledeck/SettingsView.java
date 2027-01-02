@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.app.Activity;
 import android.content.ClipData;
@@ -26,6 +26,7 @@ final class SettingsView {
         void onOpenSetupGuide();
         void onOpenHistory();
         void onRemoteToggled(boolean running);
+        void onSwitchToRemoteMode();
     }
 
     private SettingsView() {}
@@ -338,6 +339,29 @@ final class SettingsView {
 
     private static void buildGeneralSubTab(
             final Activity act, LinearLayout parent, final ThemePalette theme, final Callbacks cb) {
+        // App Mode Switcher Card (Server Host vs Remote Controller)
+        LinearLayout modeCard = card(act, parent, theme);
+        modeCard.addView(title(act, I18n.tr("App Mode · Server (AFK Host)", "Mode Aplikasi · Server (HP AFK)"), theme));
+        muted(act, modeCard,
+                I18n.tr("Server Mode runs Roblox & Shizuku on this phone for 24/7 AFK. Switch to Remote Mode to control another IdleDeck Server phone from this Android device without a PC.",
+                        "Mode Server menjalankan Roblox & Shizuku di HP ini untuk AFK 24/7. Pindah ke Mode Remote untuk mengontrol HP Server IdleDeck lain dari HP ini tanpa laptop."),
+                4, theme);
+        LinearLayout modeRow = row(act, modeCard, 10);
+        actionBtn(act, modeRow, I18n.tr("Switch to Remote Mode (Controller)", "Pindah ke Mode Remote (Kontroler)"),
+                theme.accent, theme.accentText, 0, 42, cb::onSwitchToRemoteMode);
+
+        // Display DPI Recommendation Card
+        LinearLayout dpiCard = card(act, parent, theme);
+        dpiCard.addView(title(act, I18n.tr("Display DPI Setting", "Pengaturan DPI Layar"), theme));
+        int curDpi = act.getResources().getDisplayMetrics().densityDpi;
+        int curSw = act.getResources().getConfiguration().smallestScreenWidthDp;
+        muted(act, dpiCard,
+                I18n.tr("Current device: Smallest Width " + curSw + " dp (" + curDpi + " dpi)\n"
+                                + "Recommended for wide 6-slot Live Grid & Sidebar: Developer Options -> Smallest width = 720 – 760 dp (~228 dpi).",
+                        "HP saat ini: Lebar terkecil " + curSw + " dp (" + curDpi + " dpi)\n"
+                                + "Rekomendasi untuk tampilan Live Grid 6-slot & Sidebar lega: Opsi Developer -> Lebar terkecil = 720 – 760 dp (~228 dpi)."),
+                4, theme);
+
         // Language Card
         LinearLayout langCard = card(act, parent, theme);
         langCard.addView(title(act, I18n.tr("Language", "Bahasa"), theme));
@@ -369,7 +393,8 @@ final class SettingsView {
         String ver = RemoteBridge.appVersionName(act);
         muted(act, aboutCard,
                 "IdleDeck Android v" + ver + "  ·  Protocol v1  ·  Engine v" + Protocol.SERVICE_VERSION
-                        + "\n" + RemoteBridge.deviceDisplayName() + " · Android " + android.os.Build.VERSION.RELEASE,
+                        + "\n" + RemoteBridge.deviceDisplayName() + " · Android " + android.os.Build.VERSION.RELEASE
+                        + "\n© pannpanns",
                 12, theme);
     }
 

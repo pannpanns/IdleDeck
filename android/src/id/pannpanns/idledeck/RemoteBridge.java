@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.app.ActivityManager;
 import android.content.Context;
@@ -27,7 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public final class RemoteBridge {
     private static final String TAG = "IdleDeckRemote";
-    public static final String PREFS = "roaltsaku_prefs";
+    public static final String PREFS = "idledeck_prefs";
     public static final String KEY_REMOTE_ENABLED = "remote_server_enabled";
     public static final String KEY_REMOTE_PORT = "remote_server_port";
     public static final String KEY_REMOTE_PIN = "remote_server_pin";
@@ -395,15 +395,28 @@ public final class RemoteBridge {
             out.put("shizuku_ready", getEngineBinder() != null);
 
             long deviceRamKib = 0L;
+            long availRamKib = 0L;
             try {
                 ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
                 if (am != null) {
                     ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
                     am.getMemoryInfo(mi);
                     deviceRamKib = mi.totalMem / 1024L;
+                    availRamKib = mi.availMem / 1024L;
                 }
             } catch (Throwable ignored) {}
+            if (raw != null && raw.optLong("sysRamTotalKib", 0L) > 0L) {
+                deviceRamKib = raw.optLong("sysRamTotalKib", deviceRamKib);
+                availRamKib = raw.optLong("sysRamAvailKib", availRamKib);
+            }
+            long usedRamKib = Math.max(0L, deviceRamKib - availRamKib);
             out.put("device_ram_kib", deviceRamKib);
+            out.put("system_ram_used_kib", usedRamKib);
+            out.put("system_ram_avail_kib", availRamKib);
+            try {
+                out.put("device_dpi", ctx.getResources().getDisplayMetrics().densityDpi);
+                out.put("device_sw_dp", ctx.getResources().getConfiguration().smallestScreenWidthDp);
+            } catch (Throwable ignored) {}
 
             JSONObject sessionsAll;
             try {
@@ -462,9 +475,11 @@ public final class RemoteBridge {
             out.put("total_ram_kib", totalRamKib);
 
             double cpuC = raw != null ? raw.optDouble("cpuTempC", -1.0) : -1.0;
+            double cpuPct = raw != null ? raw.optDouble("cpuUsagePct", -1.0) : -1.0;
             double batC = raw != null ? raw.optDouble("batTempC", -1.0) : -1.0;
             int batPct = raw != null ? raw.optInt("batteryPct", -1) : -1;
             out.put("cpu_temp_c", cpuC > 0 ? cpuC : JSONObject.NULL);
+            out.put("cpu_usage_pct", cpuPct >= 0 ? cpuPct : JSONObject.NULL);
             out.put("battery_temp_c", batC > 0 ? batC : JSONObject.NULL);
             out.put("battery_pct", (batPct >= 0 && batPct <= 100) ? batPct : JSONObject.NULL);
 

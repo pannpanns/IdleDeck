@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -77,9 +77,9 @@ public final class RemoteHostService extends Service {
         try {
             if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != 0) return;
             if (RemoteBridge.getEngineBinder() == null) {
-                engineArgs = new Shizuku.UserServiceArgs(new ComponentName(this, RoAltEngine.class))
+                engineArgs = new Shizuku.UserServiceArgs(new ComponentName(this, IdleDeckEngine.class))
                         .daemon(true)
-                        .processNameSuffix("roalt")
+                        .processNameSuffix("engine")
                         .version(Protocol.SERVICE_VERSION);
                 Shizuku.bindUserService(engineArgs, engineConn);
             }

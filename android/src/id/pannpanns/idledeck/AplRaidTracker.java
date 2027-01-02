@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.graphics.Bitmap;
 import android.os.SystemClock;

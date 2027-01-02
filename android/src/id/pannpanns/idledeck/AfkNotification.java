@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -10,9 +10,9 @@ import android.graphics.drawable.Icon;
 import android.os.Build;
 
 public final class AfkNotification {
-    public static final String CHANNEL_ID = "roalt_afk_ctrl";
+    public static final String CHANNEL_ID = "idledeck_afk_ctrl";
     public static final int NOTIF_ID = 1501;
-    public static final String EXTRA_ACTION = "roalt_notif_action";
+    public static final String EXTRA_ACTION = "idledeck_notif_action";
     public static final String ACTION_STOP_AFK = "stop_afk";
     public static final String ACTION_ALL_MINI = "all_mini";
 

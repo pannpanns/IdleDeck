@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.content.Context;
 import android.os.Binder;
@@ -94,11 +94,11 @@ public final class FitQueue extends Binder {
         return command("/system/bin/dumpsys", "activity", "activities");
     }
 
-    private static boolean own(String top) { return top.contains(" id.roaltsaku.launcher/"); }
+    private static boolean own(String top) { return top.contains(" id.pannpanns.idledeck/"); }
 
     private void returnGrid() throws Exception {
         command("/system/bin/am", "start", "--user", "0", "--display", "0", "-n",
-                "id.roaltsaku.launcher/.MainActivity", "--ez", "liveGrid", "true");
+                "id.pannpanns.idledeck/.MainActivity", "--ez", "liveGrid", "true");
     }
 
     private void fit(IBinder service, int id) throws Exception {
@@ -178,7 +178,7 @@ public final class FitQueue extends Binder {
                 JSONObject slot = initial.getJSONObject(i);
                 if (ready(slot)) continue;
                 message = "Fit All  " + (i + 1) + "/" + count + "  ·  " + slot.optString("defaultName");
-                Log.i("RoAltFit", message);
+                Log.i("IdleDeckFit", message);
                 fit(service, slot.getInt("userId"));
                 if (!cancelled && i + 1 < count) settle();
             }
@@ -189,12 +189,12 @@ public final class FitQueue extends Binder {
             message = "Fit All  ·  " + active + "/" + count + " aktif"
                     + (active == count ? "" : "  ·  Periksa slot tersisa");
         } catch (Exception error) {
-            Log.w("RoAltFit", "Antrean berhenti", error);
+            Log.w("IdleDeckFit", "Antrean berhenti", error);
             message = "Fit All terhenti. Coba lagi.";
         } finally {
             synchronized (this) {
                 if (cancelled) message = "Antrean dihentikan";
-                Log.i("RoAltFit", message);
+                Log.i("IdleDeckFit", message);
                 finished = SystemClock.elapsedRealtime();
                 running = false;
             }

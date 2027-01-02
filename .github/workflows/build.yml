@@ -42,7 +42,7 @@ jobs:
       - name: Build release binary (IdleDeck.exe with embedded scrcpy + ADB)
         run: cargo build --release -p idledeck-desktop
 
-      - name: Package single-file Setup & Portable executables (Rustify-style)
+      - name: Package single-file Setup & Portable executables
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null

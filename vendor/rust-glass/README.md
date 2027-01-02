@@ -1,4 +1,4 @@
-# rust-glass 0.4.0 for Rustify
+# rust-glass 0.4.0 for IdleDeck
 
 Local source for the Cargo patch in `../../Cargo.toml`, based on
 [MasterKPG/rust-glass at 92ca11a5](https://github.com/MasterKPG/rust-glass/tree/92ca11a5902f4804cac4dda4d287b0f44c18914d/crates/rust-glass).
@@ -32,5 +32,5 @@ Changes of our own
   frame clock and the rest of the interface remain untouched.
 
 Run `cargo test --manifest-path vendor/rust-glass/Cargo.toml -- --include-ignored`
-from the root of Rustify after updating.
+from the root of IdleDeck after updating.
 

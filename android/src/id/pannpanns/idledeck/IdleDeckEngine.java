@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -51,8 +51,8 @@ import java.util.TimerTask;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public class RoAltEngine extends Binder {
-    private static final String TAG = "RoAltEngine";
+public class IdleDeckEngine extends Binder {
+    private static final String TAG = "IdleDeckEngine";
     private static final String ROBLOX_PKG = "com.roblox.client";
     private static final String ROBLOX_LAUNCHER = "com.roblox.client/.startup.LauncherAliasMain";
     private static final String OUR_OVERLAY_REGEX =
@@ -132,9 +132,15 @@ public class RoAltEngine extends Binder {
     private volatile int currentFpsCap = 120;
     private boolean fpsLoaded = false;
     private double cachedCpuTempC = -1.0;
+    private double cachedCpuUsagePct = -1.0;
     private double cachedBatTempC = -1.0;
     private int cachedBatteryPct = -1;
+    private long cachedMemTotalKib = 0L;
+    private long cachedMemAvailKib = 0L;
+    private long prevCpuTotal = -1L;
+    private long prevCpuIdle = -1L;
     private long lastTempReadMs = 0L;
+    private long lastCpuMemReadMs = 0L;
     private boolean configRestored = false;
     private final Map<Integer, Long> remoteDownTimes = new ConcurrentHashMap<>();
 
@@ -175,7 +181,7 @@ public class RoAltEngine extends Binder {
     private Timer aplTimer;
     private final Map<Integer, Long> aplLastNativeScanMs = new ConcurrentHashMap<>();
 
-    public RoAltEngine() {
+    public IdleDeckEngine() {
         trackedPackages.add(ROBLOX_PKG);
         startAplTrackerTimer();
     }
@@ -294,7 +300,7 @@ public class RoAltEngine extends Binder {
         }
     }
 
-    public RoAltEngine(Context context) {
+    public IdleDeckEngine(Context context) {
         this();
         this.ctx = context;
     }
@@ -324,7 +330,7 @@ public class RoAltEngine extends Binder {
 
     private void ensureFrameHandler() {
         if (frameThread == null) {
-            frameThread = new HandlerThread("RoAltFrames");
+            frameThread = new HandlerThread("IdleDeckFrames");
             frameThread.start();
             frameHandler = new Handler(frameThread.getLooper());
         }
@@ -498,7 +504,7 @@ public class RoAltEngine extends Binder {
             List<String> matched = new ArrayList<>();
             for (String p : installedForUser) {
                 String low = p.toLowerCase(Locale.US);
-                if (low.contains("roblox") && !p.equals("id.roaltsaku.launcher")) {
+                if (low.contains("roblox") && !p.equals("id.pannpanns.idledeck")) {
                     matched.add(p);
                 }
             }
@@ -588,7 +594,7 @@ public class RoAltEngine extends Binder {
             String t = line.trim();
             if (!t.startsWith("package:")) continue;
             String pkg = t.substring(8).trim();
-            if (pkg.isEmpty() || pkg.equals("id.roaltsaku.launcher") || pkg.equals(ROBLOX_PKG)
+            if (pkg.isEmpty() || pkg.equals("id.pannpanns.idledeck") || pkg.equals(ROBLOX_PKG)
                     || pkg.equals("moe.shizuku.privileged.api")) continue;
             pkgs.add(pkg);
         }
@@ -604,7 +610,7 @@ public class RoAltEngine extends Binder {
             JSONArray arr = new JSONArray(payloadJson);
             for (int i = 0; i < arr.length(); i++) {
                 String p = arr.optString(i, "").trim();
-                if (!p.isEmpty() && !p.equals(ROBLOX_PKG) && !p.equals("id.roaltsaku.launcher")) {
+                if (!p.isEmpty() && !p.equals(ROBLOX_PKG) && !p.equals("id.pannpanns.idledeck")) {
                     customPackages.add(p);
                 }
             }
@@ -1038,7 +1044,7 @@ public class RoAltEngine extends Binder {
             metricsWorker.execute(() -> {
                 try {
                     int kib = readRamKib(pid);
-                    synchronized (RoAltEngine.this) {
+                    synchronized (IdleDeckEngine.this) {
                         SlotInfo live = slotById.get(slotId);
                         if (kib >= 0 && live != null && live.pid == pid) {
                             ramCache.put(slotId, new int[]{pid, kib});
@@ -1092,9 +1098,86 @@ public class RoAltEngine extends Binder {
         }
     }
 
-    private void refreshTempsCached(boolean force) {
+    private long[] readProcStatSample() {
+        try (BufferedReader br = new BufferedReader(new java.io.FileReader("/proc/stat"))) {
+            String line = br.readLine();
+            if (line == null || !line.startsWith("cpu ")) return null;
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length < 5) return null;
+            long total = 0L;
+            for (int i = 1; i < parts.length; i++) {
+                total += Long.parseLong(parts[i]);
+            }
+            long idle = Long.parseLong(parts[4]);
+            if (parts.length > 5) idle += Long.parseLong(parts[5]); // iowait
+            return new long[]{total, idle};
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void refreshCpuAndMemCached(boolean force) {
         long now = SystemClock.elapsedRealtime();
-        if (!force && (now - lastTempReadMs) < 12000L && cachedCpuTempC > 0) return;
+        if (!force && (now - lastCpuMemReadMs) < 2500L && cachedMemTotalKib > 0L) return;
+        lastCpuMemReadMs = now;
+
+        // 1. CPU usage % via /proc/stat delta
+        long[] s = readProcStatSample();
+        if (s != null) {
+            if (prevCpuTotal < 0L) {
+                prevCpuTotal = s[0];
+                prevCpuIdle = s[1];
+                try { Thread.sleep(100L); } catch (InterruptedException ignored) {}
+                long[] s2 = readProcStatSample();
+                if (s2 != null) {
+                    long dt = s2[0] - prevCpuTotal;
+                    long di = s2[1] - prevCpuIdle;
+                    if (dt > 0L) {
+                        cachedCpuUsagePct = Math.max(0.0, Math.min(100.0, ((dt - di) * 100.0) / dt));
+                    }
+                    prevCpuTotal = s2[0];
+                    prevCpuIdle = s2[1];
+                }
+            } else {
+                long dt = s[0] - prevCpuTotal;
+                long di = s[1] - prevCpuIdle;
+                if (dt > 0L) {
+                    cachedCpuUsagePct = Math.max(0.0, Math.min(100.0, ((dt - di) * 100.0) / dt));
+                    prevCpuTotal = s[0];
+                    prevCpuIdle = s[1];
+                }
+            }
+        }
+
+        // 2. System RAM total & available from /proc/meminfo
+        try (BufferedReader br = new BufferedReader(new java.io.FileReader("/proc/meminfo"))) {
+            long total = 0L, avail = 0L, free = 0L, buffers = 0L, cached = 0L;
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("MemTotal:")) total = parseMemInfoKib(line);
+                else if (line.startsWith("MemAvailable:")) avail = parseMemInfoKib(line);
+                else if (line.startsWith("MemFree:")) free = parseMemInfoKib(line);
+                else if (line.startsWith("Buffers:")) buffers = parseMemInfoKib(line);
+                else if (line.startsWith("Cached:")) cached = parseMemInfoKib(line);
+                if (total > 0L && avail > 0L) break;
+            }
+            if (total > 0L) {
+                cachedMemTotalKib = total;
+                cachedMemAvailKib = avail > 0L ? avail : Math.min(total, free + buffers + cached);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static long parseMemInfoKib(String line) {
+        String digits = line.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) return 0L;
+        try { return Long.parseLong(digits); } catch (NumberFormatException ignored) { return 0L; }
+    }
+
+    private void refreshTempsCached(boolean force) {
+        refreshCpuAndMemCached(force);
+        long now = SystemClock.elapsedRealtime();
+        if (!force && (now - lastTempReadMs) < 8000L && cachedCpuTempC > 0) return;
         lastTempReadMs = now;
         cachedCpuTempC = readCpuTempC();
         try {
@@ -1373,7 +1456,7 @@ public class RoAltEngine extends Binder {
                                 }
                             }
                         } catch (Exception ignored) {}
-                    },"RoAltFitBounds").start();
+                    },"IdleDeckFitBounds").start();
                 }, 4500);
                 try {
                     cmd("/system/bin/am", "task", "resize", Integer.toString(slot.taskId), "0", "0", width, height);
@@ -1519,7 +1602,7 @@ public class RoAltEngine extends Binder {
         cmd("/system/bin/am", "start",
                 "--user", "0",
                 "--windowingMode", "5",
-                "-n", "id.roaltsaku.launcher/.MainActivity");
+                "-n", "id.pannpanns.idledeck/.MainActivity");
         try { Thread.sleep(700); } catch (InterruptedException ignored) {}
         ff = findStackIdByMode("freeform");
         return ff;
@@ -1868,7 +1951,7 @@ public class RoAltEngine extends Binder {
             cmd("/system/bin/am", "start", "-a", "android.intent.action.VIEW",
                     "-d", "market://details?id=" + ROBLOX_PKG);
         } else if ("open_idledeck".equals(action)) {
-            cmd("/system/bin/am", "start", "-n", "id.roaltsaku.launcher/.MainActivity");
+            cmd("/system/bin/am", "start", "-n", "id.pannpanns.idledeck/.MainActivity");
         } else if ("open_tailscale".equals(action)) {
             cmd("/system/bin/monkey", "-p", "com.tailscale.ipn", "-c", "android.intent.category.LAUNCHER", "1");
         } else if ("open_shizuku".equals(action)) {
@@ -1908,12 +1991,12 @@ public class RoAltEngine extends Binder {
             record("Auto-Ke Mini dimatikan");
             return;
         }
-        autoDockTimer = new Timer("RoAltAutoDock", true);
+        autoDockTimer = new Timer("IdleDeckAutoDock", true);
         final Timer current = autoDockTimer;
         autoDockTimer.schedule(new TimerTask() {
             @Override
             public void run() {
-                synchronized (RoAltEngine.this) {
+                synchronized (IdleDeckEngine.this) {
                     if (autoDockTimer != current || !autoDockEnabled) return;
                     try { runAutoDockCheck(); } catch (Exception ignored) {}
                 }
@@ -2128,7 +2211,7 @@ public class RoAltEngine extends Binder {
         int delaySec = (trimSeconds > 0 && trimSeconds <= 15) ? 2 : 3;
         metricsWorker.schedule(() -> {
             int after = readRamKib(pid);
-            synchronized (RoAltEngine.this) {
+            synchronized (IdleDeckEngine.this) {
                 SlotInfo live = slotById.get(slotId);
                 if (after < 0 || live == null || live.pid != pid) {
                     lastTrimMap.put(slotId, "Proses berubah");
@@ -2154,21 +2237,21 @@ public class RoAltEngine extends Binder {
         trimRound = 0;
         if (trimSeconds <= 0) { record("Auto Trim dimatikan"); return; }
         record("Auto Trim aktif: setiap " + formatTrim(trimSeconds));
-        trimTimer = new Timer("RoAltAutoTrim", true);
+        trimTimer = new Timer("IdleDeckAutoTrim", true);
         final Timer current = trimTimer;
         long periodMs = trimSeconds * 1000L;
         trimTimer.schedule(new TimerTask() {
             @Override
             public void run() {
                 List<Integer> active = new ArrayList<>();
-                synchronized (RoAltEngine.this) {
+                synchronized (IdleDeckEngine.this) {
                     if (trimTimer != current) return;
                     trimRound++;
                     try { scan(); } catch (IOException ignored) { return; }
                     for (SlotInfo s : slots) if (s.resumed && s.pid > 0) active.add(s.slotId);
                 }
                 for (int id : active) {
-                    synchronized (RoAltEngine.this) {
+                    synchronized (IdleDeckEngine.this) {
                         if (trimTimer != current) return;
                         try { trimSlot(id, true); } catch (Exception ex) {
                             record("#" + trimRound + " Gagal trim " + displayNameFor(id));
@@ -2192,13 +2275,13 @@ public class RoAltEngine extends Binder {
 
         String modeLabel = antiAfkMode == Protocol.AFK_MODE_JUMP ? "Loncat" : "Tap Aman";
         record("Anti-AFK aktif: tiap " + antiAfkMinutes + " menit (" + modeLabel + ")");
-        antiAfkTimer = new Timer("RoAltAntiAfk", true);
+        antiAfkTimer = new Timer("IdleDeckAntiAfk", true);
         final Timer current = antiAfkTimer;
         long periodMs = antiAfkMinutes * 60000L;
         antiAfkTimer.schedule(new TimerTask() {
             @Override
             public void run() {
-                synchronized (RoAltEngine.this) {
+                synchronized (IdleDeckEngine.this) {
                     if (antiAfkTimer != current) return;
                     try { runAntiAfkCycle(true); } catch (Exception ignored) {}
                 }
@@ -2278,12 +2361,12 @@ public class RoAltEngine extends Binder {
 
         if (!watchdogEnabled) { record("Watchdog Auto-Rejoin dimatikan"); return; }
         record("Watchdog aktif untuk " + watchdogSlots.size() + " slot (cek tiap 30 detik)");
-        watchdogTimer = new Timer("RoAltWatchdog", true);
+        watchdogTimer = new Timer("IdleDeckWatchdog", true);
         final Timer current = watchdogTimer;
         watchdogTimer.schedule(new TimerTask() {
             @Override
             public void run() {
-                synchronized (RoAltEngine.this) {
+                synchronized (IdleDeckEngine.this) {
                     if (watchdogTimer != current || !watchdogEnabled) return;
                     runWatchdogTick();
                 }
@@ -2360,7 +2443,7 @@ public class RoAltEngine extends Binder {
         }
         lastWebhookStatus = "Aktif · setiap " + webhookMinutes + " menit";
         record("Webhook aktif: screenshot tiap " + webhookMinutes + " menit");
-        webhookTimer = new Timer("RoAltWebhook", true);
+        webhookTimer = new Timer("IdleDeckWebhook", true);
         final Timer current = webhookTimer;
         long periodMs = webhookMinutes * 60000L;
         webhookTimer.schedule(new TimerTask() {
@@ -2427,7 +2510,7 @@ public class RoAltEngine extends Binder {
             public void run() {
                 try {
                     JSONObject embed;
-                    synchronized (RoAltEngine.this) {
+                    synchronized (IdleDeckEngine.this) {
                         scan();
                         embed = buildWebhookEmbed(title);
                     }
@@ -2453,7 +2536,7 @@ public class RoAltEngine extends Binder {
                     webhookBusy = false;
                 }
             }
-        }, "RoAltWebhookWorker").start();
+        }, "IdleDeckWebhookWorker").start();
     }
 
     private List<Integer> parseIntArray(String payloadJson, String field) throws Exception {
@@ -2581,7 +2664,7 @@ public class RoAltEngine extends Binder {
                         continue;
                     }
                     if (!top.contains(" u" + slot.userId + " " + slot.pkg + "/")) {
-                        if (!top.isEmpty() && !top.contains(CHOOSER) && !top.contains("id.roaltsaku.launcher/")) break;
+                        if (!top.isEmpty() && !top.contains(CHOOSER) && !top.contains("id.pannpanns.idledeck/")) break;
                         continue;
                     }
                     if (mv) {
@@ -2608,7 +2691,7 @@ public class RoAltEngine extends Binder {
                     // Multi Parallel reuses the splash stub for ActivityNativeMain; BlackBox draws in ~1.8s.
                     Thread.sleep(mp ? 6500 : (bb ? 2200 : 650));
                     if ((mp || bb) && !foreground().contains(" u" + slot.userId + " " + slot.pkg + "/")) continue;
-                    synchronized (RoAltEngine.this) {
+                    synchronized (IdleDeckEngine.this) {
                         scan(false);
                         SlotInfo live = slotById.get(slot.slotId);
                         if (live == null) break;
@@ -2616,7 +2699,7 @@ public class RoAltEngine extends Binder {
                         boolean returnToGrid = live.displayId == 0 && foreground().contains(" t" + live.taskId + "}");
                         moveSlot(live, ensureVd(live.slotId));
                         if (returnToGrid) cmd("/system/bin/am", "start", "--user", "0", "--display", "0",
-                                "-n", "id.roaltsaku.launcher/.MainActivity", "--ez", "liveGrid", "true");
+                                "-n", "id.pannpanns.idledeck/.MainActivity", "--ez", "liveGrid", "true");
                         record("Fit selesai: " + slot.defaultName);
                         return;
                     }
@@ -2627,13 +2710,13 @@ public class RoAltEngine extends Binder {
                 }
                 try {
                     cmd("/system/bin/am", "start", "--user", "0", "--display", "0",
-                            "-n", "id.roaltsaku.launcher/.MainActivity", "--ez", "liveGrid", "true");
+                            "-n", "id.pannpanns.idledeck/.MainActivity", "--ez", "liveGrid", "true");
                 } catch (Exception ignored) {}
             } catch (Exception ex) {
                 Log.w(TAG, "Fit failed for " + slot.slotId, ex);
                 record("Fit gagal: " + slot.defaultName);
             } finally { watchdogPausedUntilMs = SystemClock.elapsedRealtime() + 12000L; fitting = -1; }
-        }, "RoAltFit").start();
+        }, "IdleDeckFit").start();
     }
 
     private synchronized String execute(int op, int arg1, String payload) throws Exception {
@@ -2862,8 +2945,12 @@ public class RoAltEngine extends Binder {
         refreshTempsCached(forceRam);
         root.put("slots", slotArr);
         root.put("cpuTempC", cachedCpuTempC);
+        root.put("cpuUsagePct", cachedCpuUsagePct);
         root.put("batTempC", cachedBatTempC);
         root.put("batteryPct", cachedBatteryPct);
+        root.put("sysRamTotalKib", cachedMemTotalKib);
+        root.put("sysRamAvailKib", cachedMemAvailKib);
+        root.put("sysRamUsedKib", Math.max(0L, cachedMemTotalKib - cachedMemAvailKib));
         root.put("vdProfile", vdProfile);
         root.put("overlayPreset", overlayPreset);
         root.put("fpsCap", currentFpsCap);

@@ -926,18 +926,34 @@ fn draw_compact_gems_loot_card(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col
 /// Right-hand Live Activity Log panel beside Live Grid slots.
 fn draw_right_log_panel(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col_w: f32, box_h: f32) {
     let lang = app.lang();
-    let total_mib = app.engine.total_ram_kib as f64 / 1024.0;
-    let ram_badge = if total_mib >= 1024.0 {
-        format!("RAM: {:.2} GiB", total_mib / 1024.0)
-    } else if total_mib > 0.0 {
-        format!("RAM: {:.0} MiB", total_mib)
+    let has_sys = app.engine.device_ram_kib > 0 && (app.engine.system_ram_used_kib > 0 || app.engine.system_ram_avail_kib > 0);
+    let ram_badge = if has_sys {
+        format!(
+            "RAM: {:.2}/{:.2} GiB ({:.2} free)",
+            app.engine.system_ram_used_kib as f64 / (1024.0 * 1024.0),
+            app.engine.device_ram_kib as f64 / (1024.0 * 1024.0),
+            app.engine.system_ram_avail_kib as f64 / (1024.0 * 1024.0),
+        )
     } else {
-        "RAM: —".into()
+        let total_mib = app.engine.total_ram_kib as f64 / 1024.0;
+        if total_mib >= 1024.0 {
+            format!("RAM: {:.2} GiB", total_mib / 1024.0)
+        } else if total_mib > 0.0 {
+            format!("RAM: {:.0} MiB", total_mib)
+        } else {
+            "RAM: —".into()
+        }
+    };
+    let cpu_badge = match (app.engine.cpu_temp_c, app.engine.cpu_usage_pct) {
+        (Some(t), Some(u)) => format!("CPU: {t:.0}°C ({u:.0}%)"),
+        (Some(t), None) => format!("CPU: {t:.0}°C"),
+        (None, Some(u)) => format!("CPU: {u:.0}%"),
+        _ => String::new(),
     };
     let trim_badge = if app.engine.trim_seconds > 0 {
-        format!("Auto Trim: {}s", app.engine.trim_seconds)
+        format!("Trim: {}s", app.engine.trim_seconds)
     } else {
-        tr(lang, "Auto Trim: Off", "Auto Trim: Mati").into()
+        tr(lang, "Trim: Off", "Trim: Mati").into()
     };
 
     matte_card(ui, pal, col_w, 14.0, |ui| {
@@ -950,7 +966,12 @@ fn draw_right_log_panel(app: &mut DeskApp, ui: &mut Ui, pal: Palette, col_w: f32
             pal.text,
         );
         ui.space(2.0);
-        label_styled(ui, &format!("{ram_badge}  ·  {trim_badge}"), 11.5, Weight::Medium, pal.muted);
+        let sub_line = if cpu_badge.is_empty() {
+            format!("{ram_badge}  ·  {trim_badge}")
+        } else {
+            format!("{ram_badge}\n{cpu_badge}  ·  {trim_badge}")
+        };
+        label_wrapped(ui, &sub_line, 11.0, Weight::Medium, pal.muted);
         ui.space(8.0);
 
         // Quick Trim Now + Copy Log action row

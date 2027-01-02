@@ -422,10 +422,21 @@ fn draw_general_section(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32
         ui.space(6.0);
         label_wrapped(
             ui,
-            &format!("Version: IdleDeck Desktop v{}", env!("CARGO_PKG_VERSION")),
+            &format!("Version: IdleDeck Desktop v{}  ·  © pannpanns", env!("CARGO_PKG_VERSION")),
             11.5,
             Weight::Regular,
             pal.secondary,
+        );
+        label_wrapped(
+            ui,
+            tr(
+                lang,
+                "Recommended Phone DPI: Developer Options -> Smallest width = 720–760 dp (~228 dpi)",
+                "Rekomendasi DPI HP: Opsi Developer -> Lebar terkecil = 720–760 dp (~228 dpi)",
+            ),
+            11.0,
+            Weight::Regular,
+            pal.muted,
         );
         label_wrapped(
             ui,

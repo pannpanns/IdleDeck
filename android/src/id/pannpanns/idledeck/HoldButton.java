@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;

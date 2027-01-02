@@ -8,13 +8,15 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 | Platform | File | Notes |
 | :--- | :--- | :--- |
-| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.0.0/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
-| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.0.0/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
-| **Android (10+ / API 29+)** | [IdleDeck-Android-1.0.0.apk](https://github.com/pannpanns/IdleDeck/releases/download/v1.0.0/IdleDeck-Android-1.0.0.apk) | Required on the Android device. Uses Shizuku (ADB mode, no root required) and includes uniform **BlackBox64 10-Pack** support (up to 12 slots, no XSpace/Multiverse/Work Profiles), updated setup guide, multi-account Host + Party-Member raid tracking, pixel-calibrated 0–9 HUD Gems OCR, and Discord Webhook tracking. |
-| **BlackBox64 Clone 10-Pack** | [IdleDeck-BlackBox64-10Pack.zip](https://github.com/pannpanns/IdleDeck/releases/download/v1.0.0/IdleDeck-BlackBox64-10Pack.zip) | Optional lightweight ad-free cloner pack (`BlackBox64-01.apk` through `BlackBox64-10.apk`). Install as many clones as your phone's RAM supports for uniform, fast `Fit All` auto-mapping. |
+| **Windows (x64) Installer** | [IdleDeck-Setup-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.0/IdleDeck-Setup-windows-x64.exe) | Recommended. Installs a clean single-file `IdleDeck.exe` with Start Menu & Desktop shortcuts, built-in uninstaller, and bundled `scrcpy` + `ADB`. |
+| **Windows (x64) Portable** | [IdleDeck-Portable-windows-x64.exe](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.0/IdleDeck-Portable-windows-x64.exe) | Run directly without installing. |
+| **Android (10+ / API 29+)** | [IdleDeck-Android-1.1.0.apk](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.0/IdleDeck-Android-1.1.0.apk) | Dual-mode Android app: **Server Mode (AFK Host)** with Shizuku + **Remote Mode (Controller)** to control an AFK phone from another Android phone without a PC. Includes live CPU Temp + CPU %, System RAM Used/Available, and BlackBox64 10-Pack support. |
+| **BlackBox64 Clone 10-Pack** | [IdleDeck-BlackBox64-10Pack.zip](https://github.com/pannpanns/IdleDeck/releases/download/v1.1.0/IdleDeck-BlackBox64-10Pack.zip) | Optional lightweight ad-free cloner pack (`BlackBox64-01.apk` through `BlackBox64-10.apk`). Install as many clones as your phone's RAM supports for uniform, fast `Fit All` auto-mapping. |
 
 ## Key Features
 
+- **Dual-Mode Android (Server & Remote Controller)**: Run **Server Mode** on your AFK phone (Shizuku + multi-Roblox) or **Remote Mode** on a second Android phone to view Live Grid, Phone Screen, and Inventory & Gems over Wi-Fi or Tailscale — no laptop required!
+- **Live Hardware Telemetry**: Real-time **Processor Temperature + CPU Usage %** and **System RAM Used / Available** alongside per-slot RAM on both Desktop and Android.
 - **Live Grid & Full View**: Monitor up to 12 virtual Roblox displays at once, rename accounts cleanly (`Slot (AccountName)`), trigger `Fit All` / `Join All` / `Recover`, hold `Stop All` (1.2s safety hold), and control any slot directly with mouse drag, scroll, and keyboard input.
 - **Live Phone Screen (`Ctrl+2`)**: Mirror and control the phone's full main screen (`Display 0`, portrait or landscape) remotely over Wi-Fi or Tailscale with `Back` / `Home` / `Recents` / `Notif` / `Wake` controls and 1-click shortcuts (`Update Roblox (Play Store)`, `IdleDeck`, `Tailscale`, `Shizuku`, `Phone Settings`).
 - **Inventory & Gems (`Ctrl+3`)**: Per-account **Anime Pixel Legends** tracker with top-right Blue/Pink Gems OCR detection, session gain tracking, and a complete Raid Drops catalog (**Arsenal Horror**, **Siege Golem**, **Owl Empress**, **Krampus**, and **Special/Retired** raids) separated per account.
@@ -28,7 +30,9 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 
 ### 1. Set Up Your Android Phone
 
-1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.0.0.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest).
+1. **Install IdleDeck Android**: Download and install `IdleDeck-Android-1.1.0.apk` from [GitHub Releases](https://github.com/pannpanns/IdleDeck/releases/latest), then choose **Server Mode (AFK Host)** on your AFK phone (or **Remote Mode** on a controller phone).
+2. **Recommended Display DPI (Optional, for wide Live Grid & Sidebar)**:
+   - On your Android phone, open **Settings -> Developer Options -> Smallest width** (*Lebar terkecil*) and set it to **`720` – `760` dp** (`~228 dpi` on 1080p screens) for the cleanest wide 6-slot Live Grid and sidebar rail layout.
 2. **Install & Start Shizuku (No Root Required)**:
    - Install [Shizuku](https://shizuku.rikka.app/guide/setup/) on your phone.
    - Enable **Developer Options** and **Wireless Debugging** (Android 11+), then pair and start Shizuku (or start it via USB ADB on Android 10).

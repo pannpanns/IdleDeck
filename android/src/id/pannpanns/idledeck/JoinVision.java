@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 final class JoinVision {
     static int lum(int c){return ((c>>16&255)+(c>>8&255)+(c&255))/3;}

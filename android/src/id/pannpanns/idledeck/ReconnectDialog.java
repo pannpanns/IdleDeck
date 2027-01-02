@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 // Match only the centered dark Roblox dialog with outlined Leave and white Reconnect.
 final class ReconnectDialog {

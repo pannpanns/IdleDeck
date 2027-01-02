@@ -104,15 +104,18 @@ fn draw_rail_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         ui.space(4.0);
     }
 
-    let rem = (ui.available_height() - 20.0).max(8.0);
+    let rem = (ui.available_height() - 34.0).max(8.0);
     ui.space(rem);
-    let dot_box = ui.allocate(vec2(ui.available_width(), 16.0));
+    let dot_box = ui.allocate(vec2(ui.available_width(), 14.0));
     let dot_color = match &app.phase {
         ConnectionPhase::Connected { .. } => pal.success,
         ConnectionPhase::Error { .. } => pal.danger,
         _ => pal.faint,
     };
     paint_dot(&mut ui.painter(), dot_box.center(), 4.5, dot_color);
+    let copy_r = ui.allocate(vec2(ui.available_width(), 14.0));
+    let copy_l = ui.layout_text("© pannpanns", &TextStyle::new(8.0).weight(Weight::Medium));
+    ui.painter().text_centered(copy_r, &copy_l, pal.faint, 0.75);
 }
 
 fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
@@ -297,8 +300,9 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     };
     let upd_h = if update_pill_lbl.is_some() { 38.0 } else { 0.0 };
 
-    let tel_h = 108.0;
-    let spacer = (ui.available_height() - tel_h - upd_h - 8.0).max(12.0);
+    let tel_h = 136.0;
+    let copy_h = 16.0;
+    let spacer = (ui.available_height() - tel_h - upd_h - copy_h - 10.0).max(10.0);
     ui.space(spacer);
 
     if let Some(lbl) = update_pill_lbl {
@@ -322,21 +326,52 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
     let tel_r = ui.allocate(vec2(w, tel_h));
     let connected = app.is_connected();
-    let ram_str = if connected {
+    let has_sys_ram = connected && app.engine.device_ram_kib > 0 && (app.engine.system_ram_used_kib > 0 || app.engine.system_ram_avail_kib > 0);
+    let ram_str = if has_sys_ram {
+        format!(
+            "{:.2} / {:.2} GiB",
+            app.engine.system_ram_used_kib as f64 / (1024.0 * 1024.0),
+            app.engine.device_ram_kib as f64 / (1024.0 * 1024.0),
+        )
+    } else if connected {
         format!("{:.2} GiB", app.engine.total_ram_kib as f64 / (1024.0 * 1024.0))
     } else {
         "—".into()
     };
-    let ram_frac = if connected && app.engine.device_ram_kib > 0 {
+    let ram_sub = if has_sys_ram {
+        format!(
+            "{:.2} GiB {} · {} {:.2} GiB",
+            app.engine.system_ram_avail_kib as f64 / (1024.0 * 1024.0),
+            tr(lang, "free", "tersedia"),
+            tr(lang, "Slots", "Slot"),
+            app.engine.total_ram_kib as f64 / (1024.0 * 1024.0),
+        )
+    } else {
+        String::new()
+    };
+    let ram_frac = if has_sys_ram {
+        (app.engine.system_ram_used_kib as f32 / app.engine.device_ram_kib as f32).clamp(0.0, 1.0)
+    } else if connected && app.engine.device_ram_kib > 0 {
         (app.engine.total_ram_kib as f32 / app.engine.device_ram_kib as f32).clamp(0.0, 1.0)
     } else {
         0.0
     };
     let smooth_ram = animate_seeded(ui.ctx, Id::new("sb_ram_bar"), ram_frac, Tuning::new(0.45, 0.95));
-    let temp_str = if connected {
-        let c = app.engine.cpu_temp_c.map(|v| format!("{v:.0}°")).unwrap_or_else(|| "—".into());
-        let b = app.engine.battery_temp_c.map(|v| format!("{v:.0}°")).unwrap_or_else(|| "—".into());
-        format!("{c} / {b}")
+    let cpu_str = if connected {
+        let t = app.engine.cpu_temp_c.map(|v| format!("{v:.0}°C")).unwrap_or_else(|| "—".into());
+        match app.engine.cpu_usage_pct {
+            Some(u) => format!("{t} · {u:.0}%"),
+            None => t,
+        }
+    } else {
+        "—".into()
+    };
+    let bat_str = if connected {
+        let b = app.engine.battery_temp_c.map(|v| format!("{v:.0}°C")).unwrap_or_else(|| "—".into());
+        match app.engine.battery_pct {
+            Some(pct) => format!("{b} · {pct}%"),
+            None => b,
+        }
     } else {
         "—".into()
     };
@@ -348,37 +383,64 @@ fn draw_full_sidebar_contents(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
 
     {
         let hdr = ui.layout_text(tr(lang, "DEVICE TELEMETRY", "TELEMETRI HP"), &TextStyle::new(9.5).weight(Weight::Bold));
-        let k1 = ui.layout_text("RAM", &TextStyle::new(11.0));
-        let v1 = ui.layout_text(&ram_str, &TextStyle::new(11.0).weight(Weight::Semibold));
-        let k2 = ui.layout_text("CPU / Bat", &TextStyle::new(11.0));
-        let v2 = ui.layout_text(&temp_str, &TextStyle::new(11.0).weight(Weight::Semibold));
-        let k4 = ui.layout_text("USB / ADB", &TextStyle::new(11.0));
-        let v4 = ui.layout_text(&adb_str, &TextStyle::new(11.0).weight(Weight::Semibold));
+        let k1 = ui.layout_text("RAM", &TextStyle::new(10.5));
+        let v1 = ui.layout_text(&ram_str, &TextStyle::new(10.5).weight(Weight::Semibold));
+        let v1_sub = if !ram_sub.is_empty() {
+            Some(ui.layout_text(&ram_sub, &TextStyle::new(9.2).weight(Weight::Medium)))
+        } else {
+            None
+        };
+        let k2 = ui.layout_text("CPU", &TextStyle::new(10.5));
+        let v2 = ui.layout_text(&cpu_str, &TextStyle::new(10.5).weight(Weight::Semibold));
+        let k3 = ui.layout_text(tr(lang, "Battery", "Baterai"), &TextStyle::new(10.5));
+        let v3 = ui.layout_text(&bat_str, &TextStyle::new(10.5).weight(Weight::Semibold));
+        let k4 = ui.layout_text("USB / ADB", &TextStyle::new(10.5));
+        let v4 = ui.layout_text(&adb_str, &TextStyle::new(10.5).weight(Weight::Semibold));
+
+        let bar_col = if smooth_ram >= 0.88 {
+            pal.danger
+        } else if smooth_ram >= 0.72 {
+            Color::hex(0xF59E0B)
+        } else {
+            pal.accent
+        };
 
         let mut p = ui.painter();
         p.fill(tel_r, Corner::Radius(12.0), pal.card);
         p.stroke(tel_r, Corner::Radius(12.0), 1.0, pal.border);
-        let x0 = tel_r.min.x + 12.0;
-        let xr = tel_r.max.x - 12.0;
-        p.text(vec2(x0, tel_r.min.y + 10.0), &hdr, pal.faint);
+        let x0 = tel_r.min.x + 11.0;
+        let xr = tel_r.max.x - 11.0;
+        p.text(vec2(x0, tel_r.min.y + 8.0), &hdr, pal.faint);
 
-        p.text(vec2(x0, tel_r.min.y + 30.0), &k1, pal.muted);
-        p.text(vec2(xr - v1.size.x, tel_r.min.y + 30.0), &v1, pal.text);
+        p.text(vec2(x0, tel_r.min.y + 25.0), &k1, pal.muted);
+        p.text(vec2(xr - v1.size.x, tel_r.min.y + 25.0), &v1, pal.text);
 
-        let bar = Rect::from_min_size(vec2(x0, tel_r.min.y + 49.0), vec2(xr - x0, 5.0));
+        let bar = Rect::from_min_size(vec2(x0, tel_r.min.y + 42.0), vec2(xr - x0, 4.5));
         p.fill(bar, Corner::Radius(3.0), pal.raised);
         if smooth_ram > 0.01 {
-            p.fill(Rect::from_min_size(bar.min, vec2(bar.width() * smooth_ram, 5.0)), Corner::Radius(3.0), pal.accent);
+            p.fill(Rect::from_min_size(bar.min, vec2(bar.width() * smooth_ram, 4.5)), Corner::Radius(3.0), bar_col);
+        }
+        if let Some(sub) = &v1_sub {
+            p.text(vec2(x0, tel_r.min.y + 50.0), sub, pal.faint);
         }
 
-        p.text(vec2(x0, tel_r.min.y + 62.0), &k2, pal.muted);
-        p.text(vec2(xr - v2.size.x, tel_r.min.y + 62.0), &v2, pal.text);
+        let cpu_y = if v1_sub.is_some() { 68.0 } else { 58.0 };
+        p.text(vec2(x0, tel_r.min.y + cpu_y), &k2, pal.muted);
+        p.text(vec2(xr - v2.size.x, tel_r.min.y + cpu_y), &v2, pal.text);
 
-        p.text(vec2(x0, tel_r.min.y + 84.0), &k4, pal.muted);
+        p.text(vec2(x0, tel_r.min.y + cpu_y + 20.0), &k3, pal.muted);
+        p.text(vec2(xr - v3.size.x, tel_r.min.y + cpu_y + 20.0), &v3, pal.text);
+
+        p.text(vec2(x0, tel_r.min.y + cpu_y + 40.0), &k4, pal.muted);
         p.text(
-            vec2(xr - v4.size.x, tel_r.min.y + 84.0),
+            vec2(xr - v4.size.x, tel_r.min.y + cpu_y + 40.0),
             &v4,
             if app.adb_devices.is_empty() { pal.faint } else { pal.success },
         );
     }
+
+    ui.space(4.0);
+    let copy_r = ui.allocate(vec2(w, copy_h));
+    let copy_l = ui.layout_text("© pannpanns", &TextStyle::new(9.5).weight(Weight::Medium));
+    ui.painter().text_centered(copy_r, &copy_l, pal.faint, 0.72);
 }

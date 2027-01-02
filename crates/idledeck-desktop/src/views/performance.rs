@@ -33,6 +33,10 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
         Weight::Regular,
         pal.muted,
     );
+    ui.space(10.0);
+
+    // Live Hardware Telemetry Strip (Processor Temp + Usage %, RAM Used / Available, Recommended DPI)
+    draw_telemetry_strip(ui, app, pal, total_w);
     ui.space(12.0);
 
     if total_w >= 860.0 {
@@ -49,6 +53,96 @@ pub fn draw(ui: &mut Ui, app: &mut DeskApp, pal: Palette) {
         draw_left_column(ui, app, pal, total_w);
         ui.space(14.0);
         draw_log_column(ui, app, pal, total_w, 300.0);
+    }
+}
+
+fn draw_telemetry_strip(ui: &mut Ui, app: &DeskApp, pal: Palette, total_w: f32) {
+    let lang = app.lang();
+    let connected = app.is_connected();
+
+    let cpu_val = if connected {
+        let t = app.engine.cpu_temp_c.map(|v| format!("{v:.1}°C")).unwrap_or_else(|| "—".into());
+        match app.engine.cpu_usage_pct {
+            Some(u) => format!("{t}  ·  {u:.0}%"),
+            None => t,
+        }
+    } else {
+        "—".into()
+    };
+    let cpu_sub = if connected {
+        let b = app.engine.battery_temp_c.map(|v| format!("{v:.1}°C")).unwrap_or_else(|| "—".into());
+        let pct = app.engine.battery_pct.map(|p| format!(" ({p}%)")).unwrap_or_default();
+        format!("{}: {b}{pct}", tr(lang, "Battery", "Baterai"))
+    } else {
+        tr(lang, "Connect phone for live CPU stats", "Hubungkan HP untuk statistik CPU").into()
+    };
+
+    let has_sys = connected && app.engine.device_ram_kib > 0 && (app.engine.system_ram_used_kib > 0 || app.engine.system_ram_avail_kib > 0);
+    let ram_val = if has_sys {
+        format!(
+            "{:.2} / {:.2} GiB",
+            app.engine.system_ram_used_kib as f64 / (1024.0 * 1024.0),
+            app.engine.device_ram_kib as f64 / (1024.0 * 1024.0),
+        )
+    } else if connected {
+        format!("{:.2} GiB", app.engine.total_ram_kib as f64 / (1024.0 * 1024.0))
+    } else {
+        "—".into()
+    };
+    let ram_sub = if has_sys {
+        format!(
+            "{:.2} GiB {} · {} {:.2} GiB",
+            app.engine.system_ram_avail_kib as f64 / (1024.0 * 1024.0),
+            tr(lang, "available", "tersedia"),
+            tr(lang, "Slots", "Slot"),
+            app.engine.total_ram_kib as f64 / (1024.0 * 1024.0),
+        )
+    } else {
+        tr(lang, "System RAM used from available", "Pemakaian RAM dari RAM tersedia").into()
+    };
+
+    let dpi_val = match (app.engine.device_sw_dp, app.engine.device_dpi) {
+        (Some(sw), Some(dpi)) => format!("{sw} dp ({dpi} dpi)"),
+        _ => "760 dp (~228 dpi)".into(),
+    };
+    let dpi_sub = tr(
+        lang,
+        "Recommended: Smallest Width 720–760 dp (~228 dpi)",
+        "Rekomendasi: Lebar Terkecil 720–760 dp (~228 dpi)",
+    )
+    .to_string();
+
+    let tiles = [
+        (tr(lang, "PROCESSOR (TEMP · USAGE)", "PROSESOR (SUHU · CPU%)"), cpu_val, cpu_sub),
+        (tr(lang, "SYSTEM RAM (USED / TOTAL)", "RAM SISTEM (TERPAKAI / TOTAL)"), ram_val, ram_sub),
+        (tr(lang, "PHONE DISPLAY DPI", "DPI LAYAR HP"), dpi_val, dpi_sub),
+    ];
+
+    let gap = 10.0;
+    let cols: usize = if total_w >= 760.0 { 3 } else { 1 };
+    let cw = ((total_w - gap * (cols as f32 - 1.0)) / cols as f32).max(180.0);
+    let th = 76.0;
+
+    for chunk in tiles.chunks(cols) {
+        let row = ui.allocate(vec2(total_w, th));
+        for (i, (lbl, val, sub)) in chunk.iter().enumerate() {
+            let r = Rect::from_min_size(vec2(row.min.x + i as f32 * (cw + gap), row.min.y), vec2(cw, th));
+            let s1 = TextStyle::new(9.5).weight(Weight::Bold);
+            let s2 = TextStyle::new(16.0).weight(Weight::Bold);
+            let s3 = TextStyle::new(10.5).weight(Weight::Medium);
+            let l1 = ui.layout_text(lbl, &s1);
+            let l2 = ui.layout_text(val, &s2);
+            let l3 = ui.layout_text(sub, &s3);
+            let mut p = ui.painter();
+            p.fill(r, Corner::Radius(12.0), pal.card);
+            p.stroke(r, Corner::Radius(12.0), 1.0, pal.border);
+            p.text(vec2((r.min.x + 12.0).round(), (r.min.y + 10.0).round()), &l1, pal.muted);
+            p.text(vec2((r.min.x + 12.0).round(), (r.min.y + 27.0).round()), &l2, pal.text);
+            p.text(vec2((r.min.x + 12.0).round(), (r.min.y + 52.0).round()), &l3, pal.faint);
+        }
+        if cols == 1 {
+            ui.space(gap);
+        }
     }
 }
 

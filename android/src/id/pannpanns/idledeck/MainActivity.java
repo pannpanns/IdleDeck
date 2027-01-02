@@ -1,4 +1,4 @@
-package id.roaltsaku.launcher;
+package id.pannpanns.idledeck;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -59,7 +59,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
-    private static final String PREFS = "roaltsaku_prefs";
+    private static final String PREFS = "idledeck_prefs";
     private static final String KEY_THEME = "theme_id";
     private static final String KEY_SELECTED = "selected_users";
     private static final String KEY_LAST_URI = "last_join_input";
@@ -76,6 +76,9 @@ public class MainActivity extends Activity {
     private static final String KEY_WATCHDOG_ENABLED = "watchdog_enabled";
     private static final String KEY_AUTO_DOCK = "auto_dock_enabled";
     private static final String KEY_CUSTOM_PKGS = "custom_packages";
+    private static final String KEY_APP_MODE = "app_mode";
+    private static final String MODE_SERVER = "server";
+    private static final String MODE_REMOTE = "remote";
     private static final long POLL_INTERVAL_MS = 6000L;
 
     private static final int[] TRIM_INTERVALS = {0, 10, 30, 60, 300};
@@ -120,6 +123,8 @@ public class MainActivity extends Activity {
 
     private SharedPreferences prefs;
     private ThemePalette theme;
+    private String appMode = "";
+    private RemoteModeView remoteModeView;
 
     private IBinder remote;
     private Shizuku.UserServiceArgs serviceArgs;
@@ -178,8 +183,10 @@ public class MainActivity extends Activity {
     private TextView statusPill;
     private TextView metricActiveVal;
     private TextView metricRamVal;
+    private TextView metricRamSub;
     private TextView metricFpsVal;
     private TextView metricTempVal;
+    private TextView metricTempSub;
     private LinearLayout connectBanner;
     private TextView connectMessage;
 
@@ -519,7 +526,118 @@ public class MainActivity extends Activity {
                     if (activeTab == SETTINGS && settingsSubTab == 0) refreshSettingsTab();
                 }, 260);
             }
+
+            @Override
+            public void onSwitchToRemoteMode() {
+                switchAppMode(MODE_REMOTE);
+            }
         });
+    }
+
+    private void switchAppMode(String nextMode) {
+        if (nextMode.equals(appMode)) return;
+        appMode = nextMode;
+        prefs.edit().putString(KEY_APP_MODE, appMode).apply();
+        if (MODE_REMOTE.equals(appMode)) {
+            handler.removeCallbacks(pollTask);
+            handler.removeCallbacks(guardTick);
+            handler.removeCallbacks(reconnectCheck);
+            handler.removeCallbacks(batchCheck);
+            stopPreview();
+            closeViewer();
+            buildRemoteModeUi();
+        } else {
+            if (remoteModeView != null) {
+                remoteModeView.destroy();
+                remoteModeView = null;
+            }
+            buildUi();
+            connect(false);
+            reschedulePoll();
+        }
+    }
+
+    private void buildModePickerUi() {
+        applySystemBars();
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setBackgroundColor(theme.surface);
+
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setGravity(Gravity.CENTER_VERTICAL);
+        wrap.setPadding(dp(22), dp(28), dp(22), dp(24));
+        sv.addView(wrap, new ScrollView.LayoutParams(-1, -2));
+
+        TextView brand = new TextView(this);
+        brand.setText("IdleDeck");
+        brand.setTextSize(26);
+        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        brand.setTextColor(theme.textPrimary);
+        brand.setGravity(Gravity.CENTER);
+        wrap.addView(brand);
+
+        TextView sub = makeMutedNote(wrap,
+                I18n.tr("Choose how this Android device will be used. You can switch modes anytime in Settings.",
+                        "Pilih peran HP Android ini. Kamu bisa pindah mode kapan saja di Setelan."), 6);
+        sub.setGravity(Gravity.CENTER);
+
+        // Card 1: Server Mode (AFK Host)
+        LinearLayout srvCard = makeCard(wrap);
+        makeSectionTitle(srvCard, I18n.tr("1. Server Mode (AFK Phone Host)", "1. Mode Server (HP AFK Utama)"));
+        makeMutedNote(srvCard, I18n.tr(
+                "Runs multi-instance Roblox + Shizuku on this phone 24/7 with Live Grid, Auto Trim, Auto-Recovery, and Remote Server (:8765) so Desktop or another phone can control it.",
+                "Menjalankan multi-Roblox + Shizuku di HP ini 24/7 dengan Live Grid, Auto Trim, Auto-Recovery, dan Server Remote (:8765) agar bisa dikontrol dari Laptop atau HP lain."), 6);
+        LinearLayout r1 = makeRow(srvCard, 12);
+        makeActionButton(r1, I18n.tr("Start in Server Mode", "Masuk Mode Server"),
+                theme.accent, theme.accentText, 0, 44, () -> switchAppMode(MODE_SERVER));
+
+        // Card 2: Remote Mode (Controller)
+        LinearLayout remCard = makeCard(wrap);
+        makeSectionTitle(remCard, I18n.tr("2. Remote Mode (Android Controller)", "2. Mode Remote (Kontroler dari HP)"));
+        makeMutedNote(remCard, I18n.tr(
+                "Control your AFK Server phone remotely over Tailscale or Wi-Fi — identical to IdleDeck Desktop (Live Grid, Phone Screen, Inventory & Gems) without needing a laptop or Shizuku.",
+                "Kontrol HP Server AFK jarak jauh lewat Tailscale atau Wi-Fi — seperti IdleDeck Desktop (Live Grid, Layar HP, Inventaris & Gems) tanpa butuh laptop atau Shizuku."), 6);
+        LinearLayout r2 = makeRow(remCard, 12);
+        makeActionButton(r2, I18n.tr("Start in Remote Mode", "Masuk Mode Remote"),
+                theme.cardAlt, theme.textPrimary, theme.border, 44, () -> switchAppMode(MODE_REMOTE));
+
+        TextView copy = new TextView(this);
+        copy.setText("© pannpanns");
+        copy.setTextSize(10);
+        copy.setTextColor(theme.textMuted);
+        copy.setAlpha(0.7f);
+        copy.setGravity(Gravity.CENTER);
+        copy.setPadding(0, dp(22), 0, 0);
+        wrap.addView(copy);
+
+        setContentView(sv);
+    }
+
+    private void buildRemoteModeUi() {
+        applySystemBars();
+        if (remoteModeView == null) {
+            remoteModeView = new RemoteModeView(this, prefs, theme, new RemoteModeView.HostCallbacks() {
+                @Override
+                public void onSwitchToServerMode() {
+                    switchAppMode(MODE_SERVER);
+                }
+
+                @Override
+                public void onSelectTheme(ThemePalette palette) {
+                    theme = palette;
+                    prefs.edit().putString(KEY_THEME, theme.id).apply();
+                    buildRemoteModeUi();
+                }
+
+                @Override
+                public void onSelectLanguage(String langCode) {
+                    I18n.set(prefs, langCode);
+                    buildRemoteModeUi();
+                }
+            });
+        }
+        setContentView(remoteModeView.build(theme));
     }
 
     @Override
@@ -541,12 +659,23 @@ public class MainActivity extends Activity {
         } else if (getIntent().getBooleanExtra("liveGrid", false)) {
             activeTab = GRID;
         }
-        buildUi();
+        appMode = prefs.getString(KEY_APP_MODE, "");
+        if (getIntent().getBooleanExtra("liveGrid", false)) {
+            appMode = MODE_SERVER;
+            prefs.edit().putString(KEY_APP_MODE, MODE_SERVER).apply();
+        }
+        if (MODE_REMOTE.equals(appMode)) {
+            buildRemoteModeUi();
+        } else if (MODE_SERVER.equals(appMode)) {
+            buildUi();
+        } else {
+            buildModePickerUi();
+        }
         handleIntentAction(getIntent());
 
         RemoteBridge.setUiHooks(remoteUiHooks);
         RemoteBridge.addStatusListener(remoteStatusListener);
-        if (RemoteBridge.isRemoteEnabled(this) && !RemoteBridge.isServerRunning()) {
+        if (MODE_SERVER.equals(appMode) && RemoteBridge.isRemoteEnabled(this) && !RemoteBridge.isServerRunning()) {
             RemoteHostService.startService(this);
         }
 
@@ -600,6 +729,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isResumedNow = true;
+        if (!MODE_SERVER.equals(appMode)) return;
         handler.postDelayed(reconnectCheck, 2000); handler.removeCallbacks(guardTick);handler.postDelayed(guardTick,2300);
         inspectApps();
         renderSetup();
@@ -629,6 +759,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (remoteModeView != null) {
+            remoteModeView.destroy();
+            remoteModeView = null;
+        }
         RemoteBridge.removeStatusListener(remoteStatusListener);
         RemoteBridge.setUiHooks(null);
         handler.removeCallbacks(pollTask);
@@ -914,6 +1048,16 @@ public class MainActivity extends Activity {
         // Tab 4: Settings (Remote | Theme | General)
         refreshSettingsTab();
 
+        // Subtle small copyright footer on Server Mode page
+        TextView pageCopy = new TextView(this);
+        pageCopy.setText("© pannpanns");
+        pageCopy.setTextSize(10);
+        pageCopy.setTextColor(theme.textMuted);
+        pageCopy.setAlpha(0.68f);
+        pageCopy.setGravity(Gravity.CENTER);
+        pageCopy.setPadding(0, dp(14), 0, dp(4));
+        page.addView(pageCopy, new LinearLayout.LayoutParams(-1, -2));
+
         selectTab(activeTab);
         setContentView(rootFrame);
 
@@ -1103,6 +1247,26 @@ public class MainActivity extends Activity {
         statusPill.setPadding(0, dp(3), 0, 0);
         titleCol.addView(statusPill);
 
+        Button btnRemoteSwitch = new Button(this);
+        btnRemoteSwitch.setText(I18n.tr("Remote", "Remote"));
+        btnRemoteSwitch.setAllCaps(false);
+        btnRemoteSwitch.setTextSize(11.5f);
+        btnRemoteSwitch.setTypeface(Typeface.DEFAULT_BOLD);
+        btnRemoteSwitch.setTextColor(theme.textPrimary);
+        btnRemoteSwitch.setStateListAnimator(null);
+        btnRemoteSwitch.setBackground(roundedBox(theme.cardAlt, theme.border, 10));
+        btnRemoteSwitch.setPadding(dp(10), 0, dp(10), 0);
+        btnRemoteSwitch.setMinWidth(0);
+        btnRemoteSwitch.setMinimumWidth(0);
+        btnRemoteSwitch.setOnClickListener(v -> {
+            flashTap(v);
+            switchAppMode(MODE_REMOTE);
+        });
+        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
+        rsLp.leftMargin = dp(6);
+        topRow.addView(btnRemoteSwitch, rsLp);
+
         Button btnRefresh = new Button(this);
         btnRefresh.setText(I18n.tr("Refresh", "Segarkan"));
         btnRefresh.setAllCaps(false);
@@ -1157,12 +1321,50 @@ public class MainActivity extends Activity {
         return val;
     }
 
+    private TextView[] addMetricTileWithSub(LinearLayout row, String label, String initialVal, String initialSub) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(roundedBox(theme.card, theme.border, 12));
+        box.setPadding(dp(10), dp(7), dp(10), dp(7));
+
+        TextView lbl = new TextView(this);
+        lbl.setText(label);
+        lbl.setTextSize(9.5f);
+        lbl.setTextColor(theme.textMuted);
+        box.addView(lbl);
+
+        TextView val = new TextView(this);
+        val.setText(initialVal);
+        val.setTextSize(13.5f);
+        val.setSingleLine(true);
+        val.setTypeface(Typeface.DEFAULT_BOLD);
+        val.setTextColor(theme.textPrimary);
+        val.setPadding(0, dp(2), 0, 0);
+        box.addView(val);
+
+        TextView sub = new TextView(this);
+        sub.setText(initialSub);
+        sub.setTextSize(9.5f);
+        sub.setSingleLine(true);
+        sub.setTextColor(theme.textMuted);
+        box.addView(sub);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (row.getChildCount() > 0) lp.leftMargin = dp(8);
+        row.addView(box, lp);
+        return new TextView[]{val, sub};
+    }
+
     private void buildMetricsStrip(LinearLayout parent) {
         LinearLayout row = makeRow(parent, 10);
         metricActiveVal = addMetricTile(row, I18n.tr("SLOTS", "SLOT"), "0 / 0");
-        metricRamVal = addMetricTile(row, "RAM", "—");
+        TextView[] ramPair = addMetricTileWithSub(row, I18n.tr("RAM USED / TOTAL", "RAM TERPAKAI"), "—", "—");
+        metricRamVal = ramPair[0];
+        metricRamSub = ramPair[1];
         metricFpsVal = null;
-        metricTempVal = addMetricTile(row, "CPU / BAT", "—");
+        TextView[] cpuPair = addMetricTileWithSub(row, I18n.tr("CPU TEMP · %", "SUHU · CPU%"), "—", "Bat —");
+        metricTempVal = cpuPair[0];
+        metricTempSub = cpuPair[1];
     }
 
     private void buildTabBar(LinearLayout parent) {
@@ -1190,6 +1392,16 @@ public class MainActivity extends Activity {
                 l.topMargin = dp(i == 0 ? 18 : 5);
                 sideRail.addView(b, l);
             }
+            View railSpacer = new View(this);
+            sideRail.addView(railSpacer, new LinearLayout.LayoutParams(-1, 0, 1f));
+            TextView railCopy = new TextView(this);
+            railCopy.setText("© pannpanns");
+            railCopy.setTextSize(9.5f);
+            railCopy.setTextColor(theme.textMuted);
+            railCopy.setAlpha(0.68f);
+            railCopy.setGravity(Gravity.CENTER);
+            railCopy.setPadding(0, dp(4), 0, dp(2));
+            sideRail.addView(railCopy, new LinearLayout.LayoutParams(-1, -2));
             return;
         }
         LinearLayout track = new LinearLayout(this);
@@ -1428,8 +1640,13 @@ public class MainActivity extends Activity {
             renderSetup();
         });
         if (!expanded) return;
+        int curSw = getResources().getConfiguration().smallestScreenWidthDp;
+        int curDpi = getResources().getDisplayMetrics().densityDpi;
         makeMutedNote(setupCard, android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
-                + "  ·  Android " + android.os.Build.VERSION.RELEASE + "  ·  " + I18n.tr("Start with one slot.", "Mulai dengan satu slot."), 8);
+                + "  ·  Android " + android.os.Build.VERSION.RELEASE
+                + "  ·  DPI: " + curSw + " dp (" + curDpi + " dpi)"
+                + "\n" + I18n.tr("Recommended DPI (Developer Options -> Smallest width): 720 – 760 dp (~228 dpi).",
+                        "Rekomendasi DPI (Opsi Developer -> Lebar terkecil): 720 – 760 dp (~228 dpi)."), 8);
         String instruction = android.os.Build.VERSION.SDK_INT >= 30
                 ? I18n.tr("Connect to Wi-Fi, enable Wireless Debugging in Developer Options, pair in Shizuku, then tap Start.",
                         "Sambungkan Wi-Fi. Aktifkan Debugging nirkabel di Opsi developer. Di Shizuku, pilih Pairing lalu Start.")
@@ -1988,9 +2205,9 @@ public class MainActivity extends Activity {
             binding = true;
             setStatusPill(I18n.tr("Connecting to IdleDeck engine...", "Menghubungkan ke IdleDeck..."));
             serviceArgs = new Shizuku.UserServiceArgs(
-                    new ComponentName(this, RoAltEngine.class))
+                    new ComponentName(this, IdleDeckEngine.class))
                     .daemon(true)
-                    .processNameSuffix("roalt")
+                    .processNameSuffix("engine")
                     .version(Protocol.SERVICE_VERSION);
             Shizuku.bindUserService(serviceArgs, serviceConn);
 
@@ -2209,12 +2426,37 @@ public class MainActivity extends Activity {
             metricActiveVal.setTextColor(resumedCount > 0 ? theme.success : theme.textPrimary);
         }
         if (metricRamVal != null) {
-            if (totalRamKib >= 1024 * 1024) {
-                metricRamVal.setText(String.format(Locale.US, "%.2f GiB", totalRamKib / (1024.0 * 1024.0)));
+            long sysTotalKib = state.optLong("sysRamTotalKib", 0L);
+            long sysAvailKib = state.optLong("sysRamAvailKib", 0L);
+            long sysUsedKib = state.optLong("sysRamUsedKib", 0L);
+            if (sysTotalKib <= 0L) {
+                try {
+                    android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                    if (am != null) {
+                        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+                        am.getMemoryInfo(mi);
+                        sysTotalKib = mi.totalMem / 1024L;
+                        sysAvailKib = mi.availMem / 1024L;
+                        sysUsedKib = Math.max(0L, sysTotalKib - sysAvailKib);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (sysTotalKib > 0L) {
+                metricRamVal.setText(String.format(Locale.US, "%.2f / %.2f GiB",
+                        sysUsedKib / (1024.0 * 1024.0), sysTotalKib / (1024.0 * 1024.0)));
+                if (metricRamSub != null) {
+                    String slotsTxt = totalRamKib > 0
+                            ? String.format(Locale.US, " · Slots %.2f GiB", totalRamKib / (1024.0 * 1024.0))
+                            : "";
+                    metricRamSub.setText(String.format(Locale.US, "%.2f GiB %s%s",
+                            sysAvailKib / (1024.0 * 1024.0), I18n.tr("free", "tersedia"), slotsTxt));
+                }
             } else if (totalRamKib > 0) {
                 metricRamVal.setText(String.format(Locale.US, "%.0f MiB", totalRamKib / 1024.0));
+                if (metricRamSub != null) metricRamSub.setText(I18n.tr("Active slots", "Slot aktif"));
             } else {
                 metricRamVal.setText("—");
+                if (metricRamSub != null) metricRamSub.setText("—");
             }
         }
         if (metricFpsVal != null) {
@@ -2223,16 +2465,23 @@ public class MainActivity extends Activity {
         }
         if (metricTempVal != null) {
             double cpuC = state.optDouble("cpuTempC", -1.0);
+            double cpuPct = state.optDouble("cpuUsagePct", -1.0);
             double batC = state.optDouble("batTempC", -1.0);
-            String cStr = cpuC > 0 ? String.format(Locale.US, "%.0f°", cpuC) : "—";
-            String bStr = batC > 0 ? String.format(Locale.US, "%.0f°", batC) : "—";
-            metricTempVal.setText(cStr + " / " + bStr);
+            int batPct = state.optInt("batteryPct", -1);
+            String cStr = cpuC > 0 ? String.format(Locale.US, "%.0f°C", cpuC) : "—";
+            String uStr = cpuPct >= 0 ? String.format(Locale.US, " · %.0f%%", cpuPct) : "";
+            metricTempVal.setText(cStr + uStr);
             if (cpuC >= 65.0 || batC >= 43.0) {
                 metricTempVal.setTextColor(theme.danger);
             } else if (cpuC >= 52.0 || batC >= 40.0) {
                 metricTempVal.setTextColor(theme.secondary);
             } else {
                 metricTempVal.setTextColor(theme.textPrimary);
+            }
+            if (metricTempSub != null) {
+                String bStr = batC > 0 ? String.format(Locale.US, "Bat %.0f°C", batC) : "Bat —";
+                if (batPct >= 0) bStr += " · " + batPct + "%";
+                metricTempSub.setText(bStr);
             }
         }
 
@@ -3307,7 +3556,7 @@ public class MainActivity extends Activity {
         });
     }
     private void reportGuard(Tile t,String msg){
-        t.note=msg;t.status.setText(msg);android.util.Log.i("RoAltGuard",t.slot+" "+msg);
+        t.note=msg;t.status.setText(msg);android.util.Log.i("IdleDeckGuard",t.slot+" "+msg);
     }
     private int friendTryIdx = 0;
     private int searchWait = 0;
