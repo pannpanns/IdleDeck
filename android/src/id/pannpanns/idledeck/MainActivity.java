@@ -1750,7 +1750,7 @@ public class MainActivity extends Activity {
                 });
 
         LinearLayout r2 = makeRow(card, 8);
-        btnMiniMonitor = makeActionButton(r2, "Mini Monitor: Mati", theme.cardAlt, theme.textPrimary, theme.border, 38,
+        btnMiniMonitor = makeActionButton(r2, I18n.tr("Mini Monitor: Off", "Mini Monitor: Mati"), theme.cardAlt, theme.textPrimary, theme.border, 38,
                 new Runnable() {
                     @Override
                     public void run() {
@@ -1767,7 +1767,7 @@ public class MainActivity extends Activity {
                     }
                 });
 
-        makeMutedNote(card, "Ukuran jendela Mini Monitor:", 8);
+        makeMutedNote(card, I18n.tr("Mini Monitor window size:", "Ukuran jendela Mini Monitor:"), 8);
         LinearLayout r3 = makeRow(card, 6);
         for (int i = 0; i < 3; i++) {
             final int presetIdx = i;
@@ -2145,7 +2145,7 @@ public class MainActivity extends Activity {
 
     private void buildDangerFooter(LinearLayout parent) {
         LinearLayout finishRow = makeRow(parent, 14);
-        makeActionButton(finishRow, "Selesai AFK (Matikan Semua)", theme.secondary, theme.secondaryText, 0, 44,
+        makeActionButton(finishRow, I18n.tr("Finish AFK (Stop All)", "Selesai AFK (Matikan Semua)"), theme.secondary, theme.secondaryText, 0, 44,
                 new Runnable() {
                     @Override
                     public void run() {
@@ -2167,7 +2167,8 @@ public class MainActivity extends Activity {
         parent.addView(holdStopAll, lp);
 
         makeMutedNote(parent,
-                "Ketuk nama akun pada kartu slot untuk mengubah alias. Gunakan tab Otomasi untuk Anti-AFK & Webhook.",
+                I18n.tr("Tap an account name on any slot card to rename it. Use the Automation tab for Anti-AFK & Webhook.",
+                        "Ketuk nama akun pada kartu slot untuk mengubah alias. Gunakan tab Otomasi untuk Anti-AFK & Webhook."),
                 8);
     }
 
@@ -2193,22 +2194,27 @@ public class MainActivity extends Activity {
                     if (i != null) {
                         startActivity(i);
                     } else {
-                        showMessage("Shizuku Tidak Ditemukan", "Pasang aplikasi Shizuku resmi terlebih dahulu.");
+                        showMessage(I18n.tr("Shizuku Not Found", "Shizuku Tidak Ditemukan"),
+                                I18n.tr("Please install the official Shizuku app first.", "Pasang aplikasi Shizuku resmi terlebih dahulu."));
                     }
                 }
                 return;
             }
             if (Shizuku.checkSelfPermission() != 0) {
-                setStatusPill("Menunggu izin Shizuku");
-                updateConnectBanner(true, "Ketuk Hubungkan Shizuku untuk memberikan izin shell ADB.");
+                setStatusPill(I18n.tr("Waiting for Shizuku permission", "Menunggu izin Shizuku"));
+                updateConnectBanner(true, I18n.tr(
+                        "Tap Connect Shizuku to grant ADB shell permission.",
+                        "Ketuk Hubungkan Shizuku untuk memberikan izin shell ADB."));
                 if (manual) {
                     Shizuku.requestPermission(101);
                 }
                 return;
             }
             if (Shizuku.getUid() != 2000) {
-                setStatusPill("Shizuku bukan mode ADB");
-                updateConnectBanner(true, "Gunakan Shizuku dalam mode ADB (uid 2000) tanpa root.");
+                setStatusPill(I18n.tr("Shizuku not in ADB mode", "Shizuku bukan mode ADB"));
+                updateConnectBanner(true, I18n.tr(
+                        "Use Shizuku in non-root ADB mode (uid 2000).",
+                        "Gunakan Shizuku dalam mode ADB (uid 2000) tanpa root."));
                 return;
             }
             if (remote != null && remote.isBinderAlive()) {
@@ -2234,7 +2240,7 @@ public class MainActivity extends Activity {
                         binding = false;
                         if (!retriedFreshDaemon && serviceArgs != null) {
                             retriedFreshDaemon = true;
-                            setStatusPill("Menyambung ulang…");
+                            setStatusPill(I18n.tr("Reconnecting…", "Menyambung ulang…"));
                             try { Shizuku.unbindUserService(serviceArgs, serviceConn, false); } catch (Throwable ignored) {}
                             handler.postDelayed(new Runnable() {
                                 @Override
@@ -2244,16 +2250,18 @@ public class MainActivity extends Activity {
                             }, 500);
                         } else {
                             retriedFreshDaemon = false;
-                            setStatusPill("Gagal menghubungkan · ketuk Segarkan");
-                            updateConnectBanner(true, "Koneksi ke layanan daemon timeout. Ketuk Hubungkan Shizuku lagi.");
+                            setStatusPill(I18n.tr("Connection failed · tap Refresh", "Gagal menghubungkan · ketuk Segarkan"));
+                            updateConnectBanner(true, I18n.tr(
+                                    "Engine service connection timed out. Tap Connect Shizuku again.",
+                                    "Koneksi ke layanan daemon timeout. Ketuk Hubungkan Shizuku lagi."));
                         }
                     }
                 }
             }, 4500);
         } catch (Throwable e) {
             binding = false;
-            setStatusPill("Error Shizuku · " + e.getClass().getSimpleName());
-            updateConnectBanner(true, "Gagal memeriksa Shizuku: " + e.getMessage());
+            setStatusPill(I18n.tr("Shizuku Error · ", "Error Shizuku · ") + e.getClass().getSimpleName());
+            updateConnectBanner(true, I18n.tr("Failed checking Shizuku: ", "Gagal memeriksa Shizuku: ") + e.getMessage());
         }
     }
 
@@ -2271,19 +2279,19 @@ public class MainActivity extends Activity {
             pendingUserOps.incrementAndGet();
             reschedulePoll();
             if (op == Protocol.OP_TRIM_ONE || op == Protocol.OP_TRIM_ALL) {
-                setStatusPill("Menjalankan trim & mengukur RAM...");
+                setStatusPill(I18n.tr("Trimming & measuring RAM...", "Menjalankan trim & mengukur RAM..."));
             } else if (op == Protocol.OP_BATCH_LAUNCH || op == Protocol.OP_SPLIT_LAUNCH || op == Protocol.OP_TRIO_LAUNCH || op == Protocol.OP_DUO_FLOAT_LAUNCH) {
                 setStatusPill(op == Protocol.OP_TRIO_LAUNCH
-                        ? "Menyiapkan 3 slot (Split + Floating)..."
+                        ? I18n.tr("Preparing 3 slots (Split + Floating)...", "Menyiapkan 3 slot (Split + Floating)...")
                         : (op == Protocol.OP_DUO_FLOAT_LAUNCH
-                                ? "Membuka 2 slot (Full + Floating)..."
-                                : "Meluncurkan slot terpilih..."));
+                                ? I18n.tr("Opening 2 slots (Full + Floating)...", "Membuka 2 slot (Full + Floating)...")
+                                : I18n.tr("Launching selected slots...", "Meluncurkan slot terpilih...")));
             } else if (op == Protocol.OP_TOGGLE_OVERLAY || op == Protocol.OP_SET_OVERLAY_PRESET) {
-                setStatusPill("Mengatur Mini Monitor...");
+                setStatusPill(I18n.tr("Updating Mini Monitor...", "Mengatur Mini Monitor..."));
             } else if (op == Protocol.OP_SET_CUSTOM_PKGS) {
-                setStatusPill("Memperbarui daftar App Klon...");
+                setStatusPill(I18n.tr("Updating Clone Apps list...", "Memperbarui daftar App Klon..."));
             } else if (op == Protocol.OP_WEBHOOK_TEST) {
-                setStatusPill("Mengambil screenshot & mengirim ke Webhook...");
+                setStatusPill(I18n.tr("Capturing screenshot & sending Webhook...", "Mengambil screenshot & mengirim ke Webhook..."));
             }
         }
 
@@ -2524,7 +2532,9 @@ public class MainActivity extends Activity {
         if (ovActiveInt != renderedOverlayActive) {
             renderedOverlayActive = ovActiveInt;
             if (btnMiniMonitor != null && btnHideAll != null) {
-                btnMiniMonitor.setText(overlayActive ? "Mini Monitor: Aktif" : "Mini Monitor: Mati");
+                btnMiniMonitor.setText(overlayActive
+                        ? I18n.tr("Mini Monitor: On", "Mini Monitor: Aktif")
+                        : I18n.tr("Mini Monitor: Off", "Mini Monitor: Mati"));
                 btnMiniMonitor.setBackground(roundedBox(
                         overlayActive ? theme.accent : theme.cardAlt,
                         overlayActive ? 0 : theme.border, 10));
@@ -4080,7 +4090,7 @@ public class MainActivity extends Activity {
         int taskId = s.optInt("taskId", -1);
         int pid = s.optInt("pid", -1);
         int ramKib = s.optInt("ramKib", -1);
-        String displayKind = s.optString("displayKind", "Belum dibuka");
+        String displayKind = I18n.localizeDisplayKind(s.optString("displayKind", "Belum dibuka"));
         String lastTrim = s.optString("lastTrim", "");
 
         String aliasNow = getSlotAlias(uid, defaultName);
@@ -4620,15 +4630,17 @@ public class MainActivity extends Activity {
 
     private void showFinishAfkDialog() {
         new AlertDialog.Builder(this)
-                .setTitle("Selesai AFK (Matikan Semua)")
-                .setMessage("Semua Roblox & App Klon, Mini Monitor, Auto Trim, Anti-AFK, Watchdog, dan Webhook akan dimatikan, lalu refresh rate layar kembali ke 120 Hz.")
-                .setPositiveButton("Matikan Sekarang", new DialogInterface.OnClickListener() {
+                .setTitle(I18n.tr("Finish AFK (Stop All)", "Selesai AFK (Matikan Semua)"))
+                .setMessage(I18n.tr(
+                        "All Roblox & Clone apps, Mini Monitor, Auto Trim, Anti-AFK, Watchdog, and Webhook will stop, and screen refresh rate will return to 120 Hz.",
+                        "Semua Roblox & App Klon, Mini Monitor, Auto Trim, Anti-AFK, Watchdog, dan Webhook akan dimatikan, lalu refresh rate layar kembali ke 120 Hz."))
+                .setPositiveButton(I18n.tr("Stop Now", "Matikan Sekarang"), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         invoke(Protocol.OP_FINISH_AFK, 0, "", false);
                     }
                 })
-                .setNegativeButton("Batal", null)
+                .setNegativeButton(I18n.tr("Cancel", "Batal"), null)
                 .show();
     }
 
@@ -4636,13 +4648,13 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setMessage(message)
-                .setPositiveButton("Lanjut", new DialogInterface.OnClickListener() {
+                .setPositiveButton(I18n.tr("Continue", "Lanjut"), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         onYes.run();
                     }
                 })
-                .setNegativeButton("Batal", null)
+                .setNegativeButton(I18n.tr("Cancel", "Batal"), null)
                 .show();
     }
 

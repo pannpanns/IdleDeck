@@ -340,7 +340,7 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 let spacer = (ui.available_width() - right_w).max(10.0);
                 ui.space(spacer);
 
-                if hold_stop_button(ui, pal, &mut app.hold_stop, 100.0, 34.0) {
+                if hold_stop_button(ui, pal, lang, &mut app.hold_stop, 100.0, 34.0) {
                     app.send_cmd(ClientMessage::StopAll);
                 }
                 if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(82.0), 34.0, pulih_ic).clicked {
@@ -393,7 +393,7 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 let spacer = (ui.available_width() - r1_btns).max(8.0);
                 ui.space(spacer);
 
-                if hold_stop_button(ui, pal, &mut app.hold_stop, 92.0, 32.0) {
+                if hold_stop_button(ui, pal, lang, &mut app.hold_stop, 92.0, 32.0) {
                     app.send_cmd(ClientMessage::StopAll);
                 }
                 if deck_button(ui, pal, "Join All", BtnVariant::Secondary, Some(74.0), 32.0, None).clicked {
@@ -687,7 +687,7 @@ fn draw_single_tile(app: &mut DeskApp, ui: &mut Ui, pal: Palette, card_r: Rect, 
                 if deck_button(
                     ui,
                     pal,
-                    if compact { "Full" } else { "Full view" },
+                    if compact { tr(lang, "Full", "Penuh") } else { tr(lang, "Full view", "Layar penuh") },
                     fv_var,
                     Some(fv_w),
                     32.0,

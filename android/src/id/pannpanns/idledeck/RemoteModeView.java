@@ -330,13 +330,13 @@ public final class RemoteModeView implements RemoteClient.Listener {
         stage.addView(phoneScreenHint, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout navRow = row(card, 10);
-        actionBtn(navRow, "Back", theme.cardAlt, theme.textPrimary, theme.border, 38,
+        actionBtn(navRow, I18n.tr("Back", "Kembali"), theme.cardAlt, theme.textPrimary, theme.border, 38,
                 () -> client.sendInput(Protocol.PHONE_SCREEN_SLOT_ID, "key:4"));
-        actionBtn(navRow, "Home", theme.cardAlt, theme.textPrimary, theme.border, 38,
+        actionBtn(navRow, I18n.tr("Home", "Beranda"), theme.cardAlt, theme.textPrimary, theme.border, 38,
                 () -> client.sendInput(Protocol.PHONE_SCREEN_SLOT_ID, "key:3"));
-        actionBtn(navRow, "Recents", theme.cardAlt, theme.textPrimary, theme.border, 38,
+        actionBtn(navRow, I18n.tr("Recents", "Terbaru"), theme.cardAlt, theme.textPrimary, theme.border, 38,
                 () -> client.sendInput(Protocol.PHONE_SCREEN_SLOT_ID, "key:187"));
-        actionBtn(navRow, "Wake", theme.cardAlt, theme.textPrimary, theme.border, 38,
+        actionBtn(navRow, I18n.tr("Wake", "Nyala"), theme.cardAlt, theme.textPrimary, theme.border, 38,
                 () -> client.sendInput(Protocol.PHONE_SCREEN_SLOT_ID, "key:224"));
 
         LinearLayout lockRow = row(card, 8);
@@ -676,7 +676,7 @@ public final class RemoteModeView implements RemoteClient.Listener {
                 if (tvS != null) {
                     int ramMib = s.optInt("ram_kib", 0) / 1024;
                     boolean live = s.optBoolean("on_vd") && s.optBoolean("live");
-                    tvS.setText(live ? ("● " + ramMib + " MiB") : s.optString("status_text", I18n.tr("Stopped", "Belum dibuka")));
+                    tvS.setText(live ? ("● " + ramMib + " MiB") : I18n.localizeDisplayKind(s.optString("status_text", "")));
                     tvS.setTextColor(live ? theme.success : theme.textMuted);
                 }
             }
@@ -775,7 +775,7 @@ public final class RemoteModeView implements RemoteClient.Listener {
                 slotTitleViews.put(sid, tvT);
 
                 TextView tvS = new TextView(act);
-                tvS.setText(s.optString("status_text", ""));
+                tvS.setText(I18n.localizeDisplayKind(s.optString("status_text", "")));
                 tvS.setSingleLine(true);
                 tvS.setTextSize(11);
                 tvS.setTextColor(theme.textMuted);

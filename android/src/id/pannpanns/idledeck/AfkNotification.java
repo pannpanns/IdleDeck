@@ -38,13 +38,15 @@ public final class AfkNotification {
         return (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
     }
 
-    private static void ensureChannel(NotificationManager nm) {
+    private static void ensureChannel(Context ctx, NotificationManager nm) {
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
-                "IdleDeck AFK Controls",
+                I18n.tr(ctx, "IdleDeck AFK Controls", "Kontrol AFK IdleDeck"),
                 NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("Quick Stop AFK & Mini Monitor controls from the notification bar");
+        ch.setDescription(I18n.tr(ctx,
+                "Quick Stop AFK & Mini Monitor controls from the notification bar",
+                "Kontrol cepat Stop AFK & Mini Monitor dari bar notifikasi"));
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }
@@ -60,7 +62,7 @@ public final class AfkNotification {
     public static void show(Context ctx, String title, String subtitle) {
         NotificationManager nm = manager(ctx);
         if (nm == null) return;
-        ensureChannel(nm);
+        ensureChannel(ctx, nm);
 
         Intent openIntent = new Intent(ctx, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -80,12 +82,12 @@ public final class AfkNotification {
 
         Notification.Action stopAction = new Notification.Action.Builder(
                 Icon.createWithResource(ctx, android.R.drawable.ic_menu_close_clear_cancel),
-                "Stop AFK",
+                I18n.tr(ctx, "Stop AFK", "Hentikan AFK"),
                 piStop).build();
 
         Notification.Action miniAction = new Notification.Action.Builder(
                 Icon.createWithResource(ctx, android.R.drawable.ic_menu_view),
-                "Hide All",
+                I18n.tr(ctx, "Hide All", "Sembunyikan"),
                 piMini).build();
 
         Notification notif = new Notification.Builder(ctx, CHANNEL_ID)

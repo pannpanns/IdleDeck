@@ -59,6 +59,11 @@ impl DeskApp {
                     if just_connected {
                         self.push_stream_settings();
                         self.sync_apl_webhook_to_phone();
+                        let code = match self.config.language {
+                            idledeck_core::config::Language::En => "en",
+                            idledeck_core::config::Language::Id => "id",
+                        };
+                        self.send_cmd(idledeck_proto::ClientMessage::SetLanguage { lang: code.into() });
                     }
                 }
                 ControllerEvent::StateUpdated(state) => {

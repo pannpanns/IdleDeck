@@ -45,4 +45,18 @@ public final class I18n {
         }
         return tr(en, id);
     }
+
+    public static String localizeDisplayKind(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return tr("Stopped", "Belum dibuka");
+        String s = raw.trim();
+        if ("Belum dibuka".equalsIgnoreCase(s)) return tr("Stopped", "Belum dibuka");
+        if ("Latar belakang".equalsIgnoreCase(s)) return tr("Background", "Latar belakang");
+        if ("Di layar HP".equalsIgnoreCase(s)) return tr("On phone screen", "Di layar HP");
+        if ("Layar virtual".equalsIgnoreCase(s)) return tr("Virtual display", "Layar virtual");
+        if (s.startsWith("Layar virtual")) {
+            return tr(s.replace("Layar virtual", "Virtual display"), s);
+        }
+        if ("Container saja".equalsIgnoreCase(s)) return tr("Container only", "Container saja");
+        return s;
+    }
 }

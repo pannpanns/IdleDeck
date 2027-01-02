@@ -379,11 +379,16 @@ fn draw_general_section(ui: &mut Ui, app: &mut DeskApp, pal: Palette, col_w: f32
         if let Some(i) = segmented_row(ui, pal, &["English", "Bahasa Indonesia"], lang_idx, iw.min(340.0), 36.0) {
             app.config.language = if i == 1 { Language::Id } else { Language::En };
             app.save_config(ui.ctx);
+            let code = match app.config.language {
+                Language::En => "en",
+                Language::Id => "id",
+            };
+            app.send_cmd(idledeck_proto::ClientMessage::SetLanguage { lang: code.into() });
             ui.ctx.toast(
                 Some(Icon::Check),
                 match app.config.language {
-                    Language::En => "Language changed to English",
-                    Language::Id => "Bahasa diubah ke Bahasa Indonesia",
+                    Language::En => "Language changed to English (synced with phone)",
+                    Language::Id => "Bahasa diubah ke Bahasa Indonesia (tersinkron ke HP)",
                 },
             );
         }

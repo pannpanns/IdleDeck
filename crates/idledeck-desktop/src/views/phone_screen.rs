@@ -80,10 +80,10 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 let spacer = (ui.available_width() - nav_w).max(8.0);
                 ui.space(spacer);
 
-                if deck_button(ui, pal, "Back", BtnVariant::Secondary, Some(60.0), 30.0, None).clicked {
+                if deck_button(ui, pal, tr(lang, "Back", "Kembali"), BtnVariant::Secondary, Some(64.0), 30.0, None).clicked {
                     app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "back".into() });
                 }
-                if deck_button(ui, pal, "Home", BtnVariant::Secondary, Some(60.0), 30.0, None).clicked {
+                if deck_button(ui, pal, tr(lang, "Home", "Beranda"), BtnVariant::Secondary, Some(64.0), 30.0, None).clicked {
                     app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "home".into() });
                 }
                 if deck_button(ui, pal, tr(lang, "Recents", "Terbaru"), BtnVariant::Secondary, Some(72.0), 30.0, None).clicked {
@@ -107,10 +107,10 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         });
         ui.space(4.0);
         ui.horizontal(|ui| {
-            if deck_button(ui, pal, "Back", BtnVariant::Secondary, Some(60.0), 30.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Back", "Kembali"), BtnVariant::Secondary, Some(64.0), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "back".into() });
             }
-            if deck_button(ui, pal, "Home", BtnVariant::Secondary, Some(60.0), 30.0, None).clicked {
+            if deck_button(ui, pal, tr(lang, "Home", "Beranda"), BtnVariant::Secondary, Some(64.0), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "home".into() });
             }
             if deck_button(ui, pal, tr(lang, "Recents", "Terbaru"), BtnVariant::Secondary, Some(72.0), 30.0, None).clicked {

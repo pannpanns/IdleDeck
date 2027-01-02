@@ -204,7 +204,9 @@ public final class TouchLockManager {
             }
 
             TextView pill = new TextView(app);
-            pill.setText("Touch Locked · IdleDeck Remote Only");
+            pill.setText(I18n.tr(app,
+                    "Touch Locked · IdleDeck Remote Only",
+                    "Layar Terkunci · Khusus Remote IdleDeck"));
             pill.setTextColor(Color.argb(220, 244, 244, 245));
             pill.setTextSize(10.5f);
             pill.setTypeface(Typeface.DEFAULT_BOLD);

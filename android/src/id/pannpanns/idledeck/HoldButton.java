@@ -24,11 +24,13 @@ public class HoldButton extends FrameLayout {
     private ValueAnimator animator;
     private boolean holding = false;
     private boolean triggered = false;
-    private String idleText = "Tahan 1.2 detik untuk Stop Semua Roblox";
-    private String holdingText = "Tahan terus untuk menghentikan semua...";
+    private String idleText;
+    private String holdingText;
 
     public HoldButton(Context context) {
         super(context);
+        this.idleText = I18n.tr(context, "Hold 1.2s to Stop All Roblox", "Tahan 1.2 detik untuk Stop Semua Roblox");
+        this.holdingText = I18n.tr(context, "Keep holding to stop all...", "Tahan terus untuk menghentikan semua...");
         setClickable(true);
         setClipToOutline(true);
 

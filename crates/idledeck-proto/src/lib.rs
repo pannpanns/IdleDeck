@@ -257,6 +257,9 @@ pub enum ClientMessage {
     SetStartOnBoot {
         enabled: bool,
     },
+    SetLanguage {
+        lang: String,
+    },
     SetStreamFocus {
         focused_slot: Option<i32>,
         grid_fps: u8,

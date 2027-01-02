@@ -585,7 +585,7 @@ public final class RemoteServer {
                                     rep.recycle();
                                 }
                             } else {
-                                sendToast("FitQueue service not ready on phone", true);
+                                sendToast(I18n.tr(appCtx, "FitQueue service not ready on phone", "Layanan FitQueue belum siap di HP"), true);
                             }
                         }
                         pushFreshState();
@@ -595,9 +595,9 @@ public final class RemoteServer {
                         RemoteBridge.UiHooks hooks = RemoteBridge.getUiHooks();
                         if (hooks != null) {
                             hooks.onRemoteJoinAll();
-                            sendToast("Join All started on device", false);
+                            sendToast(I18n.tr(appCtx, "Join All started on device", "Join All dimulai di perangkat"), false);
                         } else {
-                            sendToast("Open IdleDeck Live Grid on phone to run visual Join All", true);
+                            sendToast(I18n.tr(appCtx, "Open IdleDeck Live Grid on phone to run visual Join All", "Buka Live Grid IdleDeck di HP untuk menjalankan Join All"), true);
                         }
                         break;
                     }
@@ -683,7 +683,7 @@ public final class RemoteServer {
                     }
                     case "anti_afk_now":
                         runEngineAndBroadcast(Protocol.OP_ANTI_AFK_NOW, 0, "");
-                        sendToast("Anti-AFK input sent", false);
+                        sendToast(I18n.tr(appCtx, "Anti-AFK input sent", "Input Anti-AFK terkirim"), false);
                         break;
                     case "set_webhook": {
                         String url = msg.optString("url", "").trim();
@@ -701,7 +701,7 @@ public final class RemoteServer {
                         JSONObject p = new JSONObject();
                         p.put("url", url);
                         runEngineAndBroadcast(Protocol.OP_WEBHOOK_TEST, 0, p.toString());
-                        sendToast("HD Webhook screenshot queued", false);
+                        sendToast(I18n.tr(appCtx, "HD Webhook screenshot queued", "Screenshot HD Webhook dalam antrean"), false);
                         break;
                     }
                     case "set_fps_cap": {
@@ -718,7 +718,7 @@ public final class RemoteServer {
                     }
                     case "trim_all":
                         runEngineAndBroadcast(Protocol.OP_TRIM_ALL, 0, "");
-                        sendToast("RAM trim completed", false);
+                        sendToast(I18n.tr(appCtx, "RAM trim completed", "Trim RAM selesai"), false);
                         break;
                     case "send_input":
                         runEngineAndBroadcast(Protocol.OP_SEND_INPUT, msg.optInt("slot_id"), msg.optString("command", ""));
@@ -730,11 +730,13 @@ public final class RemoteServer {
                         boolean locked = msg.optBoolean("locked", false);
                         boolean ok = TouchLockManager.setLocked(appCtx, locked);
                         if (!ok && locked) {
-                            sendToast("Grant 'Display over other apps' on phone to enable Touch Lock.", true);
+                            sendToast(I18n.tr(appCtx,
+                                    "Grant 'Display over other apps' on phone to enable Touch Lock.",
+                                    "Izinkan 'Tampilkan di atas aplikasi lain' di HP untuk mengaktifkan Kunci Layar."), true);
                         } else {
                             sendToast(locked
-                                    ? "Touchscreen locked (anti-ghost-touch ON)"
-                                    : "Touchscreen unlocked", false);
+                                    ? I18n.tr(appCtx, "Touchscreen locked (anti-ghost-touch ON)", "Touchscreen dikunci (anti-ghost-touch AKTIF)")
+                                    : I18n.tr(appCtx, "Touchscreen unlocked", "Kunci touchscreen dibuka"), false);
                         }
                         pushFreshState();
                         break;
@@ -742,15 +744,23 @@ public final class RemoteServer {
                     case "set_start_on_boot": {
                         boolean enabled = msg.optBoolean("enabled", true);
                         TouchLockManager.setStartOnBootEnabled(appCtx, enabled);
-                        sendToast(enabled ? "Auto-start on boot enabled" : "Auto-start on boot disabled", false);
+                        sendToast(enabled
+                                ? I18n.tr(appCtx, "Auto-start on boot enabled", "Auto-start saat boot diaktifkan")
+                                : I18n.tr(appCtx, "Auto-start on boot disabled", "Auto-start saat boot dimatikan"), false);
                         pushFreshState();
+                        break;
+                    }
+                    case "set_language": {
+                        String lang = msg.optString("lang", "en");
+                        I18n.set(sp, lang);
+                        RemoteBridge.notifyStatusChanged();
                         break;
                     }
                     default:
                         break;
                 }
             } catch (Exception e) {
-                sendToast("Command failed: " + e.getMessage(), true);
+                sendToast(I18n.tr(appCtx, "Command failed: ", "Perintah gagal: ") + e.getMessage(), true);
             }
         }
 

@@ -188,8 +188,15 @@ impl HoldState {
     }
 }
 
-/// Danger HoldButton ("Stop Semua" — hold 1.2s with red fill progress).
-pub fn hold_stop_button(ui: &mut Ui, pal: Palette, state: &mut HoldState, width: f32, height: f32) -> bool {
+/// Danger HoldButton ("Stop All" / "Stop Semua" — hold 1.2s with red fill progress).
+pub fn hold_stop_button(
+    ui: &mut Ui,
+    pal: Palette,
+    lang: idledeck_core::config::Language,
+    state: &mut HoldState,
+    width: f32,
+    height: f32,
+) -> bool {
     let r = ui.allocate_response(vec2(width, height), Sense::Drag);
     ui.focusable(r.id);
     if r.hovered {
@@ -203,7 +210,11 @@ pub fn hold_stop_button(ui: &mut Ui, pal: Palette, state: &mut HoldState, width:
     }
 
     let frac = state.progress();
-    let label = if r.held && !state.fired { "Hold 1.2s..." } else { "Stop All" };
+    let label = if r.held && !state.fired {
+        crate::i18n::tr(lang, "Hold 1.2s...", "Tahan 1.2d...")
+    } else {
+        crate::i18n::tr(lang, "Stop All", "Stop Semua")
+    };
     let st = TextStyle::new(12.0).weight(Weight::Semibold);
     let layout = ui.layout_text(label, &st);
 

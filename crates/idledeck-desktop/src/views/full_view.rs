@@ -36,7 +36,7 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette, slot_id: i32) {
         if deck_button(ui, pal, "Game", BtnVariant::Secondary, Some(62.0), 32.0, None).clicked {
             app.send_cmd(ClientMessage::SendInput { slot_id, command: "home".into() });
         }
-        if deck_button(ui, pal, "Back", BtnVariant::Secondary, Some(62.0), 32.0, None).clicked {
+        if deck_button(ui, pal, tr(lang, "Back", "Kembali"), BtnVariant::Secondary, Some(66.0), 32.0, None).clicked {
             app.send_cmd(ClientMessage::SendInput { slot_id, command: "key:4".into() });
         }
         if deck_button(ui, pal, "<", BtnVariant::Secondary, Some(34.0), 32.0, None).clicked {

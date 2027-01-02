@@ -82,6 +82,7 @@ public final class RemoteHostService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        I18n.load(getSharedPreferences(RemoteBridge.PREFS, MODE_PRIVATE));
         RemoteBridge.addStatusListener(statusListener);
         ensureShizukuBind();
         shizukuRetryHandler.postDelayed(shizukuRetryTask, 5000L);
@@ -154,9 +155,11 @@ public final class RemoteHostService extends Service {
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
-                "IdleDeck Remote Server",
+                I18n.tr(this, "IdleDeck Remote Server", "Server Remote IdleDeck"),
                 NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("Allows IdleDeck Desktop to control this device over Wi-Fi or Tailscale");
+        ch.setDescription(I18n.tr(this,
+                "Allows IdleDeck Desktop to control this device over Wi-Fi or Tailscale",
+                "Memungkinkan IdleDeck Desktop mengontrol perangkat ini via Wi-Fi atau Tailscale"));
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }
@@ -164,10 +167,12 @@ public final class RemoteHostService extends Service {
     private Notification buildNotification() {
         int clients = RemoteBridge.getConnectedClients();
         boolean locked = TouchLockManager.isLocked();
-        String title = "IdleDeck Remote · :" + currentPort + (locked ? " · Touch Locked" : "");
+        String title = "IdleDeck Remote · :" + currentPort
+                + (locked ? I18n.tr(this, " · Touch Locked", " · Layar Terkunci") : "");
         String text = clients > 0
-                ? (clients + " remote client connected")
-                : "Listening for IdleDeck Desktop / Remote (Wi-Fi / Tailscale)";
+                ? I18n.tr(this, clients + " remote client connected", clients + " perangkat remote terhubung")
+                : I18n.tr(this, "Listening for IdleDeck Desktop / Remote (Wi-Fi / Tailscale)",
+                        "Siap dihubungkan dari IdleDeck Desktop / Remote (Wi-Fi / Tailscale)");
 
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         Intent openIntent = new Intent(this, MainActivity.class);
@@ -180,14 +185,16 @@ public final class RemoteHostService extends Service {
 
         Notification.Action stopAction = new Notification.Action.Builder(
                 Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
-                "Stop",
+                I18n.tr(this, "Stop", "Hentikan"),
                 piStop).build();
 
         Notification.Builder b = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(getApplicationInfo().icon)
                 .setContentTitle(title)
                 .setContentText(locked
-                        ? "Physical touch blocked · Control exclusively via IdleDeck Remote"
+                        ? I18n.tr(this,
+                                "Physical touch blocked · Control exclusively via IdleDeck Remote",
+                                "Sentuhan fisik dikunci · Kontrol khusus lewat Remote IdleDeck")
                         : text)
                 .setContentIntent(piOpen)
                 .setOngoing(true)
