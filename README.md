@@ -16,6 +16,7 @@ Get the latest binaries from [GitHub Releases](https://github.com/pannpanns/Idle
 ## Key Features
 
 - **Dual-Mode Android (Server & Remote Controller)**: Run **Server Mode** on your AFK phone (Shizuku + multi-Roblox) or **Remote Mode** on a second Android phone to view Live Grid, Phone Screen, and Inventory & Gems over Wi-Fi or Tailscale — no laptop required!
+- **Touchscreen Lock (Anti-Ghost-Touch) & Auto-Start on Boot**: Lock physical touches on a phone with a broken/ghost-touch screen while retaining full remote touch control from IdleDeck Desktop & Remote Android, plus automatic `RemoteHostService` startup on device reboot (`Settings -> Remote`).
 - **Live Hardware Telemetry**: Real-time **Processor Temperature + CPU Usage %** and **System RAM Used / Available** alongside per-slot RAM on both Desktop and Android.
 - **Live Grid & Full View**: Monitor up to 12 virtual Roblox displays at once, rename accounts cleanly (`Slot (AccountName)`), trigger `Fit All` / `Join All` / `Recover`, hold `Stop All` (1.2s safety hold), and control any slot directly with mouse drag, scroll, and keyboard input.
 - **Live Phone Screen (`Ctrl+2`)**: Mirror and control the phone's full main screen (`Display 0`, portrait or landscape) remotely over Wi-Fi or Tailscale with `Back` / `Home` / `Recents` / `Notif` / `Wake` controls and 1-click shortcuts (`Update Roblox (Play Store)`, `IdleDeck`, `Tailscale`, `Shizuku`, `Phone Settings`).

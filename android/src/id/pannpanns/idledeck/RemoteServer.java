@@ -725,6 +725,26 @@ public final class RemoteServer {
                     case "apl_action":
                         runEngineAndBroadcast(Protocol.OP_APL_ACTION, 0, msg.optString("payload", ""));
                         break;
+                    case "set_touch_lock": {
+                        boolean locked = msg.optBoolean("locked", false);
+                        boolean ok = TouchLockManager.setLocked(appCtx, locked);
+                        if (!ok && locked) {
+                            sendToast("Grant 'Display over other apps' on phone to enable Touch Lock.", true);
+                        } else {
+                            sendToast(locked
+                                    ? "Touchscreen locked (anti-ghost-touch ON)"
+                                    : "Touchscreen unlocked", false);
+                        }
+                        pushFreshState();
+                        break;
+                    }
+                    case "set_start_on_boot": {
+                        boolean enabled = msg.optBoolean("enabled", true);
+                        TouchLockManager.setStartOnBootEnabled(appCtx, enabled);
+                        sendToast(enabled ? "Auto-start on boot enabled" : "Auto-start on boot disabled", false);
+                        pushFreshState();
+                        break;
+                    }
                     default:
                         break;
                 }

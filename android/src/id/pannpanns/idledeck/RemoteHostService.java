@@ -12,7 +12,9 @@ import android.content.ServiceConnection;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.util.Log;
 
 import rikka.shizuku.Shizuku;
@@ -25,11 +27,22 @@ public final class RemoteHostService extends Service {
     private static final String CHANNEL_ID = "idledeck_remote_host";
     private static final int NOTIF_ID = 1502;
     public static final String ACTION_STOP = "id.idledeck.remote.STOP";
+    public static final String ACTION_UNLOCK_TOUCH = "id.idledeck.remote.UNLOCK_TOUCH";
 
     private RemoteServer server;
     private int currentPort = RemoteBridge.DEFAULT_PORT;
     private Shizuku.UserServiceArgs engineArgs;
     private Shizuku.UserServiceArgs queueArgs;
+    private final Handler shizukuRetryHandler = new Handler(Looper.getMainLooper());
+    private final Runnable shizukuRetryTask = new Runnable() {
+        @Override
+        public void run() {
+            if (RemoteBridge.getEngineBinder() == null) {
+                ensureShizukuBind();
+            }
+            shizukuRetryHandler.postDelayed(this, 15000L);
+        }
+    };
 
     private final RemoteBridge.StatusListener statusListener = this::updateNotification;
 
@@ -71,6 +84,7 @@ public final class RemoteHostService extends Service {
         super.onCreate();
         RemoteBridge.addStatusListener(statusListener);
         ensureShizukuBind();
+        shizukuRetryHandler.postDelayed(shizukuRetryTask, 5000L);
     }
 
     private void ensureShizukuBind() {
@@ -87,7 +101,7 @@ public final class RemoteHostService extends Service {
                 queueArgs = new Shizuku.UserServiceArgs(new ComponentName(this, FitQueue.class))
                         .daemon(true)
                         .processNameSuffix("fitqueue")
-                        .version(2);
+                        .version(3);
                 Shizuku.bindUserService(queueArgs, queueConn);
             }
         } catch (Throwable ignored) {}
@@ -100,6 +114,11 @@ public final class RemoteHostService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (intent != null && ACTION_UNLOCK_TOUCH.equals(intent.getAction())) {
+            TouchLockManager.setLocked(this, false);
+            updateNotification();
+            return START_STICKY;
+        }
         currentPort = RemoteBridge.getPort(this);
         ensureChannel();
         Notification notif = buildNotification();
@@ -110,6 +129,9 @@ public final class RemoteHostService extends Service {
         }
         ensureShizukuBind();
         startWebSocketIfNeeded();
+        if (TouchLockManager.isSavedLocked(this) && !TouchLockManager.isLocked()) {
+            TouchLockManager.setLocked(this, true);
+        }
         return START_STICKY;
     }
 
@@ -140,10 +162,11 @@ public final class RemoteHostService extends Service {
 
     private Notification buildNotification() {
         int clients = RemoteBridge.getConnectedClients();
-        String title = "IdleDeck Remote · :" + currentPort;
+        boolean locked = TouchLockManager.isLocked();
+        String title = "IdleDeck Remote · :" + currentPort + (locked ? " · Touch Locked" : "");
         String text = clients > 0
-                ? (clients + " desktop client connected")
-                : "Listening for IdleDeck Desktop (Wi-Fi / Tailscale)";
+                ? (clients + " remote client connected")
+                : "Listening for IdleDeck Desktop / Remote (Wi-Fi / Tailscale)";
 
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         Intent openIntent = new Intent(this, MainActivity.class);
@@ -159,15 +182,26 @@ public final class RemoteHostService extends Service {
                 "Stop",
                 piStop).build();
 
-        return new Notification.Builder(this, CHANNEL_ID)
+        Notification.Builder b = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(getApplicationInfo().icon)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setContentIntent(piOpen)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .addAction(stopAction)
-                .build();
+                .addAction(stopAction);
+
+        if (locked) {
+            Intent unlockIntent = new Intent(this, RemoteHostService.class);
+            unlockIntent.setAction(ACTION_UNLOCK_TOUCH);
+            PendingIntent piUnlock = PendingIntent.getService(this, 12, unlockIntent, piFlags);
+            Notification.Action unlockAction = new Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_lock_idle_lock),
+                    "Unlock Touch",
+                    piUnlock).build();
+            b.addAction(unlockAction);
+        }
+        return b.build();
     }
 
     private void updateNotification() {
@@ -179,6 +213,7 @@ public final class RemoteHostService extends Service {
 
     @Override
     public void onDestroy() {
+        shizukuRetryHandler.removeCallbacks(shizukuRetryTask);
         RemoteBridge.removeStatusListener(statusListener);
         if (server != null) {
             server.stop();

@@ -128,28 +128,46 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     ui.space(4.0);
 
     // Clean top Notes strip (replaces the old floating Click/Drag pill over the screen!)
+    let lock_hint = if app.engine.touch_locked {
+        tr(lang, " · Physical Touch LOCKED (Anti-Ghost Active)", " · Sentuhan Fisik TERKUNCI (Anti-Ghost Aktif)")
+    } else {
+        ""
+    };
     let note_txt = match app.last_touch_coords {
         Some((x, y)) => format!(
-            "{}  ·  Tap ({x}, {y})",
+            "{}  ·  Tap ({x}, {y}){lock_hint}",
             tr(
                 lang,
                 "Notes: Tap or drag directly on screen · Right-click = Back · Scroll = Swipe",
                 "Catatan: Tap/geser langsung di layar · Klik kanan = Back · Scroll = Geser",
             )
         ),
-        None => tr(
-            lang,
-            "Notes: Tap or drag directly on screen · Right-click = Back · Scroll = Swipe · Use shortcuts below for quick maintenance",
-            "Catatan: Tap/geser langsung di layar · Klik kanan = Back · Scroll = Geser · Gunakan pintasan di bawah untuk akses cepat",
-        )
-        .into(),
+        None => format!(
+            "{}{lock_hint}",
+            tr(
+                lang,
+                "Notes: Tap or drag directly on screen · Right-click = Back · Scroll = Swipe · Use shortcuts below for quick maintenance",
+                "Catatan: Tap/geser langsung di layar · Klik kanan = Back · Scroll = Geser · Gunakan pintasan di bawah untuk akses cepat",
+            )
+        ),
     };
-    label_wrapped(ui, &note_txt, 11.5, Weight::Regular, pal.muted);
+    label_wrapped(ui, &note_txt, 11.5, Weight::Regular, if app.engine.touch_locked { pal.success } else { pal.muted });
 
     ui.space(6.0);
 
+    let touch_locked = app.engine.touch_locked;
+    let lock_var = if touch_locked { BtnVariant::Success } else { BtnVariant::Secondary };
+    let lock_lbl = if touch_locked {
+        tr(lang, "Touch Locked", "Layar Terkunci")
+    } else {
+        tr(lang, "Lock Touch", "Kunci Layar")
+    };
+
     // Quick Maintenance Shortcuts Row (wraps cleanly on narrow windows so nothing clips!)
     let draw_shortcuts = |app: &mut DeskApp, ui: &mut Ui, pal: Palette| {
+        if deck_button(ui, pal, lock_lbl, lock_var, Some(118.0), 30.0, Some(Icon::Lock)).clicked {
+            app.send_cmd(ClientMessage::SetTouchLock { locked: !touch_locked });
+        }
         if deck_button(
             ui,
             pal,
@@ -191,10 +209,13 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             });
         }
     };
-    if w >= 560.0 {
+    if w >= 690.0 {
         ui.horizontal(|ui| draw_shortcuts(app, ui, pal));
     } else {
         ui.horizontal(|ui| {
+            if deck_button(ui, pal, lock_lbl, lock_var, Some(116.0), 30.0, Some(Icon::Lock)).clicked {
+                app.send_cmd(ClientMessage::SetTouchLock { locked: !touch_locked });
+            }
             if deck_button(
                 ui,
                 pal,
@@ -211,12 +232,12 @@ pub fn draw(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
             if deck_button(ui, pal, "IdleDeck", BtnVariant::Secondary, Some(76.0), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_idledeck".into() });
             }
-            if deck_button(ui, pal, "Tailscale", BtnVariant::Secondary, Some(76.0), 30.0, None).clicked {
-                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_tailscale".into() });
-            }
         });
         ui.space(4.0);
         ui.horizontal(|ui| {
+            if deck_button(ui, pal, "Tailscale", BtnVariant::Secondary, Some(76.0), 30.0, None).clicked {
+                app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_tailscale".into() });
+            }
             if deck_button(ui, pal, "Shizuku", BtnVariant::Secondary, Some(74.0), 30.0, None).clicked {
                 app.send_cmd(ClientMessage::SendInput { slot_id: PHONE_SCREEN_SLOT_ID, command: "open_shizuku".into() });
             }

@@ -250,6 +250,72 @@ final class SettingsView {
                 I18n.tr("In IdleDeck Desktop: click Add Phone, enter Tailscale or Wi-Fi IP, Port " + port + ", and the 6-digit PIN.",
                         "Di IdleDeck Desktop: klik Tambah HP, masukkan IP Tailscale/Wi-Fi, Port " + port + ", dan PIN 6 digit."),
                 10, theme);
+
+        // Card 3: Anti-Ghost-Touch Lock & Start on Boot (for damaged screens / broken USB)
+        final boolean touchLocked = TouchLockManager.isLocked();
+        final boolean startOnBoot = TouchLockManager.isStartOnBootEnabled(act);
+
+        LinearLayout shieldCard = card(act, parent, theme);
+        LinearLayout shieldHead = row(act, shieldCard, 0);
+        shieldHead.addView(
+                title(act, I18n.tr("Touchscreen Lock & Auto-Boot", "Kunci Touchscreen & Auto-Boot"), theme),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView lockBadge = new TextView(act);
+        lockBadge.setText(touchLocked ? I18n.tr("LOCKED", "TERKUNCI") : I18n.tr("UNLOCKED", "TERBUKA"));
+        lockBadge.setTextSize(10.5f);
+        lockBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        lockBadge.setTextColor(touchLocked ? theme.success : theme.textMuted);
+        lockBadge.setBackground(box(act, touchLocked ? theme.successBg : theme.cardAlt,
+                touchLocked ? theme.successBorder : theme.border, 6));
+        lockBadge.setPadding(dp(act, 8), dp(act, 3), dp(act, 8), dp(act, 3));
+        shieldHead.addView(lockBadge);
+
+        muted(act, shieldCard,
+                I18n.tr("Block physical/ghost touches on this phone while keeping full remote control from IdleDeck Desktop or another Android.",
+                        "Kunci layar sentuh fisik agar ghost touch tidak mencet sendiri, sambil tetap bisa dikontrol penuh dari Desktop atau HP Remote."),
+                6, theme);
+
+        LinearLayout lockRow = row(act, shieldCard, 10);
+        actionBtn(act, lockRow,
+                touchLocked ? I18n.tr("Unlock Touchscreen", "Buka Kunci Touchscreen")
+                        : I18n.tr("Lock Touchscreen (Anti-Ghost)", "Kunci Touchscreen (Anti-Ghost)"),
+                touchLocked ? theme.successBg : theme.cardAlt,
+                touchLocked ? theme.success : theme.textPrimary,
+                touchLocked ? theme.successBorder : theme.border,
+                40, () -> {
+                    boolean next = !TouchLockManager.isLocked();
+                    boolean ok = TouchLockManager.setLocked(act, next);
+                    if (!ok && next) {
+                        Toast.makeText(act,
+                                I18n.tr("Allow 'Display over other apps' for IdleDeck, then tap again.",
+                                        "Izinkan 'Tampilkan di atas aplikasi lain' untuk IdleDeck, lalu ketuk lagi."),
+                                Toast.LENGTH_LONG).show();
+                    }
+                    cb.onSelectSubTab(0);
+                });
+
+        LinearLayout bootRow = row(act, shieldCard, 8);
+        actionBtn(act, bootRow,
+                startOnBoot ? I18n.tr("Auto-Start on Boot: ON", "Auto-Start Saat HP Hidup: ON")
+                        : I18n.tr("Auto-Start on Boot: OFF", "Auto-Start Saat HP Hidup: OFF"),
+                startOnBoot ? theme.successBg : theme.cardAlt,
+                startOnBoot ? theme.success : theme.textMuted,
+                startOnBoot ? theme.successBorder : theme.border,
+                38, () -> {
+                    boolean next = !TouchLockManager.isStartOnBootEnabled(act);
+                    TouchLockManager.setStartOnBootEnabled(act, next);
+                    Toast.makeText(act,
+                            next ? I18n.tr("IdleDeck Remote Server will auto-start on phone boot.",
+                                    "Server Remote IdleDeck akan otomatis aktif saat HP dinyalakan.")
+                                    : I18n.tr("Auto-start on boot disabled.", "Auto-start saat boot dimatikan."),
+                            Toast.LENGTH_SHORT).show();
+                    cb.onSelectSubTab(0);
+                });
+
+        muted(act, shieldCard,
+                I18n.tr("Tip: Enable MIUI/OEM AutoStart & disable battery restrictions for IdleDeck and Tailscale so the phone reconnects automatically after reboot.",
+                        "Tips: Aktifkan AutoStart MIUI/OEM & matikan pembatasan baterai untuk IdleDeck dan Tailscale agar otomatis aktif setelah HP restart."),
+                8, theme);
     }
 
     private static void addCopyRow(

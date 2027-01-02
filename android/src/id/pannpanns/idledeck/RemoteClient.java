@@ -170,11 +170,10 @@ public final class RemoteClient {
                             attempt = 0;
                             String devName = msg.optString("device_name", targetHost);
                             notifyState(true, false, devName, lastLatencyMs);
-                            pushStreamSettings();
-                            sendFocusSlot(currentFocusSlot);
+                            pushStreamFocus();
                             sendSimple("request_status");
-                        } else if ("auth_error".equals(type)) {
-                            String reason = msg.optString("message", I18n.tr("Invalid PIN", "PIN salah"));
+                        } else if ("auth_failed".equals(type) || "auth_error".equals(type)) {
+                            String reason = msg.optString("reason", msg.optString("message", I18n.tr("Invalid PIN", "PIN salah")));
                             notifyToast(reason, true);
                             active = false;
                             notifyState(false, false, reason, -1L);
@@ -396,13 +395,7 @@ public final class RemoteClient {
 
     public void sendFocusSlot(Integer slotId) {
         this.currentFocusSlot = slotId;
-        if (!connected) return;
-        try {
-            JSONObject o = new JSONObject();
-            o.put("type", "set_focus_slot");
-            o.put("slot_id", slotId == null ? JSONObject.NULL : slotId);
-            sendJson(o);
-        } catch (Exception ignored) {}
+        pushStreamFocus();
     }
 
     public void setStreamQuality(int gFps, int fFps, int maxW, int q) {
@@ -410,18 +403,39 @@ public final class RemoteClient {
         this.focusFps = fFps;
         this.maxWidth = maxW;
         this.quality = q;
-        pushStreamSettings();
+        pushStreamFocus();
     }
 
-    public void pushStreamSettings() {
+    public void pushStreamFocus() {
         if (!connected) return;
         try {
             JSONObject o = new JSONObject();
-            o.put("type", "set_stream_settings");
+            o.put("type", "set_stream_focus");
+            o.put("focused_slot", currentFocusSlot == null ? JSONObject.NULL : currentFocusSlot);
             o.put("grid_fps", gridFps);
             o.put("focus_fps", focusFps);
             o.put("max_width", maxWidth);
             o.put("quality", quality);
+            sendJson(o);
+        } catch (Exception ignored) {}
+    }
+
+    public void sendTouchLock(boolean locked) {
+        if (!connected) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "set_touch_lock");
+            o.put("locked", locked);
+            sendJson(o);
+        } catch (Exception ignored) {}
+    }
+
+    public void sendStartOnBoot(boolean enabled) {
+        if (!connected) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "set_start_on_boot");
+            o.put("enabled", enabled);
             sendJson(o);
         } catch (Exception ignored) {}
     }

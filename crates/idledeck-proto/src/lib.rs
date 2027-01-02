@@ -148,6 +148,8 @@ pub struct EngineState {
     pub guard_usernames: String,
     pub auto_reconnect: bool,
     pub batch_fitting: bool,
+    pub touch_locked: bool,
+    pub start_on_boot: bool,
     pub history: Vec<String>,
     #[serde(default)]
     pub apl_tracker: Option<AplSyncedState>,
@@ -248,6 +250,12 @@ pub enum ClientMessage {
     },
     AplAction {
         payload: String,
+    },
+    SetTouchLock {
+        locked: bool,
+    },
+    SetStartOnBoot {
+        enabled: bool,
     },
     SetStreamFocus {
         focused_slot: Option<i32>,

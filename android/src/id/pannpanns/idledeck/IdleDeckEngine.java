@@ -1958,6 +1958,11 @@ public class IdleDeckEngine extends Binder {
             cmd("/system/bin/monkey", "-p", "moe.shizuku.privileged.api", "-c", "android.intent.category.LAUNCHER", "1");
         } else if ("open_settings".equals(action)) {
             cmd("/system/bin/am", "start", "-a", "android.settings.SETTINGS");
+        } else if (action.startsWith("grant_overlay:")) {
+            String pkg = action.substring(14).replaceAll("[^A-Za-z0-9_.]", "");
+            if (!pkg.isEmpty()) {
+                cmd("/system/bin/appops", "set", pkg, "SYSTEM_ALERT_WINDOW", "allow");
+            }
         } else if (action.startsWith("key:")) {
             String code = action.substring(4).trim();
             if (code.matches("\\d{1,3}")) {

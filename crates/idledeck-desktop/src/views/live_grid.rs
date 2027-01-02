@@ -313,13 +313,20 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
     } else {
         tr(lang, "View Only", "Pantau Saja")
     };
+    let touch_locked = app.engine.touch_locked;
+    let lock_var = if touch_locked { BtnVariant::Success } else { BtnVariant::Secondary };
+    let lock_lbl = if touch_locked {
+        tr(lang, "Touch Locked", "Terkunci")
+    } else {
+        tr(lang, "Lock Touch", "Kunci HP")
+    };
     let fit_lbl = if app.engine.batch_fitting {
         tr(lang, "Cancel", "Batal")
     } else {
         "Fit All"
     };
 
-    if avail_w >= 1040.0 {
+    if avail_w >= 1150.0 {
         let bar = ui.allocate(vec2(avail_w, 40.0));
         let id = ui.make_id("grid_toolbar");
         ui.in_rect(id, bar, |ui| {
@@ -329,7 +336,7 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 let summary = format!("·  {active} / {total} {}", tr(lang, "active", "aktif"));
                 label_styled(ui, &summary, 13.0, Weight::Medium, pal.muted);
 
-                let right_w = 100.0 + 82.0 + 104.0 + 114.0 + 104.0 + 78.0 + 78.0 + 6.0 * 8.0;
+                let right_w = 100.0 + 82.0 + 104.0 + 114.0 + 112.0 + 104.0 + 78.0 + 78.0 + 7.0 * 8.0;
                 let spacer = (ui.available_width() - right_w).max(10.0);
                 ui.space(spacer);
 
@@ -346,6 +353,9 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
                 if deck_button(ui, pal, ctl_lbl, ctl_var, Some(114.0), 34.0, ctl_ic).clicked {
                     app.config.direct_grid_control = !app.config.direct_grid_control;
                     app.save_config(ui.ctx);
+                }
+                if deck_button(ui, pal, lock_lbl, lock_var, Some(112.0), 34.0, Some(Icon::Lock)).clicked {
+                    app.send_cmd(ClientMessage::SetTouchLock { locked: !touch_locked });
                 }
                 if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, 104.0, 34.0) {
                     app.config.tile_size = match picked {
@@ -403,20 +413,23 @@ fn draw_toolbar(app: &mut DeskApp, ui: &mut Ui, pal: Palette) {
         let id2 = ui.make_id("grid_toolbar_r2");
         ui.in_rect(id2, row2, |ui| {
             ui.horizontal(|ui| {
-                if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(80.0), 32.0, pulih_ic).clicked {
+                if deck_button(ui, pal, tr(lang, "Recover", "Pulih"), pulih_var, Some(78.0), 32.0, pulih_ic).clicked {
                     app.open_guard_modal();
                 }
-                if deck_button(ui, pal, "Reconnect", rec_var, Some(100.0), 32.0, rec_ic).clicked {
+                if deck_button(ui, pal, "Reconnect", rec_var, Some(98.0), 32.0, rec_ic).clicked {
                     let next = !app.engine.auto_reconnect;
                     app.send_cmd(ClientMessage::SetAutoReconnect { enabled: next });
                 }
-                if deck_button(ui, pal, ctl_lbl, ctl_var, Some(112.0), 32.0, ctl_ic).clicked {
+                if deck_button(ui, pal, ctl_lbl, ctl_var, Some(106.0), 32.0, ctl_ic).clicked {
                     app.config.direct_grid_control = !app.config.direct_grid_control;
                     app.save_config(ui.ctx);
                 }
-                let spacer = (ui.available_width() - 98.0).max(8.0);
+                if deck_button(ui, pal, lock_lbl, lock_var, Some(106.0), 32.0, Some(Icon::Lock)).clicked {
+                    app.send_cmd(ClientMessage::SetTouchLock { locked: !touch_locked });
+                }
+                let spacer = (ui.available_width() - 96.0).max(8.0);
                 ui.space(spacer);
-                if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, 96.0, 32.0) {
+                if let Some(picked) = segmented_row(ui, pal, &["S", "M", "L"], sz_idx, 94.0, 32.0) {
                     app.config.tile_size = match picked {
                         0 => TileSize::Small,
                         2 => TileSize::Large,

@@ -67,14 +67,17 @@ public final class RemoteModeView implements RemoteClient.Listener {
     // Live Grid dynamic widgets
     private LinearLayout gridSlotsHost;
     private TextView gridLogText;
+    private Button gridTouchLockBtn;
     private final Map<Integer, ImageView> slotFrameViews = new HashMap<>();
     private final Map<Integer, TextView> slotStatusViews = new HashMap<>();
     private final Map<Integer, TextView> slotTitleViews = new HashMap<>();
     private String renderedSlotKey = "";
+    private boolean remoteTouchLocked = false;
 
     // Phone Screen tab widgets
     private ImageView phoneScreenImage;
     private TextView phoneScreenHint;
+    private Button phoneTouchLockBtn;
 
     // Inventory tab host
     private LinearLayout inventoryHost;
@@ -278,6 +281,9 @@ public final class RemoteModeView implements RemoteClient.Listener {
                     directControl ? theme.successBorder : theme.border, 10));
             ctrlBtn.setTextColor(directControl ? theme.success : theme.textMuted);
         });
+        gridTouchLockBtn = actionBtn(r2, I18n.tr("Lock Touch", "Kunci Layar"),
+                theme.cardAlt, theme.textPrimary, theme.border, 36,
+                () -> client.sendTouchLock(!remoteTouchLocked));
         actionBtn(r2, I18n.tr("Stop All", "Stop Semua"), theme.dangerBg, theme.danger, theme.danger, 36, () -> {
             new AlertDialog.Builder(act)
                     .setTitle(I18n.tr("Stop All Slots?", "Hentikan Semua Slot?"))
@@ -332,6 +338,12 @@ public final class RemoteModeView implements RemoteClient.Listener {
                 () -> client.sendInput(Protocol.PHONE_SCREEN_SLOT_ID, "key:187"));
         actionBtn(navRow, "Wake", theme.cardAlt, theme.textPrimary, theme.border, 38,
                 () -> client.sendInput(Protocol.PHONE_SCREEN_SLOT_ID, "key:224"));
+
+        LinearLayout lockRow = row(card, 8);
+        phoneTouchLockBtn = actionBtn(lockRow,
+                I18n.tr("Lock Server Touchscreen (Anti-Ghost)", "Kunci Touchscreen HP Server (Anti-Ghost)"),
+                theme.cardAlt, theme.textPrimary, theme.border, 38,
+                () -> client.sendTouchLock(!remoteTouchLocked));
     }
 
     private void buildInventoryTab(LinearLayout parent) {
@@ -625,6 +637,9 @@ public final class RemoteModeView implements RemoteClient.Listener {
         if (batPct >= 0) bStr += " · " + batPct + "%";
         mCpuSub.setText(bStr);
 
+        remoteTouchLocked = st.optBoolean("touch_locked", false);
+        updateTouchLockButtons();
+
         // Update Live Activity Log
         JSONArray hist = st.optJSONArray("history");
         if (gridLogText != null && hist != null && hist.length() > 0) {
@@ -669,6 +684,27 @@ public final class RemoteModeView implements RemoteClient.Listener {
 
         if (activeTab == TAB_INVENTORY) {
             renderInventory(st);
+        }
+    }
+
+    private void updateTouchLockButtons() {
+        if (gridTouchLockBtn != null) {
+            gridTouchLockBtn.setText(remoteTouchLocked
+                    ? I18n.tr("Touch Locked", "Layar Terkunci")
+                    : I18n.tr("Lock Touch", "Kunci Layar"));
+            gridTouchLockBtn.setBackground(box(
+                    remoteTouchLocked ? theme.successBg : theme.cardAlt,
+                    remoteTouchLocked ? theme.successBorder : theme.border, 10));
+            gridTouchLockBtn.setTextColor(remoteTouchLocked ? theme.success : theme.textPrimary);
+        }
+        if (phoneTouchLockBtn != null) {
+            phoneTouchLockBtn.setText(remoteTouchLocked
+                    ? I18n.tr("Touchscreen Locked · Tap to Unlock", "Touchscreen Terkunci · Ketuk untuk Buka")
+                    : I18n.tr("Lock Server Touchscreen (Anti-Ghost)", "Kunci Touchscreen HP Server (Anti-Ghost)"));
+            phoneTouchLockBtn.setBackground(box(
+                    remoteTouchLocked ? theme.successBg : theme.cardAlt,
+                    remoteTouchLocked ? theme.successBorder : theme.border, 10));
+            phoneTouchLockBtn.setTextColor(remoteTouchLocked ? theme.success : theme.textPrimary);
         }
     }
 

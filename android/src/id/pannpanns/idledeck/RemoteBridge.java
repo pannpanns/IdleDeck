@@ -105,9 +105,20 @@ public final class RemoteBridge {
         serverRunning = running;
         connectedClients = Math.max(0, clients);
         serverError = error == null ? "" : error;
+        notifyStatusChanged();
+    }
+
+    public static void notifyStatusChanged() {
         for (StatusListener l : listeners) {
             try { l.onRemoteStatusChanged(); } catch (Throwable ignored) {}
         }
+    }
+
+    public static void grantOverlayViaEngine(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return;
+        try {
+            invokeEngineRaw(Protocol.OP_SEND_INPUT, Protocol.PHONE_SCREEN_SLOT_ID, "grant_overlay:" + pkg.trim());
+        } catch (Throwable ignored) {}
     }
 
     public static boolean isServerRunning() {
@@ -302,6 +313,9 @@ public final class RemoteBridge {
     public static boolean injectTouchUv(int slotId, int displayId, int actionCode, float u, float v) {
         IBinder target = getEngineBinder();
         if (target == null) return false;
+        if ((slotId == Protocol.PHONE_SCREEN_SLOT_ID || displayId == 0) && TouchLockManager.isLocked()) {
+            TouchLockManager.pulseRemotePassThrough(actionCode == 0 || actionCode == 1 ? 850L : 220L);
+        }
         Parcel req = Parcel.obtain();
         Parcel rep = Parcel.obtain();
         try {
@@ -326,6 +340,9 @@ public final class RemoteBridge {
     public static boolean injectSwipeUv(int slotId, int displayId, float u1, float v1, float u2, float v2, int durationMs) {
         IBinder target = getEngineBinder();
         if (target == null) return false;
+        if ((slotId == Protocol.PHONE_SCREEN_SLOT_ID || displayId == 0) && TouchLockManager.isLocked()) {
+            TouchLockManager.pulseRemotePassThrough(Math.max(250L, durationMs + 280L));
+        }
         Parcel req = Parcel.obtain();
         Parcel rep = Parcel.obtain();
         try {
@@ -503,6 +520,8 @@ public final class RemoteBridge {
             out.put("guard_usernames", sp.getString("guardUsernames", ""));
             out.put("auto_reconnect", sp.getBoolean("grid_reconnect", true));
             out.put("batch_fitting", batchFitting);
+            out.put("touch_locked", TouchLockManager.isLocked());
+            out.put("start_on_boot", TouchLockManager.isStartOnBootEnabled(ctx));
 
             JSONArray hist = new JSONArray();
             if (raw != null && raw.optJSONArray("history") != null) {
